@@ -1,0 +1,20 @@
+@startuml
+title infrAI — Máquina de Estados da Recomendação
+skinparam shadowing false
+
+[*] --> PENDENTE : solicitação aceita
+PENDENTE --> PROCESSANDO : processamento iniciado
+PROCESSANDO --> CONCLUIDA : schema e custos validados
+PROCESSANDO --> FALHOU : timeout, erro externo ou inconsistência
+FALHOU --> PROCESSANDO : nova tentativa solicitada
+CONCLUIDA --> [*]
+
+note right of PENDENTE
+  O Perfil de Demanda já foi persistido.
+end note
+
+note right of CONCLUIDA
+  Alternativas e itens são imutáveis;
+  uma nova análise cria nova versão.
+end note
+@enduml

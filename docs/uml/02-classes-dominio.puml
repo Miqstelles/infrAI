@@ -1,0 +1,119 @@
+@startuml
+title infrAI — Diagrama de Classes do Domínio
+hide methods
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+
+enum StatusRecomendacao {
+  PENDENTE
+  PROCESSANDO
+  CONCLUIDA
+  FALHOU
+}
+
+enum CategoriaServico {
+  COMPUTACAO
+  BANCO_DE_DADOS
+  ARMAZENAMENTO
+  REDE
+  OBSERVABILIDADE
+  HOSPEDAGEM
+}
+
+class Usuario {
+  +id: UUID
+  +email: string
+  +nome: string
+  +criadoEm: datetime
+}
+
+class Projeto {
+  +id: UUID
+  +nome: string
+  +descricao: text
+  +criadoEm: datetime
+  +atualizadoEm: datetime
+}
+
+class PerfilDemanda {
+  +id: UUID
+  +tipoProduto: string
+  +stack: json
+  +usuariosEstimados: int
+  +orcamentoMensal: decimal
+  +requisitos: json
+  +criadoEm: datetime
+}
+
+class Recomendacao {
+  +id: UUID
+  +versao: int
+  +status: StatusRecomendacao
+  +resumo: text
+  +premissas: json
+  +modeloLlm: string
+  +criadaEm: datetime
+  +concluidaEm: datetime?
+}
+
+class AlternativaArquitetura {
+  +id: UUID
+  +nome: string
+  +descricao: text
+  +custoMensalEstimado: decimal
+  +moeda: string
+}
+
+class ItemInfraestrutura {
+  +id: UUID
+  +quantidade: decimal
+  +configuracao: json
+  +justificativa: text
+  +custoMensalEstimado: decimal
+}
+
+class ProvedorNuvem {
+  +id: UUID
+  +nome: string
+  +slug: string
+  +ativo: boolean
+}
+
+class ServicoNuvem {
+  +id: UUID
+  +nome: string
+  +categoria: CategoriaServico
+  +descricao: text
+  +casosDeUso: json
+  +limitacoes: json
+  +ativo: boolean
+}
+
+class PrecoReferencia {
+  +id: UUID
+  +regiao: string
+  +moeda: string
+  +unidadeCobranca: string
+  +valorUnitario: decimal
+  +vigenteDesde: date
+  +coletadoEm: datetime
+  +fonteUrl: string
+}
+
+class Compartilhamento {
+  +id: UUID
+  +tokenHash: string
+  +expiraEm: datetime?
+  +revogadoEm: datetime?
+}
+
+Usuario "1" -- "0..*" Projeto : possui >
+Projeto "1" *-- "0..*" PerfilDemanda : registra >
+PerfilDemanda "1" -- "0..*" Recomendacao : origina >
+Recomendacao "1" *-- "1..*" AlternativaArquitetura
+AlternativaArquitetura "1" *-- "1..*" ItemInfraestrutura
+ItemInfraestrutura "*" --> "1" ServicoNuvem
+ServicoNuvem "*" --> "1" ProvedorNuvem
+ServicoNuvem "1" *-- "0..*" PrecoReferencia
+Recomendacao "1" -- "0..*" Compartilhamento
+@enduml

@@ -1,0 +1,35 @@
+@startuml
+title infrAI — Atividade: Gerar Recomendação
+skinparam shadowing false
+
+start
+:Selecionar projeto;
+:Preencher perfil de demanda;
+:Validar campos e restrições;
+if (Dados válidos?) then (não)
+  :Exibir erros de validação;
+  stop
+else (sim)
+  :Persistir perfil imutável;
+  :Carregar serviços e preços elegíveis;
+  :Construir contexto controlado;
+  :Solicitar alternativas à API de LLM;
+  if (Resposta recebida e válida?) then (não)
+    :Registrar falha técnica;
+    :Informar indisponibilidade sem perder o perfil;
+    stop
+  else (sim)
+    :Validar JSON contra o schema;
+    :Resolver serviços pelos identificadores do catálogo;
+    if (Serviços e premissas consistentes?) then (não)
+      :Rejeitar resposta e registrar inconsistências;
+      stop
+    else (sim)
+      :Calcular custos de forma determinística;
+      :Persistir recomendação e alternativas;
+      :Apresentar comparação, premissas e data dos preços;
+    endif
+  endif
+endif
+stop
+@enduml

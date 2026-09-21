@@ -1,0 +1,42 @@
+@startuml
+title infrAI — Diagrama de Implantação
+skinparam shadowing false
+
+node "Dispositivo do usuário" {
+  artifact "Navegador Web" as Browser
+}
+
+cloud "Vercel" {
+  node "Edge / CDN" as CDN
+  node "Runtime Next.js" as Runtime {
+    artifact "Frontend estático/SSR" as Frontend
+    artifact "API e engines" as Backend
+  }
+}
+
+cloud "Supabase" {
+  node "Auth Service" as Auth
+  database "PostgreSQL gerenciado" as DB
+  node "Object Storage" as Storage
+}
+
+cloud "Provedor de IA" {
+  node "API de LLM" as LLM
+}
+
+node "GitHub" {
+  artifact "Repositório Git" as Repo
+  node "GitHub Actions" as CI
+}
+
+Browser --> CDN : HTTPS
+CDN --> Frontend
+Frontend --> Backend : HTTPS
+Backend --> Auth : HTTPS
+Backend --> DB : TLS
+Backend --> Storage : HTTPS
+Backend --> LLM : HTTPS
+Repo --> CI : push / pull request
+CI --> Runtime : deploy após gates
+CI --> DB : migrations versionadas
+@enduml

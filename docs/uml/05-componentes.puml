@@ -1,0 +1,41 @@
+@startuml
+title infrAI — Diagrama de Componentes
+skinparam componentStyle rectangle
+skinparam shadowing false
+
+actor Usuario
+
+package "Aplicação Next.js" {
+  [Interface Web] as Web
+  [API / Camada de Aplicação] as API
+  [Recommendation Engine] as Rec
+  [Cost Engine] as Cost
+  [Exportador de Relatórios] as Export
+  [Adaptador de Persistência] as Persistence
+  [Adaptador de LLM] as LlmAdapter
+}
+
+cloud "Supabase" {
+  [Auth] as Auth
+  database "PostgreSQL" as DB
+  [Storage] as Storage
+}
+
+cloud "Provedor de IA" {
+  [API de LLM] as LLM
+}
+
+Usuario --> Web
+Web --> API : HTTPS/JSON
+API --> Auth : autenticação
+API --> Rec
+API --> Export
+Rec --> LlmAdapter
+Rec --> Cost
+Rec --> Persistence
+Cost --> Persistence : preços vigentes
+Export --> Persistence
+Export --> Storage : arquivo opcional
+Persistence --> DB : SQL/TLS
+LlmAdapter --> LLM : HTTPS/JSON estruturado
+@enduml

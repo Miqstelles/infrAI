@@ -1,0 +1,37 @@
+@startuml
+title infrAI — Sequência: Geração de Recomendação
+skinparam shadowing false
+
+actor Usuario
+boundary "Interface Web" as UI
+control "API / Casos de Uso" as API
+control "Recommendation Engine" as RE
+database "PostgreSQL" as DB
+participant "API de LLM" as LLM
+control "Cost Engine" as CE
+
+Usuario -> UI : solicita recomendação(perfil)
+UI -> API : POST /api/recommendations
+API -> API : autenticar e validar entrada
+API -> DB : salvar PerfilDemanda
+DB --> API : perfilId
+API -> RE : gerar(perfilId)
+RE -> DB : consultar catálogo e preços vigentes
+DB --> RE : serviços + preços
+RE -> LLM : contexto limitado + schema esperado
+LLM --> RE : alternativas estruturadas
+RE -> RE : validar schema e referências
+RE -> CE : calcular(itens, preços)
+CE --> RE : custos por item e alternativa
+RE -> DB : transação: recomendação + alternativas + itens
+DB --> RE : recomendacaoId
+RE --> API : recomendação concluída
+API --> UI : 201 + representação
+UI --> Usuario : exibe alternativas e premissas
+
+alt timeout, indisponibilidade ou schema inválido
+  RE -> DB : registrar status FALHOU e motivo técnico
+  RE --> API : erro controlado
+  API --> UI : mensagem recuperável + correlationId
+end
+@enduml
