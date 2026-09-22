@@ -18,7 +18,7 @@ Este documento apresenta a especificação técnica do **infrAI**, sistema web q
 - gerência de configuração;
 - estratégia de testes de integração e de sistema.
 
-O vocabulário canônico do domínio está definido em [CONTEXT.md](CONTEXT.md). As fontes editáveis dos diagramas estão em [`docs/uml`](docs/uml).
+O vocabulário canônico do domínio está definido em [CONTEXT.md](../../CONTEXT.md). As fontes editáveis dos diagramas estão em [`uml`](uml), e a versão consolidada para entrega está disponível em [diagramas-uml.pdf](diagramas-uml.pdf).
 
 ## 2. Escopo e premissas
 
@@ -43,7 +43,15 @@ O infrAI recebe a descrição de um projeto, sua stack, carga estimada, orçamen
 - consulta em tempo real a APIs de faturamento dos provedores;
 - decisão arquitetural inteiramente autônoma, sem premissas e limitações visíveis.
 
-### 2.3 Regras centrais do domínio
+### 2.3 Better-T-Stack como ferramenta complementar
+
+O **Better-T-Stack** ([better-t-stack.dev](https://www.better-t-stack.dev/)) será utilizado como ferramenta complementar para gerar modelos iniciais de projetos TypeScript quando a stack recomendada for compatível. Seu Stack Builder e sua CLI permitem selecionar frontend, backend, runtime, banco de dados, ORM, camada de API, autenticação e addons, produzindo o comando e o scaffold inicial do projeto.
+
+Essa integração não transforma o Better-T-Stack em componente de runtime do infrAI. Ele não participa do cálculo de custos, da geração da recomendação nem do provisionamento de infraestrutura. A recomendação poderá indicar a ferramenta e uma combinação compatível para acelerar o início do projeto, mas o usuário continuará responsável por revisar e executar o scaffold.
+
+Entre as opções documentadas pela ferramenta estão Next.js, PostgreSQL e Supabase como configuração de banco PostgreSQL. NestJS não consta atualmente na lista de backends gerados pelo Better-T-Stack. Assim, uma combinação como **Next.js + Supabase/PostgreSQL + NestJS** exigirá criação ou integração manual do backend NestJS; a documentação e a interface não devem afirmar que essa combinação completa é gerada automaticamente.
+
+### 2.4 Regras centrais do domínio
 
 1. Cada Projeto pertence a exatamente um Usuário.
 2. Um Perfil de Demanda é um retrato imutável dos dados usados em uma análise.
@@ -109,9 +117,9 @@ O infrAI recebe a descrição de um projeto, sua stack, carga estimada, orçamen
 
 ## 4. Casos de uso
 
-![Diagrama de casos de uso](docs/uml/01-casos-de-uso.svg)
+![Diagrama de casos de uso](uml/01-casos-de-uso.svg)
 
-Fonte: [01-casos-de-uso.puml](docs/uml/01-casos-de-uso.puml).
+Fonte: [01-casos-de-uso.puml](uml/01-casos-de-uso.puml).
 
 ### 4.1 Resumo dos casos de uso
 
@@ -229,17 +237,17 @@ Fonte: [01-casos-de-uso.puml](docs/uml/01-casos-de-uso.puml).
 
 ### 7.1 Diagrama de classes
 
-![Diagrama de classes](docs/uml/02-classes-dominio.svg)
+![Diagrama de classes](uml/02-classes-dominio.svg)
 
-Fonte: [02-classes-dominio.puml](docs/uml/02-classes-dominio.puml).
+Fonte: [02-classes-dominio.puml](uml/02-classes-dominio.puml).
 
 O diagrama representa o modelo conceitual. `Recomendacao` é o agregado principal da análise; `AlternativaArquitetura` e `ItemInfraestrutura` não existem fora dele. `PerfilDemanda` é separado de `Projeto` para preservar exatamente a entrada utilizada em cada geração. `PrecoReferencia` é versionado por vigência e não é sobrescrito.
 
 ### 7.2 Diagrama de componentes
 
-![Diagrama de componentes](docs/uml/05-componentes.svg)
+![Diagrama de componentes](uml/05-componentes.svg)
 
-Fonte: [05-componentes.puml](docs/uml/05-componentes.puml).
+Fonte: [05-componentes.puml](uml/05-componentes.puml).
 
 As dependências apontam para interfaces controladas pela aplicação. O domínio não conhece SDKs do Supabase nem do provedor de IA; adaptadores convertem contratos externos para tipos internos.
 
@@ -247,23 +255,23 @@ As dependências apontam para interfaces controladas pela aplicação. O domíni
 
 ### 8.1 Diagrama de atividade
 
-![Diagrama de atividade](docs/uml/03-atividade-recomendacao.svg)
+![Diagrama de atividade](uml/03-atividade-recomendacao.svg)
 
-Fonte: [03-atividade-recomendacao.puml](docs/uml/03-atividade-recomendacao.puml).
+Fonte: [03-atividade-recomendacao.puml](uml/03-atividade-recomendacao.puml).
 
 ### 8.2 Diagrama de sequência
 
-![Diagrama de sequência](docs/uml/04-sequencia-recomendacao.svg)
+![Diagrama de sequência](uml/04-sequencia-recomendacao.svg)
 
-Fonte: [04-sequencia-recomendacao.puml](docs/uml/04-sequencia-recomendacao.puml).
+Fonte: [04-sequencia-recomendacao.puml](uml/04-sequencia-recomendacao.puml).
 
 O diagrama evidencia que a persistência do perfil ocorre antes da integração externa, enquanto a recomendação completa é gravada somente após validação e cálculo.
 
 ### 8.3 Máquina de estados da recomendação
 
-![Máquina de estados](docs/uml/07-estados-recomendacao.svg)
+![Máquina de estados](uml/07-estados-recomendacao.svg)
 
-Fonte: [07-estados-recomendacao.puml](docs/uml/07-estados-recomendacao.puml).
+Fonte: [07-estados-recomendacao.puml](uml/07-estados-recomendacao.puml).
 
 Os estados impedem que um resultado incompleto seja confundido com uma recomendação válida. Nova tentativa reutiliza o Perfil de Demanda, mas não altera uma versão concluída.
 
@@ -412,9 +420,9 @@ O adaptador Supabase/PostgreSQL converte linhas `snake_case` em objetos do domí
 
 ### 12.1 Diagrama de implantação
 
-![Diagrama de implantação](docs/uml/06-implantacao.svg)
+![Diagrama de implantação](uml/06-implantacao.svg)
 
-Fonte: [06-implantacao.puml](docs/uml/06-implantacao.puml).
+Fonte: [06-implantacao.puml](uml/06-implantacao.puml).
 
 ### 12.2 Ambientes
 

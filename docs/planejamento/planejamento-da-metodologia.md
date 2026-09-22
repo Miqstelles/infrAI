@@ -283,11 +283,14 @@ como Zod poderão validar o JSON antes de qualquer persistência ou cálculo, im
 |Arquitetura|ChatGPT / Claude / Mermaid|Avaliação de alternativas, ADRs e<br>diagramas|
 |Prototipação|Figma|Apoio à criação e refinamento das<br>interfaces|
 |Modelagem|Supabase / PostgreSQL / Mermaid|Sugestão e revisão do modelo de<br>dados e dados de teste|
+|Scaffolding de projeto|Better-T-Stack Stack Builder / CLI|Geração de um modelo inicial quando a<br>stack recomendada for compatível|
 |Desenvolvimento|VS Code / Copilot / Claude Code /<br>Cursor|Implementação assistida com<br>contexto das specs|
 |Testes|Vitest / React Testing Library /<br>Playwright|Geração de cenários, mocks e testes|
 |Qualidade|TypeScript / ESLint / GitHub<br>Actions|Revisão complementar e automação<br>do pipeline|
 |Documentação|Markdown / Mermaid / IA|Atualização de documentação<br>técnica e decisões|
 |Deploy|Vercel / Supabase|Apoio à análise de falhas e<br>configuração|
+
+O Better-T-Stack poderá converter uma combinação tecnológica compatível em um scaffold inicial, reduzindo a configuração manual de projetos TypeScript. A ferramenta suporta, entre outras opções, Next.js, PostgreSQL e Supabase como configuração para PostgreSQL. NestJS não integra atualmente sua lista de backends; portanto, essa camada deverá ser criada e conectada manualmente quando fizer parte da stack recomendada. O scaffold continuará sujeito a revisão, testes e aos mesmos gates de qualidade definidos para o restante do projeto.
 
 
 

@@ -160,7 +160,9 @@ O cronograma inicial considera o período entre a entrega parcial (agosto/2026) 
 
 **Hardware:** notebooks/computadores pessoais dos integrantes para desenvolvimento e testes. 
 
-**Software e ferramentas:** Visual Studio Code (editor de código); Git e GitHub (versionamento e colaboração); Figma (prototipação de telas); Next.js com TypeScript (framework web para frontend e backend); Tailwind CSS (estilização); Supabase (banco de dados PostgreSQL, autenticação e APIs); API de modelo de linguagem (ex.: Anthropic Claude) para geração das recomendações; Vercel (hospedagem da aplicação). 
+**Software e ferramentas:** Visual Studio Code (editor de código); Git e GitHub (versionamento e colaboração); Figma (prototipação de telas); Next.js com TypeScript (framework web para frontend e backend); Tailwind CSS (estilização); Supabase (banco de dados PostgreSQL, autenticação e APIs); API de modelo de linguagem (ex.: Anthropic Claude) para geração das recomendações; Better-T-Stack (Stack Builder e CLI para geração de modelos iniciais de projetos TypeScript compatíveis com a stack recomendada); Vercel (hospedagem da aplicação).
+
+O Better-T-Stack será uma ferramenta complementar, e não um componente obrigatório de execução do infrAI. Quando houver compatibilidade, a recomendação poderá indicar uma configuração ou comando de scaffold para tecnologias como Next.js, PostgreSQL e Supabase. Como NestJS não é atualmente uma opção de backend oferecida pela ferramenta, projetos que utilizem NestJS dependerão de criação ou integração manual dessa camada.
 
 **Ambientes:** ambiente de desenvolvimento local, ambiente de homologação/produção na Vercel e ambiente acadêmico (Moodle IFSP) para entregas. 
 
@@ -169,6 +171,8 @@ O cronograma inicial considera o período entre a entrega parcial (agosto/2026) 
 # **11. Referências** 
 
 AMAZON WEB SERVICES. AWS Well-Architected Tool. Seattle: AWS, 2026. Disponível em: https://aws.amazon.com/well-architected-tool/. Acesso em: 24 ago. 2026. 
+
+BETTER-T-STACK. Quick Start. Disponível em: https://www.better-t-stack.dev/docs. Acesso em: 21 set. 2026.
 
 DIGITALOCEAN. Why is AWS Complicated for Devs? Understanding Major Factors. New York: DigitalOcean, 2025. Disponível em: https://www.digitalocean.com/resources/articles/aws-complicated. Acesso em: 24 ago. 2026. 
 
