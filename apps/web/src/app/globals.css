@@ -1949,12 +1949,124 @@ textarea:focus-visible {
   color: #762b20;
 }
 
+.github-callback-page {
+  display: grid;
+  min-height: 100svh;
+  place-items: center;
+  padding: 28px;
+  color: #edf1e8;
+  background:
+    radial-gradient(circle at 75% 20%, rgba(201, 255, 61, 0.13), transparent 30%),
+    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    var(--ink);
+  background-size: auto, 28px 28px, 28px 28px, auto;
+}
+
+.github-callback-card {
+  position: relative;
+  display: grid;
+  width: min(100%, 570px);
+  justify-items: start;
+  overflow: hidden;
+  padding: clamp(32px, 7vw, 58px);
+  border: 1px solid rgba(201, 255, 61, 0.42);
+  color: var(--ink);
+  background: var(--paper-bright);
+  box-shadow: 20px 20px 0 rgba(0, 0, 0, 0.2);
+}
+
+.github-callback-card::after {
+  position: absolute;
+  right: -48px;
+  bottom: -54px;
+  width: 150px;
+  height: 150px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  box-shadow: 0 0 0 23px var(--paper-bright), 0 0 0 24px var(--line);
+  content: "";
+}
+
+.github-callback-mark {
+  position: relative;
+  display: grid;
+  width: 68px;
+  height: 68px;
+  margin-bottom: 30px;
+  place-items: center;
+  color: white;
+  background: var(--ink);
+}
+
+.github-callback-mark span {
+  position: absolute;
+  right: -8px;
+  bottom: -8px;
+  display: grid;
+  width: 27px;
+  height: 27px;
+  place-items: center;
+  border: 2px solid var(--paper-bright);
+  border-radius: 50%;
+  color: var(--ink);
+  background: var(--signal);
+}
+
+.github-callback-card h1 {
+  max-width: 410px;
+  margin: 10px 0 17px;
+  font-family: var(--font-display);
+  font-size: clamp(38px, 8vw, 60px);
+  font-weight: 520;
+  letter-spacing: -0.05em;
+  line-height: 0.95;
+}
+
+.github-callback-card > p:not(.eyebrow) {
+  max-width: 410px;
+  margin: 0 0 28px;
+  color: var(--ink-muted);
+  line-height: 1.6;
+}
+
+.github-callback-card > .primary-action {
+  position: relative;
+  z-index: 1;
+}
+
+.github-callback-card > small {
+  position: relative;
+  z-index: 1;
+  margin-top: 12px;
+  color: var(--ink-muted);
+  font-size: 8px;
+}
+
 .repository-picker {
   display: grid;
   grid-template-columns: 1fr 0.55fr;
   gap: 16px;
   padding: 18px;
 }
+
+.repository-combobox { display: grid; min-width: 0; align-content: start; gap: 6px; }
+.repository-combobox > label { font-size: 8px; font-weight: 800; text-transform: uppercase; }
+.repository-combobox-input-group { display: flex; min-width: 0; align-items: center; gap: 8px; border-bottom: 1px solid var(--line-strong); }
+.repository-combobox-input-group > svg { flex-shrink: 0; color: var(--ink-muted); }
+.repository-combobox-input-group input { min-width: 0; width: 100%; padding: 9px 0; border: 0; background: transparent; font-size: 14px; }
+.repository-combobox-input-group button { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 38px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.repository-combobox-input-group:has(:disabled) { opacity: 0.62; }
+.repository-combobox-positioner { z-index: 100; width: var(--anchor-width); max-width: calc(100vw - 24px); }
+.repository-combobox-popup { border: 1px solid var(--ink); background: var(--paper-bright); box-shadow: 0 12px 30px #102a2e20; overflow: hidden; }
+.repository-combobox-list { max-height: min(320px, var(--available-height)); overflow-y: auto; overscroll-behavior: contain; padding: 5px; scroll-padding: 5px; }
+.repository-combobox-list:empty { padding: 0; }
+.repository-combobox-item { display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 8px; cursor: pointer; font-size: 12px; }
+.repository-combobox-item[data-highlighted] { background: var(--signal); }
+.repository-combobox-check { display: grid; place-items: center; flex: 0 0 16px; }
+.repository-combobox-name { min-width: 0; overflow-wrap: anywhere; }
+.repository-combobox-private { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: var(--ink-muted); font-size: 9px; white-space: nowrap; }
+.repository-combobox-empty { padding: 18px; color: var(--ink-muted); font-size: 12px; }
 
 .connection-state,
 .pull-request-preview,

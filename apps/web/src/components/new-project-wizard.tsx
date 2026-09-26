@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { Session } from "@supabase/supabase-js";
 import {
@@ -33,6 +33,8 @@ import {
   type GitHubInstallation,
   type GitHubRepository,
 } from "../infrastructure/github/github-api-client";
+import { completeGitHubPopup, isGitHubConnectedMessage, prepareGitHubPopup } from "../infrastructure/github/github-popup";
+import { RepositoryCombobox } from "./repository-combobox";
 
 type Journey = "GREENFIELD" | "EXISTING_CODEBASE";
 type ExistingSource = "GITHUB" | "ZIP";
@@ -100,6 +102,10 @@ export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewPr
   const [repositoryId, setRepositoryId] = useState("");
   const [githubLoading, setGithubLoading] = useState(false);
   const [githubError, setGithubError] = useState("");
+  const [githubConnectionRevision, setGithubConnectionRevision] = useState(0);
+  const githubPopupRef = useRef<Window | null>(null);
+  const githubPopupPollRef = useRef<number | null>(null);
+  const githubPopupCleanupRef = useRef<(() => void) | null>(null);
   const [sourceFile, setSourceFile] = useState("");
   const [users, setUsers] = useState(5000);
   const [budget, setBudget] = useState(150);
@@ -107,6 +113,48 @@ export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewPr
   const selectedRepository = repositories.find((item) => item.id === repositoryId);
   const repository = selectedRepository?.fullName ?? "";
   const branch = selectedRepository?.defaultBranch ?? "";
+
+  // Supports the callback used by API deployments that still return to the wizard.
+  useEffect(() => {
+    if (githubCallback?.connected) return completeGitHubPopup(githubCallback.account) ?? undefined;
+  }, [githubCallback?.connected, githubCallback?.account]);
+
+  useEffect(() => {
+    function stopPopupPolling() {
+      if (githubPopupPollRef.current !== null) {
+        window.clearInterval(githubPopupPollRef.current);
+        githubPopupPollRef.current = null;
+      }
+    }
+
+    function handleGitHubMessage(event: MessageEvent<unknown>) {
+      if (
+        event.origin !== window.location.origin ||
+        event.source !== githubPopupRef.current ||
+        !isGitHubConnectedMessage(event.data)
+      ) {
+        return;
+      }
+
+      stopPopupPolling();
+      githubPopupRef.current = null;
+      setJourney("EXISTING_CODEBASE");
+      setExistingSource("GITHUB");
+      setStep(1);
+      setGithubConnected(true);
+      if (event.data.account) setGithubAccount(event.data.account);
+      setGithubError("");
+      setGithubLoading(true);
+      setGithubConnectionRevision((current) => current + 1);
+    }
+
+    window.addEventListener("message", handleGitHubMessage);
+    return () => {
+      window.removeEventListener("message", handleGitHubMessage);
+      stopPopupPolling();
+      githubPopupCleanupRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     const supabase = getSupabaseBrowserClient();
@@ -173,7 +221,7 @@ export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewPr
     return () => {
       active = false;
     };
-  }, [githubCallback?.account, session]);
+  }, [githubCallback?.account, githubConnectionRevision, session]);
 
   useEffect(() => {
     if (!session || !selectedInstallationId) {
@@ -206,17 +254,74 @@ export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewPr
     return () => {
       active = false;
     };
-  }, [selectedInstallationId, session]);
+  }, [selectedInstallationId, session, githubConnectionRevision]);
 
   async function handleGitHubInstall() {
     if (!session) return;
+    githubPopupCleanupRef.current?.();
     setGithubLoading(true);
     setGithubError("");
 
+    const availableWidth = window.screen.availWidth || window.outerWidth;
+    const availableHeight = window.screen.availHeight || window.outerHeight;
+    const popupWidth = Math.max(320, Math.min(960, availableWidth - 40));
+    const popupHeight = Math.max(520, Math.min(760, availableHeight - 40));
+    const popupLeft = Math.max(0, window.screenX + (window.outerWidth - popupWidth) / 2);
+    const popupTop = Math.max(0, window.screenY + (window.outerHeight - popupHeight) / 2);
+    const popup = window.open(
+      "about:blank",
+      "infrai-github-connect",
+      [
+        "popup=yes",
+        `width=${Math.round(popupWidth)}`,
+        `height=${Math.round(popupHeight)}`,
+        `left=${Math.round(popupLeft)}`,
+        `top=${Math.round(popupTop)}`,
+      ].join(","),
+    );
+    githubPopupRef.current = popup;
+
     try {
+      if (popup) {
+        githubPopupCleanupRef.current = prepareGitHubPopup(popup, () => {
+          if (githubPopupPollRef.current !== null) window.clearInterval(githubPopupPollRef.current);
+          githubPopupPollRef.current = null;
+          githubPopupRef.current = null;
+          setGithubError("");
+          setGithubLoading(true);
+          setGithubConnectionRevision((current) => current + 1);
+        });
+      }
       const { startUrl } = await createGitHubInstallSession(session.access_token);
-      window.location.assign(startUrl);
+      if (!popup) {
+        githubPopupRef.current = null;
+        window.location.assign(startUrl);
+        return;
+      }
+      if (popup.closed) {
+        githubPopupCleanupRef.current?.();
+        setGithubLoading(false);
+        return;
+      }
+
+      popup.location.replace(startUrl);
+      popup.focus();
+      githubPopupPollRef.current = window.setInterval(() => {
+        if (!popup.closed) return;
+
+        if (githubPopupPollRef.current !== null) {
+          window.clearInterval(githubPopupPollRef.current);
+          githubPopupPollRef.current = null;
+        }
+        if (githubPopupRef.current === popup) {
+          githubPopupRef.current = null;
+          setGithubLoading(false);
+        }
+      }, 500);
     } catch (error) {
+      githubPopupCleanupRef.current?.();
+      popup?.close();
+      githubPopupRef.current = null;
       setGithubError(
         error instanceof Error ? error.message : "Não foi possível iniciar a instalação.",
       );
@@ -458,7 +563,7 @@ export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewPr
                       >
                         <GitFork size={17} /> {githubLoading ? "Preparando…" : "Conectar GitHub"}
                       </button>
-                      <small>Você será redirecionado ao GitHub para escolher a conta e os repositórios.</small>
+                      <small>O GitHub abrirá em uma janela separada para você escolher a conta e os repositórios.</small>
                     </div>
                   ) : (
                     <div className="repository-picker">
@@ -466,7 +571,7 @@ export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewPr
                       {githubInstallations.length > 1 ? (
                         <label>Conta<select value={selectedInstallationId} onChange={(event) => setSelectedInstallationId(event.target.value)}>{githubInstallations.map((installation) => <option key={installation.id} value={installation.id}>{installation.accountLogin}</option>)}</select></label>
                       ) : null}
-                      <label>Repositório<select disabled={githubLoading || repositories.length === 0} value={repositoryId} onChange={(event) => setRepositoryId(event.target.value)}>{repositories.map((item) => <option key={item.id} value={item.id}>{item.fullName}{item.private ? " · privado" : ""}</option>)}</select></label>
+                      <RepositoryCombobox repositories={repositories} value={repositoryId} onChange={setRepositoryId} loading={githubLoading} />
                       <label>Branch de origem<select disabled value={branch}><option value={branch}>{branch || "Branch padrão"}</option></select></label>
                       {githubError ? <p className="github-feedback" data-error>{githubError}</p> : null}
                       {!githubLoading && repositories.length === 0 ? <p className="github-feedback" data-error>Nenhum repositório autorizado foi encontrado. Atualize a instalação no GitHub e conceda acesso a pelo menos um repositório.</p> : null}

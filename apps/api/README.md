@@ -20,7 +20,7 @@ A API inicia por padrão em `http://localhost:3001`.
 - `GET /v1/integrations/github/status` — configuração e URLs esperadas;
 - `POST /v1/integrations/github/install` — cria uma sessão curta de instalação, exige JWT Supabase;
 - `GET /v1/integrations/github/install/start` — grava o cookie de estado e redireciona ao GitHub;
-- `GET /v1/integrations/github/callback` — conclui OAuth e persiste a instalação;
+- `GET /v1/integrations/github/callback` — conclui OAuth, persiste a instalação e devolve o controle ao frontend;
 - `GET /v1/integrations/github/installations` — lista instalações do usuário;
 - `GET /v1/integrations/github/installations/:id/repositories` — lista repositórios acessíveis;
 - `POST /v1/integrations/github/projects/:projectId/repository` — vincula repositório ao projeto;

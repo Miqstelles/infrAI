@@ -105,8 +105,10 @@ export class GitHubController {
     response.clearCookie(OAUTH_STATE_COOKIE, {
       path: "/v1/integrations/github/callback",
     });
-    const redirect = new URL("/projetos/novo", this.config.webAppUrl);
-    redirect.searchParams.set("github", "connected");
+    const redirect = new URL(
+      "/integracoes/github/callback",
+      this.config.webAppUrl,
+    );
     redirect.searchParams.set("account", installation.accountLogin);
     response.redirect(302, redirect.toString());
   }

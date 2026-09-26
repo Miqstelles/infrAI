@@ -18,7 +18,7 @@ export default async function NewProjectPage({ searchParams }: NewProjectPagePro
   return (
     <AppShell>
       <NewProjectWizard
-        resumeGitHub={github === "resume"}
+        resumeGitHub={github === "resume" || github === "connected"}
         githubCallback={{
           connected: github === "connected",
           ...(account ? { account } : {}),
