@@ -6,6 +6,7 @@ Este diretório reúne os documentos acadêmicos e técnicos do projeto.
 
 - [Planejamento do projeto](planejamento/planejamento-do-projeto.md)
 - [Planejamento da metodologia](planejamento/planejamento-da-metodologia.md)
+- [Análise da mudança para agente de IA e recomendação inicial de LLM](planejamento/analise-mudanca-agente-ia.md)
 
 ## Modelagem e arquitetura
 
@@ -17,6 +18,7 @@ Este diretório reúne os documentos acadêmicos e técnicos do projeto.
 - [ADR 0003: API NestJS separada do frontend](adr/0003-api-nestjs-separada-do-frontend.md)
 - [Configuração do GitHub App](github/configuracao-do-github-app.md)
 - [Deploy da API NestJS no Railway](deploy/railway-api.md)
+- [Consultor GLM: configuração, limites e testes](ia/integracao-glm.md)
 - [PDF consolidado dos diagramas UML](modelagem/diagramas-uml.pdf)
 - [Fontes PlantUML e SVGs](modelagem/uml)
 

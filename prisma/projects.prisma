@@ -38,6 +38,7 @@ model Project {
   demandProfiles       DemandProfile[]
   sourceSnapshots      SourceSnapshot[]
   repositoryConnection RepositoryConnection?
+  agentSessions        AgentSession[]
 
   @@index([ownerId, archivedAt])
   @@map("projects")

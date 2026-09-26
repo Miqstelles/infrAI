@@ -68,10 +68,9 @@ export function AppShell({ children, active = "projects" }: AppShellProps) {
         <div className="environment-note">
           <Database size={17} aria-hidden="true" />
           <span>
-            <strong>Ambiente local</strong>
-            <small>PostgreSQL conectado</small>
+            <strong>Workspace privado</strong>
+            <small>Acesso pela API autenticada</small>
           </span>
-          <i aria-label="conectado" />
         </div>
 
         <AuthProfile />

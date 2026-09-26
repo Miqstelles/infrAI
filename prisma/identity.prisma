@@ -20,6 +20,8 @@ model Profile {
   projects            Project[]
   githubInstallations GitHubInstallation[]
   githubOAuthStates   GitHubOAuthState[]
+  agentSessions       AgentSession[]
+  agentDailyUsage     AgentDailyUsage[]
 
   @@map("profiles")
   @@schema("public")

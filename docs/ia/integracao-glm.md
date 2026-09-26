@@ -1,0 +1,68 @@
+# Consultor de infraestrutura — integração GLM
+
+## Escopo implementado
+
+Um agente por sessão e projeto, autenticado via Supabase, na API NestJS. O modelo consulta contexto e catálogo, simula custos e propõe um perfil com itens de arquitetura. A confirmação é uma ação separada do usuário, fora das ferramentas do modelo. Não executa código, SQL, Terraform, deploy ou alterações no GitHub. A conexão GitHub continua disponível, mas esta entrega não envia arquivos privados nem implementa o pipeline de inspeção/ZIP/PR.
+
+## Contrato e segurança
+
+- `GET/POST /v1/projects`: listar/criar projetos do usuário; `GET /v1/projects/:id`: detalhe privado.
+- `GET /v1/agent/status`: disponibilidade; não retorna segredos.
+- `POST /v1/agent/projects/:projectId/sessions`: criar conversa.
+- `GET /v1/agent/projects/:projectId/sessions`: retomar conversas.
+- `GET /v1/agent/sessions/:id`: histórico e proposta sanitizados.
+- `POST /v1/agent/sessions/:id/messages`: `{ message, requestId }`; idempotência por sessão.
+- `POST /v1/agent/sessions/:id/confirm`: `{ draftId }`; salva perfil e recomendação atomicamente, uma vez.
+
+Ferramentas v1: `consultar_projeto` (contexto do projeto vinculado), `buscar_catalogo` (serviços ativos com preços USD vigentes e cobrança mensal suportada), `simular_custo` (Decimal), `propor_plano` (rascunho validado, não grava perfil/recomendação), `encerrar_consulta` (retorna ao formulário). Nenhuma ferramenta aceita identidade ou projeto arbitrário. Escritas de trajetória são técnicas; confirmação é necessária para escritas de domínio.
+
+Limites: 8 ferramentas, 45 segundos por turno, contexto limitado e saída limitada. Antes de chamar o provedor, reservar um orçamento de tokens por turno, sessão e dia UTC no PostgreSQL. A reserva é conservadora e não é reembolsada, inclusive em falhas, evitando buracos após crashes. Tokens efetivamente reportados são registrados separadamente. Um lease por sessão impede concorrência; requests repetidos não cobram nova execução. O deadline cancela fetch; consultas SQL possuem timeout local nas transações do agente.
+
+Mensagens são dados não confiáveis. Redação defensiva de segredos não garante detectar todos os dados sensíveis: a interface orienta não enviá-los. Não persistir raciocínio interno do modelo nem respostas brutas de erro. Guardas de propriedade são obrigatórias mesmo quando o usuário do banco contorna RLS. Tabelas do agente têm RLS e não concedem escrita direta ao navegador.
+
+## Configuração (somente backend)
+
+```dotenv
+AGENT_ENABLED=true
+GLM_API_KEY=configure-no-Railway-ou-env-local
+GLM_MODEL=glm-5.3-flash
+AGENT_MAX_OUTPUT_TOKENS=2048
+AGENT_TURN_TOKEN_BUDGET=60000
+AGENT_SESSION_TOKEN_BUDGET=240000
+AGENT_DAILY_TOKEN_BUDGET=600000
+```
+
+Endpoint fixo de inferência: `https://api.z.ai/api/paas/v4/chat/completions`. Não usar endpoint Coding Plan. Sem flag/chave, o agente fica indisponível sem impedir a inicialização da API. Nunca usar `NEXT_PUBLIC_` para a chave.
+
+Aplicar a migration com `pnpm db:migrate:deploy`, gerar clientes com `pnpm db:generate`, fazer redeploy da API e reiniciar o web. Não aplicar seed de demonstração em produção. Preços do catálogo/seed não representam cotação atual automaticamente: revisar fontes e vigências antes de uso real. A simulação indica a data-base e não inclui impostos/descontos/tráfego não modelado.
+
+## Critérios de verificação
+
+Testar adapter com fetch simulado (auth, 429, timeout, resposta inválida), schema estrito, autorização, preços inválidos/mistos/vencidos, limite de ferramentas e confirmação idempotente. Medir posteriormente os 25 cenários do documento de análise usando conta de homologação. Esta implementação não equivale a benchmark aprovado ou provisionamento funcionando.
+
+Referências: [Chat Completion](https://docs.z.ai/api-reference/llm/chat-completion), [Function Calling](https://docs.z.ai/guides/capabilities/function-calling), [GLM-5.3-Flash](https://docs.z.ai/guides/vlm/glm-5.3-flash).
+
+## Testes locais sem consumir GLM
+
+`pnpm --filter @infrai/api test:agent` executa os testes com provedor simulado. A suíte de persistência recusa qualquer URL diferente da base descartável abaixo. Não usa `.env` para escolher o banco de teste.
+
+```sh
+docker run --rm -d --name infrai-agent-test \
+  -e POSTGRES_PASSWORD=local_test_only -e POSTGRES_DB=infrai_agent_test \
+  -p 127.0.0.1:55439:5432 \
+  -v "$PWD/docker/postgres/init:/docker-entrypoint-initdb.d:ro" postgres:17-alpine
+docker exec infrai-agent-test pg_isready -U postgres -d infrai_agent_test
+DIRECT_URL=postgresql://postgres:local_test_only@127.0.0.1:55439/infrai_agent_test pnpm db:migrate:deploy
+AGENT_TEST_DATABASE_URL=postgresql://postgres:local_test_only@127.0.0.1:55439/infrai_agent_test pnpm --filter @infrai/api test:agent:db
+docker stop infrai-agent-test
+```
+
+Esperar `pg_isready` indicar disponibilidade antes das migrations. O container não tem volume de dados persistente e é removido ao parar. A suíte usa usuários/projetos únicos por teste, mantém triggers e constraints reais e testa double-click, idempotência, isolamento e quotas; somente a LLM é simulada.
+
+### Diferenças explícitas em relação à proposta acadêmica
+
+- `agent_turns` guarda o par de mensagens e metadados do turno; `agent_tool_calls` guarda as chamadas. Isso substitui a tabela genérica de mensagens da proposta nesta primeira implementação.
+- Há cinco ferramentas implementadas, não todas as nove enumeradas no PDF. O contexto consultado é declarado pelo usuário; não há leitura de arquivos, execução em background, comparação automática de múltiplas arquiteturas ou gerador Terraform nesta entrega.
+- Quotas são conservadoras em tokens reservados, não um teto monetário garantido. Validar tarifas e uso faturado na conta do provedor.
+- Não há rotina automática de expurgo nesta versão. Definir retenção e implementar limpeza auditada antes de abrir o serviço ao público.
+- Os testes automatizados não substituem a avaliação dos 25 cenários, revisão humana e homologação com o GLM real.

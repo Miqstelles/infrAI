@@ -1,5 +1,7 @@
+"use client";
+
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { use } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -21,7 +23,8 @@ import {
 } from "lucide-react";
 import { AppShell } from "../../../components/app-shell";
 import { StatusLabel } from "../../../components/status-label";
-import { prisma } from "../../../infrastructure/database/prisma";
+import { useApiResource } from "../../../infrastructure/agent/use-api-resource";
+import type { ProjectDetail } from "../../../infrastructure/agent/api-client";
 import { formatCompactNumber, formatCurrency, formatDate } from "../../../lib/format";
 
 export const dynamic = "force-dynamic";
@@ -37,43 +40,14 @@ function serviceIcon(category: string) {
   return Cpu;
 }
 
-export default async function ProjectPage({ params }: ProjectPageProps) {
-  const { id } = await params;
-  const project = await prisma.project.findUnique({
-    where: { id },
-    include: {
-      demandProfiles: {
-        orderBy: { createdAt: "desc" },
-        take: 1,
-        include: {
-          recommendations: {
-            orderBy: { createdAt: "desc" },
-            take: 1,
-            include: {
-              alternatives: {
-                orderBy: { estimatedMonthlyCost: "asc" },
-                include: {
-                  items: {
-                    include: {
-                      cloudService: { include: { provider: true } },
-                      appliedPrice: true,
-                    },
-                  },
-                },
-              },
-              attempts: { orderBy: { startedAt: "desc" }, take: 1 },
-            },
-          },
-        },
-      },
-    },
-  });
-
-  if (!project) notFound();
+export default function ProjectPage({ params }: ProjectPageProps) {
+  const { id } = use(params);
+  const { data: project, error } = useApiResource<ProjectDetail>(`/projects/${id}`);
+  if (!project) return <AppShell><div className="consultant-page"><p role={error ? "alert" : "status"}>{error || "Carregando projeto…"}</p><Link href="/login">Entrar</Link> · <Link href="/">Voltar</Link></div></AppShell>;
 
   const profile = project.demandProfiles[0];
   const recommendation = profile?.recommendations[0];
-  if (!profile || !recommendation) notFound();
+  if (!profile || !recommendation) return <AppShell><div className="consultant-page"><p className="eyebrow">Contexto recebido</p><h1>{project.name}</h1><p>{project.description}</p><Link className="primary-action" href={`/projetos/${id}/consultor`}>Conversar com o consultor <Sparkles size={18} /></Link></div></AppShell>;
 
   const assumptions = Array.isArray(recommendation.assumptions)
     ? recommendation.assumptions.filter((item): item is string => typeof item === "string")
@@ -103,6 +77,7 @@ export default async function ProjectPage({ params }: ProjectPageProps) {
             <p className="project-description">{project.description}</p>
           </div>
           <div className="header-actions">
+            <Link className="secondary-action" href={`/projetos/${id}/consultor`}>Abrir consultor <Sparkles size={17} /></Link>
             <button className="secondary-action" type="button">
               <Share2 size={17} aria-hidden="true" />
               Compartilhar
@@ -224,7 +199,7 @@ function CompletedRecommendation({
           {recommendation.alternatives.map((alternative, index) => {
             const cost = Number(alternative.estimatedMonthlyCost.toString());
             const isRecommended = cost === lowestCost;
-            const budgetUsage = Math.min(100, Math.round((cost / budget) * 100));
+            const budgetUsage = budget > 0 ? Math.min(100, Math.round((cost / budget) * 100)) : cost > 0 ? 100 : 0;
 
             return (
               <article
@@ -271,7 +246,7 @@ function CompletedRecommendation({
                 </div>
 
                 <footer>
-                  <span><Check size={15} /> Dentro do orçamento</span>
+                  <span><Check size={15} /> {cost <= budget ? "Dentro do orçamento" : "Acima do orçamento informado"}</span>
                   <button type="button">Ver detalhes técnicos <ExternalLink size={14} /></button>
                 </footer>
               </article>
@@ -307,7 +282,7 @@ function RecommendationState({
   status: "PENDENTE" | "PROCESSANDO" | "FALHOU";
   attempt: {
     sanitizedError: unknown;
-    startedAt: Date;
+    startedAt: Date | string;
   } | undefined;
   profile: { estimatedUsers: number; monthlyBudget: { toString(): string } };
 }) {

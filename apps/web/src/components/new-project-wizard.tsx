@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { apiRequest } from "../infrastructure/agent/api-client";
 import type { Session } from "@supabase/supabase-js";
 import {
   ArrowLeft,
@@ -79,6 +81,11 @@ const journeyCopy = {
 >;
 
 export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewProjectWizardProps) {
+  const router = useRouter();
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [projectError, setProjectError] = useState("");
+  const createdProject = useRef<string | null>(null);
+  const creatingProjectRef = useRef(false);
   const [journey, setJourney] = useState<Journey | null>(
     resumeGitHub ? "EXISTING_CODEBASE" : null,
   );
@@ -115,6 +122,27 @@ export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewPr
   const selectedRepository = repositories.find((item) => item.id === repositoryId);
   const repository = selectedRepository?.fullName ?? "";
   const branch = selectedRepository?.defaultBranch ?? "";
+
+  async function openConsultant() {
+    if (creatingProjectRef.current) return;
+    if (!session) { router.push("/login?next=/projetos/novo"); return; }
+    creatingProjectRef.current = true;
+    setCreatingProject(true); setProjectError("");
+    try {
+      if (!createdProject.current) {
+        const project = await apiRequest<{ id: string }>("/projects", { method: "POST", body: JSON.stringify({
+          name, origin: journey ?? "GREENFIELD",
+          description: `${description}\nProduto: ${productType}. Stack informada: ${stack.join(", ")}. Usuários estimados: ${users}. Orçamento mensal USD: ${budget}.`,
+        }) });
+        createdProject.current = project.id;
+      }
+      if (journey === "EXISTING_CODEBASE" && existingSource === "GITHUB" && repositoryId && selectedInstallationId) {
+        await apiRequest(`/integrations/github/projects/${createdProject.current}/repository`, { method: "POST", body: JSON.stringify({ installationId: selectedInstallationId, repositoryId }) });
+      }
+      router.push(`/projetos/${createdProject.current}/consultor`);
+    } catch (cause) { setProjectError(cause instanceof Error ? cause.message : "Não foi possível criar o projeto."); }
+    finally { setCreatingProject(false); creatingProjectRef.current = false; }
+  }
 
   // Supports the callback used by API deployments that still return to the wizard.
   useEffect(() => {
@@ -451,11 +479,11 @@ export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewPr
     return (
       <div className="wizard-page wizard-finished">
         <span className="success-orbit" aria-hidden="true"><PackageCheck size={34} /></span>
-        <p className="eyebrow">Fluxo visual concluído</p>
+        <p className="eyebrow">Contexto pronto para o consultor</p>
         <h1>
           {journey === "GREENFIELD"
-            ? "Seu projeto está pronto para ser gerado."
-            : "Sua base está pronta para receber infraestrutura."}
+            ? "Vamos planejar a infraestrutura da sua ideia."
+            : "Vamos revisar o contexto da sua base."}
         </h1>
         <p>
           {journey === "EXISTING_CODEBASE" && existingSource === "GITHUB"
@@ -468,13 +496,15 @@ export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewPr
           <span><strong>US$ {budget}</strong><small>orçamento mensal</small></span>
         </div>
         <div className="finished-actions">
-          <button className="secondary-action" type="button" onClick={() => setFinished(false)}>
+          <button className="secondary-action" type="button" disabled={creatingProject || !!createdProject.current} onClick={() => setFinished(false)}>
             <ArrowLeft size={17} /> Revisar dados
           </button>
-          <button className="primary-action" type="button" onClick={resetJourney}>
-            Nova geração <ArrowRight size={17} />
+          <button className="primary-action" type="button" disabled={creatingProject} onClick={() => void openConsultant()}>
+            {creatingProject ? "Preparando conversa…" : session ? "Conversar com IA" : "Entrar para continuar"} <ArrowRight size={17} />
           </button>
         </div>
+        <p>Esta etapa cria o projeto e conecta o consultor GLM ao catálogo. A inspeção de arquivos, o ZIP, o Terraform e o pull request ainda não são executados.</p>
+        {projectError && <p role="alert">{projectError}</p>}
       </div>
     );
   }

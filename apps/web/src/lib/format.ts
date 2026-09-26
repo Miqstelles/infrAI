@@ -7,12 +7,12 @@ export function formatCurrency(value: { toString(): string } | number): string {
   }).format(Number(value.toString()));
 }
 
-export function formatDate(value: Date): string {
+export function formatDate(value: Date | string): string {
   return new Intl.DateTimeFormat("pt-BR", {
     day: "2-digit",
     month: "short",
     year: "numeric",
-  }).format(value);
+  }).format(typeof value === "string" ? new Date(value) : value);
 }
 
 export function formatCompactNumber(value: number): string {

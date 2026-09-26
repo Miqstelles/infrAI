@@ -1,0 +1,71 @@
+model AgentSession {
+  id                        String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId                   String      @map("owner_id") @db.Uuid
+  projectId                 String      @map("project_id") @db.Uuid
+  status                    String      @default("ACTIVE") @db.VarChar(24)
+  reservedTokens            Int         @default(0) @map("reserved_tokens")
+  draft                     Json?       @db.JsonB
+  draftId                   String?     @map("draft_id") @db.Uuid
+  confirmedRecommendationId String?     @map("confirmed_recommendation_id") @db.Uuid
+  lockedUntil               DateTime?   @map("locked_until") @db.Timestamptz(6)
+  leaseId                   String?     @map("lease_id") @db.Uuid
+  createdAt                 DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  owner                     Profile     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  project                   Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  turns                     AgentTurn[]
+
+  @@index([ownerId, createdAt])
+  @@index([projectId])
+  @@map("agent_sessions")
+  @@schema("public")
+}
+
+model AgentTurn {
+  id            String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sessionId     String          @map("session_id") @db.Uuid
+  requestId     String          @map("request_id") @db.Uuid
+  userMessage   String          @map("user_message") @db.Text
+  answer        String?         @db.Text
+  status        String          @default("PROCESSING") @db.VarChar(24)
+  stopReason    String?         @map("stop_reason") @db.VarChar(40)
+  model         String          @db.VarChar(120)
+  promptVersion String          @map("prompt_version") @db.VarChar(40)
+  toolsVersion  String          @map("tools_version") @db.VarChar(40)
+  inputTokens   Int             @default(0) @map("input_tokens")
+  outputTokens  Int             @default(0) @map("output_tokens")
+  durationMs    Int?            @map("duration_ms")
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  session       AgentSession    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  calls         AgentToolCall[]
+
+  @@unique([sessionId, requestId])
+  @@index([sessionId, createdAt])
+  @@map("agent_turns")
+  @@schema("public")
+}
+
+model AgentToolCall {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  turnId     String    @map("turn_id") @db.Uuid
+  sequence   Int
+  name       String    @db.VarChar(80)
+  arguments  Json      @db.JsonB
+  result     Json      @db.JsonB
+  durationMs Int       @map("duration_ms")
+  turn       AgentTurn @relation(fields: [turnId], references: [id], onDelete: Cascade)
+
+  @@unique([turnId, sequence])
+  @@map("agent_tool_calls")
+  @@schema("public")
+}
+
+model AgentDailyUsage {
+  ownerId        String   @map("owner_id") @db.Uuid
+  day            DateTime @db.Date
+  reservedTokens Int      @default(0) @map("reserved_tokens")
+  owner          Profile  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@id([ownerId, day])
+  @@map("agent_daily_usage")
+  @@schema("public")
+}

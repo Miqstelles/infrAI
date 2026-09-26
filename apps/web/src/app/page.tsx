@@ -1,3 +1,5 @@
+"use client";
+
 import Link from "next/link";
 import {
   ArrowRight,
@@ -10,32 +12,16 @@ import {
 } from "lucide-react";
 import { AppShell } from "../components/app-shell";
 import { StatusLabel } from "../components/status-label";
-import { prisma } from "../infrastructure/database/prisma";
+import { useApiResource } from "../infrastructure/agent/use-api-resource";
+import type { ProjectDetail } from "../infrastructure/agent/api-client";
 import { formatCompactNumber, formatCurrency, formatDate } from "../lib/format";
 
 export const dynamic = "force-dynamic";
 
-export default async function DashboardPage() {
-  const [projects, catalogSize] = await Promise.all([
-    prisma.project.findMany({
-      where: { archivedAt: null },
-      orderBy: { updatedAt: "desc" },
-      include: {
-        demandProfiles: {
-          orderBy: { createdAt: "desc" },
-          take: 1,
-          include: {
-            recommendations: {
-              orderBy: { createdAt: "desc" },
-              take: 1,
-              include: { alternatives: true },
-            },
-          },
-        },
-      },
-    }),
-    prisma.cloudService.count({ where: { active: true } }),
-  ]);
+export default function DashboardPage() {
+  const { data, error } = useApiResource<{ projects: ProjectDetail[]; catalogSize: number }>("/projects");
+  const projects = data?.projects ?? [];
+  const catalogSize = data?.catalogSize ?? 0;
 
   const completedCount = projects.filter(
     (project) => project.demandProfiles[0]?.recommendations[0]?.status === "CONCLUIDA",
@@ -46,7 +32,7 @@ export default async function DashboardPage() {
       <div className="dashboard-page">
         <header className="page-topline">
           <div>
-            <p className="eyebrow">Visão geral / 25 set. 2026</p>
+            <p className="eyebrow">Seu workspace / Visão geral</p>
             <h1>
               Da ideia ao código.
               <br />
@@ -59,10 +45,12 @@ export default async function DashboardPage() {
           </Link>
         </header>
 
+        {error ? <p className="consultant-error" role="alert">{error} <Link href="/login">Entrar na conta</Link></p> : !data ? <p role="status">Carregando seus projetos…</p> : null}
+
         <section className="dashboard-intro" aria-label="Resumo do workspace">
           <p>
             Comece do zero ou traga sua base. O infrAI transforma contexto em arquitetura,
-            custo e <strong>Terraform pronto para revisão.</strong>
+            custo e <strong>uma proposta revisável.</strong> A entrega de Terraform está em desenvolvimento.
           </p>
           <dl className="inline-stats">
             <div>
@@ -91,6 +79,7 @@ export default async function DashboardPage() {
             </div>
 
             <div className="project-list">
+              {data && !projects.length && <p>Seu workspace está vazio. Crie um projeto para conversar com o consultor.</p>}
               {projects.map((project, index) => {
                 const profile = project.demandProfiles[0];
                 const recommendation = profile?.recommendations[0];
@@ -157,13 +146,13 @@ export default async function DashboardPage() {
               <li>
                 <span>03</span>
                 <div>
-                  <strong>Você recebe o código</strong>
-                  <p>Aplicação e Terraform validados, sem provisionamento automático.</p>
+                  <strong>Você revisa a proposta</strong>
+                  <p>Confirme perfil e arquitetura. A geração de código é a próxima etapa.</p>
                 </div>
               </li>
             </ol>
-            <Link href={`/projetos/${projects[0]?.id ?? ""}`} className="text-link">
-              Ver uma recomendação pronta
+            <Link href={projects[0] ? `/projetos/${projects[0].id}/consultor` : "/projetos/novo"} className="text-link">
+              Abrir o consultor
               <ArrowRight size={17} aria-hidden="true" />
             </Link>
           </aside>
