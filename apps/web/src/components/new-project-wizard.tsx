@@ -28,6 +28,7 @@ import {
 import { getSupabaseBrowserClient } from "../infrastructure/auth/supabase-browser";
 import {
   createGitHubInstallSession,
+  GitHubApiError,
   listGitHubInstallations,
   listGitHubRepositories,
   type GitHubInstallation,
@@ -102,6 +103,7 @@ export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewPr
   const [repositoryId, setRepositoryId] = useState("");
   const [githubLoading, setGithubLoading] = useState(false);
   const [githubError, setGithubError] = useState("");
+  const [githubNeedsReconnect, setGithubNeedsReconnect] = useState(false);
   const [githubConnectionRevision, setGithubConnectionRevision] = useState(0);
   const githubPopupRef = useRef<Window | null>(null);
   const githubPopupPollRef = useRef<number | null>(null);
@@ -234,15 +236,21 @@ export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewPr
     setGithubLoading(true);
     setGithubError("");
 
+    setRepositories([]);
+    setRepositoryId("");
     void listGitHubRepositories(session.access_token, selectedInstallationId)
       .then((availableRepositories) => {
         if (!active) return;
         const selectableRepositories = availableRepositories.filter((item) => !item.archived);
+        setGithubNeedsReconnect(false);
         setRepositories(selectableRepositories);
         setRepositoryId(selectableRepositories[0]?.id ?? "");
       })
       .catch((error: unknown) => {
         if (!active) return;
+        setRepositories([]);
+        setRepositoryId("");
+        setGithubNeedsReconnect(error instanceof GitHubApiError && error.code === "GITHUB_INSTALLATION_UNAVAILABLE");
         setGithubError(
           error instanceof Error ? error.message : "Não foi possível carregar os repositórios.",
         );
@@ -256,7 +264,7 @@ export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewPr
     };
   }, [selectedInstallationId, session, githubConnectionRevision]);
 
-  async function handleGitHubInstall() {
+  async function handleGitHubInstall(reconnect = false) {
     if (!session) return;
     githubPopupCleanupRef.current?.();
     setGithubLoading(true);
@@ -292,7 +300,7 @@ export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewPr
           setGithubConnectionRevision((current) => current + 1);
         });
       }
-      const { startUrl } = await createGitHubInstallSession(session.access_token);
+      const { startUrl } = await createGitHubInstallSession(session.access_token, reconnect);
       if (!popup) {
         githubPopupRef.current = null;
         window.location.assign(startUrl);
@@ -559,22 +567,24 @@ export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewPr
                         className="primary-action"
                         disabled={githubLoading}
                         type="button"
-                        onClick={handleGitHubInstall}
+                        onClick={() => void handleGitHubInstall()}
                       >
                         <GitFork size={17} /> {githubLoading ? "Preparando…" : "Conectar GitHub"}
                       </button>
+                      <button className="secondary-action" disabled={githubLoading} type="button" onClick={() => void handleGitHubInstall(true)}>Já instalei o App · Reconectar</button>
                       <small>O GitHub abrirá em uma janela separada para você escolher a conta e os repositórios.</small>
                     </div>
                   ) : (
                     <div className="repository-picker">
-                      <div className="connection-state"><span><i /> Conectado como {githubAccount || "GitHub"}</span><button type="button" onClick={handleSignOut}>Sair</button></div>
+                      <div className="connection-state"><span><i /> {githubNeedsReconnect ? "Reconexão necessária" : `Conectado como ${githubAccount || "GitHub"}`}</span><button type="button" onClick={handleSignOut}>Sair</button></div>
                       {githubInstallations.length > 1 ? (
                         <label>Conta<select value={selectedInstallationId} onChange={(event) => setSelectedInstallationId(event.target.value)}>{githubInstallations.map((installation) => <option key={installation.id} value={installation.id}>{installation.accountLogin}</option>)}</select></label>
                       ) : null}
                       <RepositoryCombobox repositories={repositories} value={repositoryId} onChange={setRepositoryId} loading={githubLoading} />
                       <label>Branch de origem<select disabled value={branch}><option value={branch}>{branch || "Branch padrão"}</option></select></label>
                       {githubError ? <p className="github-feedback" data-error>{githubError}</p> : null}
-                      {!githubLoading && repositories.length === 0 ? <p className="github-feedback" data-error>Nenhum repositório autorizado foi encontrado. Atualize a instalação no GitHub e conceda acesso a pelo menos um repositório.</p> : null}
+                      {!githubLoading && !githubError && repositories.length === 0 ? <p className="github-feedback" data-error>Nenhum repositório autorizado foi encontrado. Atualize a instalação no GitHub e conceda acesso a pelo menos um repositório.</p> : null}
+                      <button className="secondary-action" disabled={githubLoading} type="button" onClick={() => void handleGitHubInstall(true)}><GitFork size={17} /> Reconectar GitHub</button>
                       <div className="pull-request-preview"><GitPullRequest size={18} /><p><strong>Entrega por pull request</strong><small>O infrAI criará uma branch própria. Você revisa antes do merge.</small></p></div>
                     </div>
                   )}

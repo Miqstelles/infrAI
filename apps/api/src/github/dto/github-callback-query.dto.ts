@@ -9,9 +9,10 @@ export class GitHubCallbackQueryDto {
   state!: string;
 
   @Transform(({ value }: { value: unknown }) => Number(value))
+  @IsOptional()
   @IsInt()
   @Min(1)
-  installation_id!: number;
+  installation_id?: number;
 
   @IsOptional()
   @IsIn(["install", "update"])

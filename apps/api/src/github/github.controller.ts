@@ -81,7 +81,19 @@ export class GitHubController {
       path: "/v1/integrations/github/callback",
       maxAge: 10 * 60 * 1000,
     });
-    response.redirect(302, this.githubApi.buildInstallationUrl(query.state));
+    response.redirect(302, query.mode === "reconnect"
+      ? this.githubApi.buildAuthorizationUrl(query.state)
+      : this.githubApi.buildInstallationUrl(query.state));
+  }
+
+  @Post("reconnect")
+  @HttpCode(201)
+  @UseGuards(SupabaseJwtGuard)
+  async reconnect(@CurrentUser() user: AuthenticatedUser): Promise<{ startUrl: string }> {
+    const session = await this.install(user);
+    const startUrl = new URL(session.startUrl);
+    startUrl.searchParams.set("mode", "reconnect");
+    return { startUrl: startUrl.toString() };
   }
 
   @Get("callback")
@@ -96,11 +108,9 @@ export class GitHubController {
     }
 
     const ownerId = await this.oauthState.consume(query.state);
-    const installation = await this.integration.finishInstallation(
-      ownerId,
-      query.code,
-      query.installation_id,
-    );
+    const installation = query.installation_id === undefined
+      ? await this.integration.reconnect(ownerId, query.code)
+      : await this.integration.finishInstallation(ownerId, query.code, query.installation_id);
 
     response.clearCookie(OAUTH_STATE_COOKIE, {
       path: "/v1/integrations/github/callback",

@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  ConflictException,
   Injectable,
   UnauthorizedException,
 } from "@nestjs/common";
@@ -12,6 +13,12 @@ import type {
   GitHubRepository,
 } from "./github.types.js";
 
+export class GitHubRequestError extends BadGatewayException {
+  constructor(readonly upstreamStatus: number) {
+    super(`GitHub API request failed with status ${upstreamStatus}`);
+  }
+}
+
 @Injectable()
 export class GitHubApiService {
   constructor(private readonly config: GitHubConfig) {}
@@ -21,6 +28,25 @@ export class GitHubApiService {
     const url = new URL(`https://github.com/apps/${slug}/installations/new`);
     url.searchParams.set("state", state);
     return url.toString();
+  }
+
+  buildAuthorizationUrl(state: string): string {
+    const url = new URL("https://github.com/login/oauth/authorize");
+    url.searchParams.set("client_id", this.config.require("GITHUB_CLIENT_ID"));
+    url.searchParams.set("redirect_uri", `${this.config.apiPublicUrl}/v1/integrations/github/callback`);
+    url.searchParams.set("state", state);
+    return url.toString();
+  }
+
+  async listUserInstallations(accessToken: string): Promise<GitHubInstallation[]> {
+    const installations: GitHubInstallation[] = [];
+    for (let page = 1; ; page += 1) {
+      const result = await this.githubRequest<{ installations: GitHubInstallation[] }>(
+        `/user/installations?per_page=100&page=${page}`, accessToken,
+      );
+      installations.push(...result.installations);
+      if (result.installations.length < 100) return installations;
+    }
   }
 
   async exchangeOAuthCode(code: string): Promise<GitHubOAuthToken> {
@@ -85,12 +111,22 @@ export class GitHubApiService {
   }
 
   private async createInstallationToken(installationId: number): Promise<string> {
-    const result = await this.githubRequest<{ token: string }>(
-      `/app/installations/${installationId}/access_tokens`,
-      await this.createAppJwt(),
-      { method: "POST" },
-    );
-    return result.token;
+    try {
+      const result = await this.githubRequest<{ token: string }>(
+        `/app/installations/${installationId}/access_tokens`,
+        await this.createAppJwt(),
+        { method: "POST" },
+      );
+      return result.token;
+    } catch (error) {
+      if (error instanceof GitHubRequestError && error.upstreamStatus === 404) {
+        throw new ConflictException({
+          code: "GITHUB_INSTALLATION_UNAVAILABLE",
+          message: "Esta instalação não está mais acessível. Se você reinstalou o App, clique em Reconectar GitHub para atualizar a conexão.",
+        });
+      }
+      throw error;
+    }
   }
 
   private async createAppJwt(): Promise<string> {
@@ -131,9 +167,7 @@ export class GitHubApiService {
     });
 
     if (!response.ok) {
-      throw new BadGatewayException(
-        `GitHub API request failed with status ${response.status}`,
-      );
+      throw new GitHubRequestError(response.status);
     }
 
     return (await response.json()) as T;

@@ -73,4 +73,16 @@ Não há commit direto nem merge automático na branch principal. O ZIP continua
 
 ## Estado atual
 
+### Reinstalação e reconexão
+
+Se o App foi removido e instalado diretamente no GitHub, use **Reconectar GitHub** no infrAI (ou **Já instalei o App · Reconectar**). Esse botão inicia OAuth por `POST /v1/integrations/github/reconnect`, valida cookie e estado e consulta `/user/installations` com o token do usuário. O callback de reconexão não exige `installation_id`.
+
+Depois de validar o acesso, a API salva as instalações atuais disponíveis para esse usuário e marca IDs anteriores da mesma conta GitHub e mesmo proprietário como removidos. Vínculos de projetos aos IDs antigos ficam desconectados e precisam ser selecionados novamente. Instalações vinculadas a outro usuário do infrAI não são transferidas. Nenhum token é persistido e nenhuma migration adicional é necessária.
+
+Um 404 ao emitir o token da instalação retorna `GITHUB_INSTALLATION_UNAVAILABLE`; a tela oferece reconexão sem afirmar que a lista de repositórios está vazia. Um 403 ou erro de rede continua sendo tratado como falha de acesso/consulta.
+
+Validação local sem chamadas reais ao GitHub: `pnpm --filter @infrai/api test:github`.
+
+### Funcionalidades implementadas
+
 A API NestJS já expõe health check, status de configuração, início/callback OAuth, listagem de instalações e repositórios, vínculo do repositório ao projeto e webhook assinado com deduplicação. Snapshot por SHA, análise da base e publicação da pull request continuam como próximas fatias.

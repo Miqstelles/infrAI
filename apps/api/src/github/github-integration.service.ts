@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -32,6 +33,31 @@ export class GitHubIntegrationService {
     );
     const installation = await this.githubApi.getInstallation(installationId);
 
+    return this.saveInstallation(ownerId, installation);
+  }
+
+  async reconnect(ownerId: string, code: string): Promise<{ accountLogin: string; installationId: string }> {
+    const token = await this.githubApi.exchangeOAuthCode(code);
+    const installations = await this.githubApi.listUserInstallations(token.access_token);
+    let firstSaved: { accountLogin: string; installationId: string } | undefined;
+    for (const installation of installations) {
+      if (installation.suspended_at) continue;
+      const existing = await this.prisma.gitHubInstallation.findUnique({
+        where: { githubInstallationId: BigInt(installation.id) },
+        select: { ownerId: true },
+      });
+      // User authorization must never transfer an installation from another workspace.
+      if (existing && existing.ownerId !== ownerId) continue;
+      const saved = await this.saveInstallation(ownerId, installation);
+      firstSaved ??= saved;
+    }
+    if (!firstSaved) {
+      throw new BadRequestException("Nenhuma instalação ativa disponível para esta conta. Instale o GitHub App em uma conta autorizada e volte ao infrAI.");
+    }
+    return firstSaved;
+  }
+
+  private async saveInstallation(ownerId: string, installation: GitHubInstallation) {
     const existing = await this.prisma.gitHubInstallation.findUnique({
       where: { githubInstallationId: BigInt(installation.id) },
       select: { ownerId: true },
@@ -43,15 +69,32 @@ export class GitHubIntegrationService {
       );
     }
 
-    const saved = await this.prisma.gitHubInstallation.upsert({
-      where: { githubInstallationId: BigInt(installation.id) },
-      update: this.mapInstallation(installation),
-      create: {
+    const saved = await this.prisma.$transaction(async (tx) => {
+      const current = await tx.gitHubInstallation.upsert({
+        where: { githubInstallationId: BigInt(installation.id), ownerId },
+        update: this.mapInstallation(installation),
+        create: {
+          ownerId,
+          githubInstallationId: BigInt(installation.id),
+          ...this.mapInstallation(installation),
+        },
+        select: { id: true, accountLogin: true },
+      });
+      // Only supersede the same GitHub account after proving current access via OAuth.
+      const stale = {
         ownerId,
-        githubInstallationId: BigInt(installation.id),
-        ...this.mapInstallation(installation),
-      },
-      select: { id: true, accountLogin: true },
+        accountId: BigInt(installation.account.id),
+        githubInstallationId: { not: BigInt(installation.id) },
+      };
+      await tx.repositoryConnection.updateMany({
+        where: { installation: stale, disconnectedAt: null },
+        data: { disconnectedAt: new Date() },
+      });
+      await tx.gitHubInstallation.updateMany({
+        where: { ...stale, status: { not: GitHubInstallationStatus.REMOVED } },
+        data: { status: GitHubInstallationStatus.REMOVED, removedAt: new Date() },
+      });
+      return current;
     });
 
     return {
