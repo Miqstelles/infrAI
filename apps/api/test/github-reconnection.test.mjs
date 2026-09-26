@@ -9,6 +9,8 @@ import {
   GitHubRequestError,
 } from "../dist/github/github-api.service.js";
 import { GitHubIntegrationService } from "../dist/github/github-integration.service.js";
+import { GitHubRepository } from "../dist/github/github.repository.js";
+import { ProjectsRepository } from "../dist/projects/projects.repository.js";
 import { GitHubController } from "../dist/github/github.controller.js";
 
 const installation = {
@@ -211,7 +213,15 @@ function fixture({ installations = [installation], otherOwner = false } = {}) {
     assertUserCanAccessInstallation: async () => {},
     getInstallation: async () => installation,
   };
-  return { target: new GitHubIntegrationService(prisma, api), writes, api };
+  return {
+    target: new GitHubIntegrationService(
+      new GitHubRepository(prisma),
+      api,
+      new ProjectsRepository(prisma),
+    ),
+    writes,
+    api,
+  };
 }
 
 test("reconnection saves the current ID and retires only older IDs for the same account and owner", async () => {

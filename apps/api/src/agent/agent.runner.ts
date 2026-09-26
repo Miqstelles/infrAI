@@ -52,16 +52,57 @@ export class AgentRunner {
       calls: [],
     };
     let upperBoundSpent = 0;
-    const seen = new Set<string>();
+    const seen = new Map<string, string>();
+    const startedAt = Date.now();
+    let modelCalls = 0;
+    let catalogCalls = 0;
+    let finalize = false;
+    const finalInstruction: LlmMessage = {
+      role: "system",
+      content:
+        "Finalize agora, sem ferramentas, com os resultados disponíveis. Se há proposta validada, apresente-a para revisão; caso contrário, explique as lacunas e faça até três perguntas úteis. Não invente preços nem afirme ter salvo ou confirmado algo.",
+    };
     try {
       while (true) {
         signal.throwIfAborted();
+        finalize ||=
+          modelCalls >= this.config.maxModelCalls - 1 ||
+          result.calls.length >= this.config.maxTools ||
+          Date.now() - startedAt >= this.config.timeoutMs - 30000;
+        let availableTools = finalize
+          ? []
+          : toolDefinitions.filter((tool) => {
+              if (tool.function.name === "buscar_catalogo")
+                return catalogCalls < this.config.maxCatalogCalls;
+              if (tool.function.name === "consultar_projeto")
+                return !result.calls.some(
+                  (call) => call.name === "consultar_projeto",
+                );
+              return true;
+            });
+        let requestMessages = finalize
+          ? [...messages, finalInstruction]
+          : messages;
         // UTF-8 bytes are a conservative input-token upper bound; reserve the full output allowance.
-        const inputBound =
+        const estimate = () =>
           Buffer.byteLength(
-            JSON.stringify({ messages, tools: toolDefinitions }),
+            JSON.stringify({
+              messages: requestMessages,
+              tools: availableTools,
+            }),
             "utf8",
           ) + 1024;
+        let inputBound = estimate();
+        if (
+          !finalize &&
+          upperBoundSpent + inputBound + this.config.maxOutput >
+            this.config.turnBudget
+        ) {
+          finalize = true;
+          availableTools = [];
+          requestMessages = [...messages, finalInstruction];
+          inputBound = estimate();
+        }
         if (
           upperBoundSpent + inputBound + this.config.maxOutput >
           this.config.turnBudget
@@ -70,7 +111,12 @@ export class AgentRunner {
           break;
         }
         upperBoundSpent += inputBound + this.config.maxOutput;
-        const response = await this.provider.complete(messages, signal);
+        modelCalls++;
+        const response = await this.provider.complete(
+          requestMessages,
+          signal,
+          availableTools,
+        );
         signal.throwIfAborted();
         result.inputTokens += response.usage.prompt_tokens;
         result.outputTokens += response.usage.completion_tokens;
@@ -86,25 +132,44 @@ export class AgentRunner {
           result.stopReason = "final_answer";
           return result;
         }
-        if (result.calls.length + calls.length > this.config.maxTools) {
+        // A provider ignoring finalization must never execute another tool.
+        if (finalize) {
           result.stopReason = "step_limit";
           break;
         }
         messages.push(response.message); // Reasoning is transient only, required by the provider for tool continuation.
         for (const call of calls) {
           signal.throwIfAborted();
-          const signature = `${call.function.name}:${call.function.arguments}`;
-          if (seen.has(signature)) {
-            result.stopReason = "repeated_call";
-            return this.stopped(result);
-          }
-          seen.add(signature);
           const started = Date.now();
           let args: unknown;
           try {
             args = JSON.parse(call.function.arguments);
           } catch {
             throw new LlmError("INVALID_TOOL_ARGUMENTS");
+          }
+          const signature = `${call.function.name}:${JSON.stringify(canonical(args))}`;
+          const cached = seen.get(signature);
+          const exhausted =
+            result.calls.length >= this.config.maxTools ||
+            (call.function.name === "buscar_catalogo" &&
+              catalogCalls >= this.config.maxCatalogCalls) ||
+            (call.function.name === "consultar_projeto" &&
+              result.calls.some((item) => item.name === "consultar_projeto"));
+          if (cached !== undefined || exhausted || result.draft) {
+            // Answer every call in a batch to preserve the provider's tool protocol.
+            messages.push({
+              role: "tool",
+              tool_call_id: call.id,
+              content:
+                cached ??
+                JSON.stringify({
+                  error: "TOOL_LIMIT",
+                  message:
+                    "Use os resultados anteriores e finalize sem novas consultas.",
+                }),
+            });
+            finalize = true;
+            continue;
           }
           let value: unknown;
           try {
@@ -133,6 +198,7 @@ export class AgentRunner {
             result: value as object,
             durationMs: Date.now() - started,
           });
+          if (call.function.name === "buscar_catalogo") catalogCalls++;
           if (call.function.name === "propor_plano")
             result.draft = value as { plan: Plan; quote: Quote };
           if (call.function.name === "encerrar_consulta") {
@@ -142,8 +208,10 @@ export class AgentRunner {
           const content = JSON.stringify(value);
           if (Buffer.byteLength(content) > 18000)
             throw new LlmError("TOOL_OUTPUT_LIMIT");
+          seen.set(signature, content);
           messages.push({ role: "tool", tool_call_id: call.id, content });
         }
+        finalize ||= !!result.draft;
       }
     } catch (error) {
       result.stopReason = signal.aborted
@@ -159,7 +227,23 @@ export class AgentRunner {
     result.answer =
       result.stopReason === "escalated"
         ? "Continue pelo formulário guiado. Nenhuma alteração de infraestrutura foi executada."
-        : "Não foi possível concluir este turno dentro dos limites ou houve uma falha na integração. Nenhuma proposta foi confirmada. Você pode tentar uma pergunta menor ou usar o formulário guiado.";
+        : result.stopReason === "timeout"
+          ? "A análise atingiu o limite de tempo. Nenhuma proposta foi confirmada. Continue com uma pergunta específica sobre o projeto; você não precisa reconectar seu repositório."
+          : result.stopReason === "step_limit"
+            ? "A IA tentou continuar consultando após o limite deste turno. Nenhuma proposta foi confirmada. Informe qual parte da arquitetura deseja definir primeiro para continuarmos."
+            : "Não foi possível concluir este turno dentro dos limites ou houve uma falha na integração. Nenhuma proposta foi confirmada. Você pode tentar uma pergunta menor ou usar o formulário guiado.";
     return result;
   }
+}
+
+// Equivalent JSON objects must not bypass per-turn deduplication.
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, item]) => [key, canonical(item)]),
+    );
+  return value;
 }

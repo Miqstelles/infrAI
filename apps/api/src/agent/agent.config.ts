@@ -8,10 +8,18 @@ export class AgentConfig {
   readonly turnBudget: number;
   readonly sessionBudget: number;
   readonly dailyBudget: number;
-  readonly timeoutMs = 45_000;
+  readonly timeoutMs: number;
+  readonly reasoningEffort: "low" | "high" | "max";
   readonly maxTools = 8;
+  readonly maxModelCalls = 5;
+  readonly maxCatalogCalls = 2;
 
   constructor(private readonly config: ConfigService) {
+    this.timeoutMs = this.integer("AGENT_TIMEOUT_MS", 120000, 60000, 120000);
+    const effort = config.get<string>("GLM_REASONING_EFFORT") ?? "low";
+    if (!["low", "high", "max"].includes(effort))
+      throw new Error("GLM_REASONING_EFFORT must be low, high or max");
+    this.reasoningEffort = effort as "low" | "high" | "max";
     this.model = config.get<string>("GLM_MODEL")?.trim() || "glm-5.3-flash";
     if (!/^glm-[a-z0-9.-]{1,100}$/.test(this.model))
       throw new Error("Invalid GLM_MODEL");

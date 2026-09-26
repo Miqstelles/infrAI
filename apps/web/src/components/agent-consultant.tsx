@@ -118,6 +118,7 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
       const next = await apiRequest<AgentSession>(
         `/agent/sessions/${current.id}/messages`,
         { method: "POST", body: JSON.stringify(input) },
+        150000,
       );
       if (generation.current !== epoch) return;
       setSession(next);
@@ -276,7 +277,7 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
               {busy && (
                 <p className="consultant-working" role="status">
                   <LoaderCircle className="spin" size={16} /> Consultando e
-                  validando. Pode levar até 45 segundos…
+                  validando. A análise pode levar até 2 minutos…
                 </p>
               )}
               <div ref={endRef} />

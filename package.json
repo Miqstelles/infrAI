@@ -10,6 +10,7 @@
   "scripts": {
     "format": "prettier . --write",
     "format:check": "prettier . --check",
+    "check:repositories": "node scripts/check-repositories.mjs",
     "dev": "pnpm --parallel --filter @infrai/web --filter @infrai/api dev",
     "dev:web": "pnpm --filter @infrai/web dev",
     "dev:api": "pnpm --filter @infrai/api dev",
@@ -30,7 +31,7 @@
     "db:local:up": "docker compose up -d --wait db",
     "db:local:down": "docker compose down",
     "db:local:logs": "docker compose logs -f db",
-    "typecheck": "pnpm db:generate && pnpm --filter @infrai/web typecheck && pnpm --filter @infrai/api typecheck",
+    "typecheck": "pnpm check:repositories && pnpm db:generate && pnpm --filter @infrai/web typecheck && pnpm --filter @infrai/api typecheck",
     "typecheck:web": "pnpm db:generate && pnpm --filter @infrai/web typecheck",
     "typecheck:api": "pnpm db:generate && pnpm --filter @infrai/api typecheck"
   },

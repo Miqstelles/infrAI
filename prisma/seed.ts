@@ -1,7 +1,6 @@
 import "dotenv/config";
 import { createHash } from "node:crypto";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "./generated/client/client.ts";
+import { createMaintenanceContext } from "../apps/api/src/database/maintenance-context.ts";
 import {
   ArtifactGenerationKind,
   ArtifactGenerationStatus,
@@ -34,8 +33,7 @@ if (!isLocalDatabase && process.env.ALLOW_DEMO_SEED !== "true") {
   );
 }
 
-const adapter = new PrismaPg({ connectionString });
-const prisma = new PrismaClient({ adapter });
+const { repositories, disconnect } = createMaintenanceContext(connectionString);
 
 const ids = {
   users: {
@@ -319,19 +317,7 @@ async function seedUsers(): Promise<void> {
   ];
 
   for (const user of users) {
-    await prisma.$executeRaw`
-      INSERT INTO auth.users (id, email, raw_user_meta_data)
-      VALUES (${user.id}::uuid, ${user.email}, ${JSON.stringify({ name: user.name })}::jsonb)
-      ON CONFLICT (id) DO UPDATE SET
-        email = EXCLUDED.email,
-        raw_user_meta_data = EXCLUDED.raw_user_meta_data
-    `;
-
-    await prisma.profile.upsert({
-      where: { id: user.id },
-      update: { email: user.email, name: user.name },
-      create: { id: user.id, email: user.email, name: user.name },
-    });
+    await repositories.identity.upsertUser(user);
   }
 }
 
@@ -341,7 +327,7 @@ async function seedCatalog(): Promise<
   const providerIds = new Map<string, string>();
 
   for (const provider of providers) {
-    const savedProvider = await prisma.cloudProvider.upsert({
+    const savedProvider = await repositories.catalog.seedUpsertCloudProvider({
       where: { slug: provider.slug },
       update: { name: provider.name, active: true },
       create: provider,
@@ -356,7 +342,7 @@ async function seedCatalog(): Promise<
     if (!providerId)
       throw new Error(`Provider not found for ${entry.providerSlug}`);
 
-    const service = await prisma.cloudService.upsert({
+    const service = await repositories.catalog.seedUpsertCloudService({
       where: { providerId_slug: { providerId, slug: entry.slug } },
       update: {
         name: entry.name,
@@ -378,12 +364,14 @@ async function seedCatalog(): Promise<
       },
     });
 
-    const existingPrice = await prisma.servicePrice.findUnique({
-      where: { id: entry.price.id },
-    });
+    const existingPrice = await repositories.catalog.seedFindUniqueServicePrice(
+      {
+        where: { id: entry.price.id },
+      },
+    );
     const price =
       existingPrice ??
-      (await prisma.servicePrice.create({
+      (await repositories.catalog.seedCreateServicePrice({
         data: {
           id: entry.price.id,
           cloudServiceId: service.id,
@@ -432,7 +420,7 @@ async function seedProjects(): Promise<void> {
   ];
 
   for (const project of projects) {
-    await prisma.project.upsert({
+    await repositories.projects.seedUpsertProject({
       where: { id: project.id },
       update: { ...project, archivedAt: null },
       create: project,
@@ -485,22 +473,24 @@ async function seedProjects(): Promise<void> {
   ];
 
   for (const profile of demandProfiles) {
-    const exists = await prisma.demandProfile.findUnique({
+    const exists = await repositories.projects.seedFindUniqueDemandProfile({
       where: { id: profile.id },
       select: { id: true },
     });
-    if (!exists) await prisma.demandProfile.create({ data: profile });
+    if (!exists)
+      await repositories.projects.seedCreateDemandProfile({ data: profile });
   }
 }
 
 async function seedGenerationArtifacts(): Promise<void> {
-  const sourceSnapshot = await prisma.sourceSnapshot.findUnique({
-    where: { id: ids.sourceSnapshots.scheduling },
-    select: { id: true },
-  });
+  const sourceSnapshot =
+    await repositories.projects.seedFindUniqueSourceSnapshot({
+      where: { id: ids.sourceSnapshots.scheduling },
+      select: { id: true },
+    });
 
   if (!sourceSnapshot) {
-    await prisma.sourceSnapshot.create({
+    await repositories.projects.seedCreateSourceSnapshot({
       data: {
         id: ids.sourceSnapshots.scheduling,
         projectId: ids.projects.scheduling,
@@ -542,13 +532,14 @@ async function seedGenerationArtifacts(): Promise<void> {
     ],
   };
 
-  const infrastructurePlan = await prisma.infrastructurePlan.findUnique({
-    where: { id: ids.infrastructurePlans.aws },
-    select: { id: true },
-  });
+  const infrastructurePlan =
+    await repositories.recommendations.seedFindUniqueInfrastructurePlan({
+      where: { id: ids.infrastructurePlans.aws },
+      select: { id: true },
+    });
 
   if (!infrastructurePlan) {
-    await prisma.infrastructurePlan.create({
+    await repositories.recommendations.seedCreateInfrastructurePlan({
       data: {
         id: ids.infrastructurePlans.aws,
         alternativeId: ids.alternatives.aws,
@@ -563,13 +554,14 @@ async function seedGenerationArtifacts(): Promise<void> {
     });
   }
 
-  const generation = await prisma.artifactGeneration.findUnique({
-    where: { id: ids.artifactGenerations.aws },
-    select: { id: true },
-  });
+  const generation =
+    await repositories.recommendations.seedFindUniqueArtifactGeneration({
+      where: { id: ids.artifactGenerations.aws },
+      select: { id: true },
+    });
 
   if (!generation) {
-    await prisma.artifactGeneration.create({
+    await repositories.recommendations.seedCreateArtifactGeneration({
       data: {
         id: ids.artifactGenerations.aws,
         infrastructurePlanId: ids.infrastructurePlans.aws,
@@ -605,13 +597,14 @@ async function seedGenerationArtifacts(): Promise<void> {
 }
 
 async function seedGitHubIntegration(): Promise<void> {
-  const installation = await prisma.gitHubInstallation.findUnique({
-    where: { id: ids.githubInstallations.ana },
-    select: { id: true },
-  });
+  const installation =
+    await repositories.github.seedFindUniqueGitHubInstallation({
+      where: { id: ids.githubInstallations.ana },
+      select: { id: true },
+    });
 
   if (!installation) {
-    await prisma.gitHubInstallation.create({
+    await repositories.github.seedCreateGitHubInstallation({
       data: {
         id: ids.githubInstallations.ana,
         ownerId: ids.users.ana,
@@ -631,7 +624,7 @@ async function seedGitHubIntegration(): Promise<void> {
     });
   }
 
-  const repositories = [
+  const demoRepositories = [
     {
       id: ids.repositoryConnections.store,
       projectId: ids.projects.store,
@@ -650,14 +643,16 @@ async function seedGitHubIntegration(): Promise<void> {
     },
   ];
 
-  for (const repository of repositories) {
-    const exists = await prisma.repositoryConnection.findUnique({
-      where: { id: repository.id },
-      select: { id: true },
-    });
+  for (const repository of demoRepositories) {
+    const exists = await repositories.github.seedFindUniqueRepositoryConnection(
+      {
+        where: { id: repository.id },
+        select: { id: true },
+      },
+    );
 
     if (!exists) {
-      await prisma.repositoryConnection.create({
+      await repositories.github.seedCreateRepositoryConnection({
         data: {
           ...repository,
           installationId: ids.githubInstallations.ana,
@@ -671,13 +666,14 @@ async function seedGitHubIntegration(): Promise<void> {
   }
 
   const githubSnapshotId = "c1000000-0000-4000-8000-000000000002";
-  const githubSnapshot = await prisma.sourceSnapshot.findUnique({
-    where: { id: githubSnapshotId },
-    select: { id: true },
-  });
+  const githubSnapshot =
+    await repositories.projects.seedFindUniqueSourceSnapshot({
+      where: { id: githubSnapshotId },
+      select: { id: true },
+    });
 
   if (!githubSnapshot) {
-    await prisma.sourceSnapshot.create({
+    await repositories.projects.seedCreateSourceSnapshot({
       data: {
         id: githubSnapshotId,
         projectId: ids.projects.scheduling,
@@ -709,13 +705,13 @@ async function seedGitHubIntegration(): Promise<void> {
 }
 
 async function seedRepositoryDelivery(): Promise<void> {
-  const delivery = await prisma.repositoryDelivery.findUnique({
+  const delivery = await repositories.github.seedFindUniqueRepositoryDelivery({
     where: { id: ids.repositoryDeliveries.store },
     select: { id: true },
   });
 
   if (!delivery) {
-    await prisma.repositoryDelivery.create({
+    await repositories.github.seedCreateRepositoryDelivery({
       data: {
         id: ids.repositoryDeliveries.store,
         generationId: ids.artifactGenerations.aws,
@@ -746,10 +742,11 @@ function catalogReference(
 async function seedCompletedRecommendation(
   references: Map<string, { serviceId: string; priceId: string }>,
 ): Promise<void> {
-  const exists = await prisma.recommendation.findUnique({
-    where: { id: ids.recommendations.completed },
-    select: { id: true },
-  });
+  const exists =
+    await repositories.recommendations.seedFindUniqueRecommendation({
+      where: { id: ids.recommendations.completed },
+      select: { id: true },
+    });
   if (exists) return;
 
   const ec2 = catalogReference(references, "amazon-ec2");
@@ -760,8 +757,8 @@ async function seedCompletedRecommendation(
   const cloudSql = catalogReference(references, "google-cloud-sql-postgresql");
   const cloudStorage = catalogReference(references, "google-cloud-storage");
 
-  await prisma.$transaction(async (transaction) => {
-    await transaction.recommendation.create({
+  await repositories.recommendations.seedCompleted({
+    recommendation: {
       data: {
         id: ids.recommendations.completed,
         demandProfileId: ids.demandProfiles.store,
@@ -771,9 +768,8 @@ async function seedCompletedRecommendation(
         llmModel: "demo-model-v1",
         createdAt: new Date("2026-09-20T14:00:00.000Z"),
       },
-    });
-
-    await transaction.architectureAlternative.createMany({
+    },
+    alternatives: {
       data: [
         {
           id: ids.alternatives.aws,
@@ -796,9 +792,8 @@ async function seedCompletedRecommendation(
           createdAt: new Date("2026-09-20T14:00:06.000Z"),
         },
       ],
-    });
-
-    await transaction.infrastructureItem.createMany({
+    },
+    items: {
       data: [
         {
           id: ids.items.ec2,
@@ -874,9 +869,8 @@ async function seedCompletedRecommendation(
           estimatedMonthlyCost: "10.0000",
         },
       ],
-    });
-
-    await transaction.recommendationAttempt.create({
+    },
+    attempt: {
       data: {
         id: ids.attempts.success,
         recommendationId: ids.recommendations.completed,
@@ -889,9 +883,8 @@ async function seedCompletedRecommendation(
         startedAt: new Date("2026-09-20T14:00:00.000Z"),
         finishedAt: new Date("2026-09-20T14:00:04.820Z"),
       },
-    });
-
-    await transaction.recommendationShare.create({
+    },
+    share: {
       data: {
         id: ids.share,
         recommendationId: ids.recommendations.completed,
@@ -901,9 +894,8 @@ async function seedCompletedRecommendation(
         createdAt: new Date("2026-09-20T14:05:00.000Z"),
         expiresAt: new Date("2027-12-31T23:59:59.000Z"),
       },
-    });
-
-    await transaction.recommendation.update({
+    },
+    completion: {
       where: { id: ids.recommendations.completed },
       data: {
         status: RecommendationStatus.CONCLUIDA,
@@ -916,17 +908,18 @@ async function seedCompletedRecommendation(
         ],
         completedAt: new Date("2026-09-20T14:00:05.000Z"),
       },
-    });
+    },
   });
 }
 
 async function seedOtherRecommendationStates(): Promise<void> {
-  const failed = await prisma.recommendation.findUnique({
-    where: { id: ids.recommendations.failed },
-    select: { id: true },
-  });
+  const failed =
+    await repositories.recommendations.seedFindUniqueRecommendation({
+      where: { id: ids.recommendations.failed },
+      select: { id: true },
+    });
   if (!failed) {
-    await prisma.recommendation.create({
+    await repositories.recommendations.seedCreateRecommendation({
       data: {
         id: ids.recommendations.failed,
         demandProfileId: ids.demandProfiles.scheduling,
@@ -957,12 +950,13 @@ async function seedOtherRecommendationStates(): Promise<void> {
     });
   }
 
-  const processing = await prisma.recommendation.findUnique({
-    where: { id: ids.recommendations.processing },
-    select: { id: true },
-  });
+  const processing =
+    await repositories.recommendations.seedFindUniqueRecommendation({
+      where: { id: ids.recommendations.processing },
+      select: { id: true },
+    });
   if (!processing) {
-    await prisma.recommendation.create({
+    await repositories.recommendations.seedCreateRecommendation({
       data: {
         id: ids.recommendations.processing,
         demandProfileId: ids.demandProfiles.portal,
@@ -989,25 +983,25 @@ async function seedOtherRecommendationStates(): Promise<void> {
 
 async function printSummary(): Promise<void> {
   const counts = await Promise.all([
-    prisma.authUser.count(),
-    prisma.profile.count(),
-    prisma.project.count(),
-    prisma.demandProfile.count(),
-    prisma.cloudProvider.count(),
-    prisma.cloudService.count(),
-    prisma.servicePrice.count(),
-    prisma.recommendation.count(),
-    prisma.architectureAlternative.count(),
-    prisma.infrastructureItem.count(),
-    prisma.recommendationShare.count(),
-    prisma.recommendationAttempt.count(),
-    prisma.sourceSnapshot.count(),
-    prisma.infrastructurePlan.count(),
-    prisma.artifactGeneration.count(),
-    prisma.generatedArtifact.count(),
-    prisma.gitHubInstallation.count(),
-    prisma.repositoryConnection.count(),
-    prisma.repositoryDelivery.count(),
+    repositories.identity.seedCountAuthUser(),
+    repositories.identity.seedCountProfile(),
+    repositories.projects.seedCountProject(),
+    repositories.projects.seedCountDemandProfile(),
+    repositories.catalog.seedCountCloudProvider(),
+    repositories.catalog.seedCountCloudService(),
+    repositories.catalog.seedCountServicePrice(),
+    repositories.recommendations.seedCountRecommendation(),
+    repositories.recommendations.seedCountArchitectureAlternative(),
+    repositories.recommendations.seedCountInfrastructureItem(),
+    repositories.recommendations.seedCountRecommendationShare(),
+    repositories.recommendations.seedCountRecommendationAttempt(),
+    repositories.projects.seedCountSourceSnapshot(),
+    repositories.recommendations.seedCountInfrastructurePlan(),
+    repositories.recommendations.seedCountArtifactGeneration(),
+    repositories.recommendations.seedCountGeneratedArtifact(),
+    repositories.github.seedCountGitHubInstallation(),
+    repositories.github.seedCountRepositoryConnection(),
+    repositories.github.seedCountRepositoryDelivery(),
   ]);
 
   console.table(
@@ -1052,9 +1046,9 @@ async function main(): Promise<void> {
 }
 
 main()
-  .then(async () => prisma.$disconnect())
+  .then(async () => disconnect())
   .catch(async (error: unknown) => {
     console.error(error);
-    await prisma.$disconnect();
+    await disconnect();
     process.exit(1);
   });

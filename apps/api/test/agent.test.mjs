@@ -62,6 +62,9 @@ for (const bad of [
   { AGENT_ENABLED: "yes" },
   { GLM_MODEL: "../../bad" },
   { AGENT_SESSION_TOKEN_BUDGET: "1" },
+  { AGENT_TIMEOUT_MS: "120001" },
+  { AGENT_TIMEOUT_MS: "59999" },
+  { GLM_REASONING_EFFORT: "none" },
 ]) {
   test(`should reject invalid configuration ${Object.keys(bad)[0]}`, () => {
     assert.throws(() => new AgentConfig(new ConfigService(bad)));
@@ -170,6 +173,7 @@ test("should call inference endpoint with backend key and preserve tool reasonin
   assert.equal(actual.init.headers.Authorization, "Bearer test-only-key");
   assert.equal(actual.body.model, "glm-5.3-flash");
   assert.equal(actual.body.tool_choice, "auto");
+  assert.equal(actual.body.reasoning_effort, "low");
   assert.equal(actual.body.tools.length, 5);
   assert.equal(result.message.reasoning_content, "private transient reasoning");
 });
@@ -274,7 +278,7 @@ test("should stop repeated tool calls without executing twice", async () => {
     config(),
   );
   const result = await target.run("user", "project", [], "oi", signal());
-  assert.equal(result.stopReason, "repeated_call");
+  assert.equal(result.stopReason, "step_limit");
   assert.equal(executions, 1);
   assert.equal(result.calls.length, 1);
 });
@@ -317,7 +321,7 @@ test("should stop at eight tool calls", async () => {
           {
             id: String(calls++),
             function: {
-              name: "buscar_catalogo",
+              name: "simular_custo",
               arguments: JSON.stringify({ query: String(calls) }),
             },
           },
@@ -329,7 +333,7 @@ test("should stop at eight tool calls", async () => {
   const target = new AgentRunner(
     mockProvider,
     { execute: async () => ({}) },
-    { ...config(), turnBudget: 200000 },
+    { ...config(), turnBudget: 200000, maxModelCalls: 10 },
   );
   const result = await target.run("u", "p", [], "oi", signal());
   assert.equal(result.stopReason, "step_limit");

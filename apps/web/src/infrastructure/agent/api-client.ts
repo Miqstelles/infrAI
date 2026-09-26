@@ -3,13 +3,14 @@ import { getSupabaseBrowserClient } from "../auth/supabase-browser";
 export async function apiRequest<T>(
   path: string,
   init: RequestInit = {},
+  timeoutMs = 60000,
 ): Promise<T> {
   const supabase = getSupabaseBrowserClient();
   if (!supabase)
     throw new Error("Configure o Supabase no frontend para entrar.");
   const { data } = await supabase.auth.getSession();
   if (!data.session) throw new Error("Entre na sua conta para continuar.");
-  const timeout = AbortSignal.timeout(60000);
+  const timeout = AbortSignal.timeout(timeoutMs);
   const response = await fetch(
     `${(process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001").replace(/\/$/, "")}/v1${path}`,
     {

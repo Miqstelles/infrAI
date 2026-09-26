@@ -56,7 +56,11 @@ const responseSchema = z.object({
 @Injectable()
 export class GlmProvider {
   constructor(private readonly config: AgentConfig) {}
-  async complete(messages: LlmMessage[], signal: AbortSignal) {
+  async complete(
+    messages: LlmMessage[],
+    signal: AbortSignal,
+    availableTools = toolDefinitions,
+  ) {
     signal.throwIfAborted();
     const response = await fetch(
       "https://api.z.ai/api/paas/v4/chat/completions",
@@ -71,11 +75,15 @@ export class GlmProvider {
         body: JSON.stringify({
           model: this.config.model,
           messages,
-          tools: toolDefinitions,
-          tool_choice: "auto",
+          ...(availableTools.length
+            ? { tools: availableTools, tool_choice: "auto" }
+            : {}),
           stream: false,
           max_tokens: this.config.maxOutput,
           thinking: { type: "enabled", clear_thinking: false },
+          ...(/^glm-5\.[23](?:-|$)/.test(this.config.model)
+            ? { reasoning_effort: this.config.reasoningEffort }
+            : {}),
         }),
       },
     );

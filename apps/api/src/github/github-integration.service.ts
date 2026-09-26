@@ -10,15 +10,20 @@ import {
   GitHubInstallationStatus,
   GitHubRepositorySelection,
 } from "../generated/prisma/enums.js";
-import { PrismaService } from "../database/prisma.service.js";
+import { GitHubRepository } from "./github.repository.js";
+import { ProjectsRepository } from "../projects/projects.repository.js";
 import { GitHubApiService } from "./github-api.service.js";
-import type { GitHubInstallation, GitHubRepository } from "./github.types.js";
+import type {
+  GitHubInstallation,
+  GitHubRepository as GitHubRepositoryData,
+} from "./github.types.js";
 
 @Injectable()
 export class GitHubIntegrationService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly repository: GitHubRepository,
     private readonly githubApi: GitHubApiService,
+    private readonly projects: ProjectsRepository,
   ) {}
 
   async finishInstallation(
@@ -48,10 +53,7 @@ export class GitHubIntegrationService {
       { accountLogin: string; installationId: string } | undefined;
     for (const installation of installations) {
       if (installation.suspended_at) continue;
-      const existing = await this.prisma.gitHubInstallation.findUnique({
-        where: { githubInstallationId: BigInt(installation.id) },
-        select: { ownerId: true },
-      });
+      const existing = await this.repository.findOwner(installation.id);
       // User authorization must never transfer an installation from another workspace.
       if (existing && existing.ownerId !== ownerId) continue;
       const saved = await this.saveInstallation(ownerId, installation);
@@ -69,10 +71,7 @@ export class GitHubIntegrationService {
     ownerId: string,
     installation: GitHubInstallation,
   ) {
-    const existing = await this.prisma.gitHubInstallation.findUnique({
-      where: { githubInstallationId: BigInt(installation.id) },
-      select: { ownerId: true },
-    });
+    const existing = await this.repository.findOwner(installation.id);
 
     if (existing && existing.ownerId !== ownerId) {
       throw new ConflictException(
@@ -80,36 +79,11 @@ export class GitHubIntegrationService {
       );
     }
 
-    const saved = await this.prisma.$transaction(async (tx) => {
-      const current = await tx.gitHubInstallation.upsert({
-        where: { githubInstallationId: BigInt(installation.id), ownerId },
-        update: this.mapInstallation(installation),
-        create: {
-          ownerId,
-          githubInstallationId: BigInt(installation.id),
-          ...this.mapInstallation(installation),
-        },
-        select: { id: true, accountLogin: true },
-      });
-      // Only supersede the same GitHub account after proving current access via OAuth.
-      const stale = {
-        ownerId,
-        accountId: BigInt(installation.account.id),
-        githubInstallationId: { not: BigInt(installation.id) },
-      };
-      await tx.repositoryConnection.updateMany({
-        where: { installation: stale, disconnectedAt: null },
-        data: { disconnectedAt: new Date() },
-      });
-      await tx.gitHubInstallation.updateMany({
-        where: { ...stale, status: { not: GitHubInstallationStatus.REMOVED } },
-        data: {
-          status: GitHubInstallationStatus.REMOVED,
-          removedAt: new Date(),
-        },
-      });
-      return current;
-    });
+    const saved = await this.repository.saveInstallation(
+      ownerId,
+      installation,
+      this.mapInstallation(installation),
+    );
 
     return {
       accountLogin: saved.accountLogin,
@@ -127,18 +101,7 @@ export class GitHubIntegrationService {
       status: GitHubInstallationStatus;
     }>
   > {
-    const installations = await this.prisma.gitHubInstallation.findMany({
-      where: { ownerId, status: { not: GitHubInstallationStatus.REMOVED } },
-      orderBy: { installedAt: "desc" },
-      select: {
-        id: true,
-        githubInstallationId: true,
-        accountLogin: true,
-        accountType: true,
-        repositorySelection: true,
-        status: true,
-      },
-    });
+    const installations = await this.repository.listInstallations(ownerId);
 
     return installations.map((installation) => ({
       ...installation,
@@ -179,10 +142,7 @@ export class GitHubIntegrationService {
     repositoryId: string,
   ): Promise<{ id: string; fullName: string; defaultBranch: string }> {
     const [project, installation] = await Promise.all([
-      this.prisma.project.findFirst({
-        where: { id: projectId, ownerId, archivedAt: null },
-        select: { id: true },
-      }),
+      this.projects.findOwned(ownerId, projectId),
       this.requireActiveInstallation(ownerId, installationId),
     ]);
 
@@ -203,53 +163,19 @@ export class GitHubIntegrationService {
       );
     }
 
-    try {
-      return await this.prisma.repositoryConnection.upsert({
-        where: { projectId },
-        update: {
-          installationId,
-          githubRepositoryId: BigInt(repositoryId),
-          ownerLogin: repository.owner.login,
-          name: repository.name,
-          fullName: repository.full_name,
-          defaultBranch: repository.default_branch,
-          private: repository.private,
-          archived: repository.archived,
-          disconnectedAt: null,
-        },
-        create: {
-          projectId,
-          installationId,
-          githubRepositoryId: BigInt(repositoryId),
-          ownerLogin: repository.owner.login,
-          name: repository.name,
-          fullName: repository.full_name,
-          defaultBranch: repository.default_branch,
-          private: repository.private,
-          archived: repository.archived,
-        },
-        select: { id: true, fullName: true, defaultBranch: true },
-      });
-    } catch (error) {
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === "P2002"
-      ) {
-        throw new ConflictException(
-          "Repository is already connected to another project",
-        );
-      }
-      throw error;
-    }
+    return this.repository.connectRepository(
+      projectId,
+      installationId,
+      repositoryId,
+      repository,
+    );
   }
 
   private async requireActiveInstallation(ownerId: string, id: string) {
-    const installation = await this.prisma.gitHubInstallation.findFirst({
-      where: { id, ownerId, status: GitHubInstallationStatus.ACTIVE },
-      select: { id: true, githubInstallationId: true },
-    });
+    const installation = await this.repository.findActiveInstallation(
+      ownerId,
+      id,
+    );
 
     if (!installation) {
       throw new NotFoundException("Active GitHub installation was not found");
@@ -282,7 +208,7 @@ export class GitHubIntegrationService {
     };
   }
 
-  private serializeRepository(repository: GitHubRepository) {
+  private serializeRepository(repository: GitHubRepositoryData) {
     return {
       id: String(repository.id),
       name: repository.name,

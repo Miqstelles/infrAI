@@ -1,0 +1,33 @@
+import "reflect-metadata";
+import { ConfigService } from "@nestjs/config";
+import { PrismaService } from "./prisma.service.js";
+import { IdentityRepository } from "../identity/identity.repository.js";
+import { ProjectsRepository } from "../projects/projects.repository.js";
+import { CatalogRepository } from "../catalog/catalog.repository.js";
+import { RecommendationsRepository } from "../recommendations/recommendations.repository.js";
+import { GitHubRepository } from "../github/github.repository.js";
+import { AgentRepository } from "../agent/agent.repository.js";
+
+// Explicit connection supplied by a guarded seed/test entrypoint; never loads .env.
+export function createMaintenanceContext(connectionString: string) {
+  const db = new PrismaService(
+    new ConfigService({
+      DATABASE_URL: connectionString,
+      DATABASE_POOL_MAX: "3",
+    }),
+  );
+  const projects = new ProjectsRepository(db);
+  const catalog = new CatalogRepository(db);
+  const recommendations = new RecommendationsRepository(db);
+  return {
+    repositories: {
+      identity: new IdentityRepository(db),
+      projects,
+      catalog,
+      recommendations,
+      github: new GitHubRepository(db),
+      agent: new AgentRepository(db, projects, catalog, recommendations),
+    },
+    disconnect: () => db.$disconnect(),
+  };
+}

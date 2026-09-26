@@ -1,0 +1,182 @@
+import { Injectable, NotFoundException } from "@nestjs/common";
+import type { Prisma } from "../generated/prisma/client.js";
+import { PrismaService } from "../database/prisma.service.js";
+
+@Injectable()
+export class ProjectsRepository {
+  constructor(private readonly db: PrismaService) {}
+  create(
+    ownerId: string,
+    input: {
+      name: string;
+      description: string;
+      origin: "GREENFIELD" | "EXISTING_CODEBASE";
+    },
+  ) {
+    return this.db.project.create({
+      data: { ...input, ownerId },
+      select: { id: true, name: true },
+    });
+  }
+  async list(ownerId: string) {
+    return this.db.project.findMany({
+      where: { ownerId, archivedAt: null },
+      orderBy: { updatedAt: "desc" },
+      take: 100,
+      include: {
+        demandProfiles: {
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          include: {
+            recommendations: {
+              orderBy: { createdAt: "desc" },
+              take: 1,
+              include: { alternatives: true },
+            },
+          },
+        },
+      },
+    });
+  }
+  async get(ownerId: string, id: string) {
+    const project = await this.db.project.findFirst({
+      where: { id, ownerId, archivedAt: null },
+      include: {
+        demandProfiles: {
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          include: {
+            recommendations: {
+              orderBy: { createdAt: "desc" },
+              take: 1,
+              include: {
+                alternatives: {
+                  orderBy: { estimatedMonthlyCost: "asc" },
+                  include: {
+                    items: {
+                      include: {
+                        cloudService: { include: { provider: true } },
+                        appliedPrice: true,
+                      },
+                    },
+                  },
+                },
+                attempts: { orderBy: { startedAt: "desc" }, take: 1 },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!project) throw new NotFoundException("Projeto não encontrado.");
+    return project;
+  }
+  async context(
+    ownerId: string,
+    projectId: string,
+    client: Prisma.TransactionClient = this.db,
+  ) {
+    const project = await client.project.findFirst({
+      where: { id: projectId, ownerId, archivedAt: null },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        origin: true,
+        demandProfiles: {
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          include: {
+            recommendations: {
+              orderBy: { createdAt: "desc" },
+              take: 1,
+              select: {
+                summary: true,
+                assumptions: true,
+                status: true,
+                createdAt: true,
+                alternatives: {
+                  take: 3,
+                  select: {
+                    name: true,
+                    estimatedMonthlyCost: true,
+                    currency: true,
+                    items: {
+                      take: 12,
+                      select: {
+                        quantity: true,
+                        justification: true,
+                        estimatedMonthlyCost: true,
+                        cloudService: { select: { name: true } },
+                        appliedPrice: {
+                          select: {
+                            unitPrice: true,
+                            billingUnit: true,
+                            region: true,
+                            collectedAt: true,
+                            sourceUrl: true,
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        repositoryConnection: {
+          select: { fullName: true, defaultBranch: true },
+        },
+      },
+    });
+    if (!project) throw new NotFoundException("Projeto não encontrado.");
+    return project;
+  }
+
+  findOwned(ownerId: string, id: string) {
+    return this.db.project.findFirst({
+      where: { id, ownerId, archivedAt: null },
+      select: { id: true },
+    });
+  }
+  createDemandProfile(
+    data: Prisma.DemandProfileUncheckedCreateInput,
+    client: Prisma.TransactionClient = this.db,
+  ) {
+    return client.demandProfile.create({ data });
+  }
+
+  // Maintenance operations used by the local seed, not exposed by HTTP controllers.
+  seedUpsertProject(args: Prisma.ProjectUpsertArgs) {
+    return this.db.project.upsert(args);
+  }
+  seedFindUniqueDemandProfile(args: Prisma.DemandProfileFindUniqueArgs) {
+    return this.db.demandProfile.findUnique(args);
+  }
+  seedCreateDemandProfile(args: Prisma.DemandProfileCreateArgs) {
+    return this.db.demandProfile.create(args);
+  }
+  seedFindUniqueSourceSnapshot(args: Prisma.SourceSnapshotFindUniqueArgs) {
+    return this.db.sourceSnapshot.findUnique(args);
+  }
+  seedCreateSourceSnapshot(args: Prisma.SourceSnapshotCreateArgs) {
+    return this.db.sourceSnapshot.create(args);
+  }
+  seedCountProject() {
+    return this.db.project.count();
+  }
+  seedCountDemandProfile() {
+    return this.db.demandProfile.count();
+  }
+  seedCountSourceSnapshot() {
+    return this.db.sourceSnapshot.count();
+  }
+
+  seedCreateProject(args: Prisma.ProjectCreateArgs) {
+    return this.db.project.create(args);
+  }
+  countDemandProfiles(args: Prisma.DemandProfileCountArgs) {
+    return this.db.demandProfile.count(args);
+  }
+}

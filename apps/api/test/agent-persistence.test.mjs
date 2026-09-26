@@ -1,9 +1,9 @@
+import { createMaintenanceContext } from "../dist/database/maintenance-context.js";
 import "reflect-metadata";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { randomUUID } from "node:crypto";
 import { ConfigService } from "@nestjs/config";
-import { PrismaService } from "../dist/database/prisma.service.js";
 import { AgentConfig } from "../dist/agent/agent.config.js";
 import { AgentTools } from "../dist/agent/agent.tools.js";
 import { AgentRunner } from "../dist/agent/agent.runner.js";
@@ -17,28 +17,30 @@ assert.equal(
   "postgresql://postgres:local_test_only@127.0.0.1:55439/infrai_agent_test",
   "Start the documented disposable test container first.",
 );
-const db = new PrismaService(
-  new ConfigService({ DATABASE_URL: url, DATABASE_POOL_MAX: "3" }),
-);
-after(() => db.$disconnect());
+const { repositories, disconnect } = createMaintenanceContext(url);
+after(disconnect);
 
 async function fixture(overrides = {}) {
   const ownerId = randomUUID();
   const outsiderId = randomUUID();
   for (const id of [ownerId, outsiderId]) {
-    await db.$executeRaw`INSERT INTO auth.users(id,email,raw_user_meta_data) VALUES (${id}::uuid,${`${id}@example.test`},'{}'::jsonb)`;
+    await repositories.identity.upsertUser({
+      id,
+      email: `${id}@example.test`,
+      name: "Test user",
+    });
   }
-  const project = await db.project.create({
+  const project = await repositories.projects.seedCreateProject({
     data: {
       ownerId,
       name: "Private test project",
       description: "Aplicação web de teste.",
     },
   });
-  const provider = await db.cloudProvider.create({
+  const provider = await repositories.catalog.seedCreateCloudProvider({
     data: { name: "Test provider", slug: randomUUID() },
   });
-  const cloudService = await db.cloudService.create({
+  const cloudService = await repositories.catalog.seedCreateCloudService({
     data: {
       providerId: provider.id,
       name: randomUUID(),
@@ -49,7 +51,7 @@ async function fixture(overrides = {}) {
       limitations: [],
     },
   });
-  const price = await db.servicePrice.create({
+  const price = await repositories.catalog.seedCreateServicePrice({
     data: {
       cloudServiceId: cloudService.id,
       region: "local",
@@ -84,7 +86,7 @@ async function fixture(overrides = {}) {
       ...overrides,
     }),
   );
-  const tools = new AgentTools(db);
+  const tools = new AgentTools(repositories.agent, repositories.projects);
   let requests = 0;
   const mockProvider = {
     complete: async () => {
@@ -125,7 +127,7 @@ async function fixture(overrides = {}) {
     },
   };
   const runner = new AgentRunner(mockProvider, tools, config);
-  const target = new AgentService(db, config, tools, runner);
+  const target = new AgentService(repositories.agent, config, tools, runner);
   const session = await target.createSession(ownerId, project.id);
   return {
     ownerId,
@@ -156,14 +158,19 @@ test("should persist trajectory and draft without writing domain records", async
   assert.equal(result.draft.quote.monthlyCost, "21.0000");
   assert.equal(result.reservedTokens, f.config.turnBudget);
   assert.equal(
-    await db.demandProfile.count({ where: { projectId: f.project.id } }),
+    await repositories.projects.countDemandProfiles({
+      where: { projectId: f.project.id },
+    }),
     0,
   );
   assert.equal(result.lockedUntil, null);
 });
 test("should deny another user on sessions, tools and projects", async () => {
   const f = await fixture();
-  const projects = new ProjectsController(db);
+  const projects = new ProjectsController(
+    repositories.projects,
+    repositories.catalog,
+  );
   await assert.rejects(f.target.getSession(f.outsiderId, f.session.id), {
     status: 404,
   });
@@ -230,10 +237,12 @@ test("should atomically confirm once under concurrent double-clicks", async () =
   ]);
   assert.deepEqual(results[0], results[1]);
   assert.equal(
-    await db.demandProfile.count({ where: { projectId: f.project.id } }),
+    await repositories.projects.countDemandProfiles({
+      where: { projectId: f.project.id },
+    }),
     1,
   );
-  const recommendation = await db.recommendation.findUnique({
+  const recommendation = await repositories.recommendations.findWithItems({
     where: { id: results[0].recommendationId },
     include: { alternatives: { include: { items: true } } },
   });
@@ -262,7 +271,9 @@ test("should reject stale draft confirmation", async () => {
     { status: 409 },
   );
   assert.equal(
-    await db.demandProfile.count({ where: { projectId: f.project.id } }),
+    await repositories.projects.countDemandProfiles({
+      where: { projectId: f.project.id },
+    }),
     0,
   );
 });
@@ -272,7 +283,7 @@ test("should reject confirmation when a catalog service is deactivated", async (
     requestId: randomUUID(),
     message: "Proponha uma arquitetura.",
   });
-  await db.cloudService.update({
+  await repositories.catalog.updateServiceForMaintenance({
     where: { id: f.price.cloudServiceId },
     data: { active: false },
   });
@@ -281,7 +292,9 @@ test("should reject confirmation when a catalog service is deactivated", async (
     { status: 400 },
   );
   assert.equal(
-    await db.demandProfile.count({ where: { projectId: f.project.id } }),
+    await repositories.projects.countDemandProfiles({
+      where: { projectId: f.project.id },
+    }),
     0,
   );
 });
@@ -307,7 +320,7 @@ test("should enforce daily quota across sessions and roll back failed reservatio
 });
 test("should reject concurrent session execution before calling model", async () => {
   const f = await fixture();
-  await db.agentSession.update({
+  await repositories.agent.updateSessionForMaintenance({
     where: { id: f.session.id },
     data: { lockedUntil: new Date(Date.now() + 60000), leaseId: randomUUID() },
   });
@@ -322,7 +335,7 @@ test("should reject concurrent session execution before calling model", async ()
 });
 test("should recover expired lease while preserving the conservative reservation", async () => {
   const f = await fixture();
-  await db.agentSession.update({
+  await repositories.agent.updateSessionForMaintenance({
     where: { id: f.session.id },
     data: {
       lockedUntil: new Date(0),
@@ -330,7 +343,7 @@ test("should recover expired lease while preserving the conservative reservation
       reservedTokens: 60000,
     },
   });
-  await db.agentTurn.create({
+  await repositories.agent.createTurnForMaintenance({
     data: {
       sessionId: f.session.id,
       requestId: randomUUID(),
@@ -350,8 +363,6 @@ test("should recover expired lease while preserving the conservative reservation
   assert.equal(result.lockedUntil, null);
 });
 test("should deny browser roles direct writes to the agent tables", async () => {
-  const rows =
-    await db.$queryRaw`SELECT has_table_privilege('authenticated','public.agent_sessions','INSERT') AS can_insert,
-    has_table_privilege('anon','public.agent_turns','SELECT') AS can_read`;
+  const rows = await repositories.agent.browserPrivileges();
   assert.deepEqual(rows, [{ can_insert: false, can_read: false }]);
 });

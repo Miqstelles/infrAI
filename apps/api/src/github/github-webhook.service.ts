@@ -1,9 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import {
-  GitHubInstallationStatus,
-  GitHubWebhookDeliveryStatus,
-} from "../generated/prisma/enums.js";
-import { PrismaService } from "../database/prisma.service.js";
+import { GitHubRepository } from "./github.repository.js";
 
 type JsonObject = Record<string, unknown>;
 
@@ -26,7 +22,7 @@ function readInstallationId(payload: JsonObject): bigint | null {
 
 @Injectable()
 export class GitHubWebhookService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly repository: GitHubRepository) {}
 
   async process(
     deliveryId: string,
@@ -34,56 +30,19 @@ export class GitHubWebhookService {
     payload: JsonObject,
   ): Promise<{ duplicate: boolean; handled: boolean }> {
     const action = readAction(payload);
-    const created = await this.createDelivery(deliveryId, eventName, action);
+    const created = await this.repository.createDelivery(
+      deliveryId,
+      eventName,
+      action,
+    );
     if (!created) return { duplicate: true, handled: false };
 
     try {
       const handled = await this.handleEvent(eventName, action, payload);
-      await this.prisma.gitHubWebhookDelivery.update({
-        where: { deliveryId },
-        data: {
-          status: handled
-            ? GitHubWebhookDeliveryStatus.PROCESSADO
-            : GitHubWebhookDeliveryStatus.IGNORADO,
-          processedAt: new Date(),
-        },
-      });
+      await this.repository.completeDelivery(deliveryId, handled);
       return { duplicate: false, handled };
     } catch (error) {
-      await this.prisma.gitHubWebhookDelivery.update({
-        where: { deliveryId },
-        data: {
-          status: GitHubWebhookDeliveryStatus.FALHOU,
-          processedAt: new Date(),
-          sanitizedError: {
-            name: error instanceof Error ? error.name : "UnknownError",
-            message: "GitHub webhook processing failed",
-          },
-        },
-      });
-      throw error;
-    }
-  }
-
-  private async createDelivery(
-    deliveryId: string,
-    eventName: string,
-    action: string | null,
-  ): Promise<boolean> {
-    try {
-      await this.prisma.gitHubWebhookDelivery.create({
-        data: { deliveryId, eventName, action },
-      });
-      return true;
-    } catch (error) {
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === "P2002"
-      ) {
-        return false;
-      }
+      await this.repository.failDelivery(deliveryId, error);
       throw error;
     }
   }
@@ -110,37 +69,17 @@ export class GitHubWebhookService {
     if (!githubInstallationId) return false;
 
     if (action === "deleted") {
-      await this.prisma.gitHubInstallation.updateMany({
-        where: { githubInstallationId },
-        data: {
-          status: GitHubInstallationStatus.REMOVED,
-          removedAt: new Date(),
-        },
-      });
+      await this.repository.removeInstallation(githubInstallationId);
       return true;
     }
 
     if (action === "suspend") {
-      await this.prisma.gitHubInstallation.updateMany({
-        where: { githubInstallationId },
-        data: {
-          status: GitHubInstallationStatus.SUSPENDED,
-          suspendedAt: new Date(),
-          removedAt: null,
-        },
-      });
+      await this.repository.suspendInstallation(githubInstallationId);
       return true;
     }
 
     if (action === "unsuspend") {
-      await this.prisma.gitHubInstallation.updateMany({
-        where: { githubInstallationId },
-        data: {
-          status: GitHubInstallationStatus.ACTIVE,
-          suspendedAt: null,
-          removedAt: null,
-        },
-      });
+      await this.repository.activateInstallation(githubInstallationId);
       return true;
     }
 
@@ -164,20 +103,10 @@ export class GitHubWebhookService {
 
     if (repositoryIds.length === 0) return true;
 
-    const installation = await this.prisma.gitHubInstallation.findUnique({
-      where: { githubInstallationId },
-      select: { id: true },
-    });
-    if (!installation) return true;
-
-    await this.prisma.repositoryConnection.updateMany({
-      where: {
-        installationId: installation.id,
-        githubRepositoryId: { in: repositoryIds },
-        disconnectedAt: null,
-      },
-      data: { disconnectedAt: new Date() },
-    });
+    await this.repository.disconnectRepositories(
+      githubInstallationId,
+      repositoryIds,
+    );
     return true;
   }
 }

@@ -1,0 +1,23 @@
+import { Module } from "@nestjs/common";
+import { DatabaseModule } from "./database.module.js";
+import { AgentRepository } from "../agent/agent.repository.js";
+import { ProjectsRepository } from "../projects/projects.repository.js";
+import { CatalogRepository } from "../catalog/catalog.repository.js";
+import { RecommendationsRepository } from "../recommendations/recommendations.repository.js";
+import { GitHubRepository } from "../github/github.repository.js";
+import { IdentityRepository } from "../identity/identity.repository.js";
+
+const repositories = [
+  AgentRepository,
+  ProjectsRepository,
+  CatalogRepository,
+  RecommendationsRepository,
+  GitHubRepository,
+  IdentityRepository,
+];
+@Module({
+  imports: [DatabaseModule],
+  providers: repositories,
+  exports: repositories,
+})
+export class RepositoriesModule {}

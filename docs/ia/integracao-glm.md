@@ -16,7 +16,11 @@ Um agente por sessão e projeto, autenticado via Supabase, na API NestJS. O mode
 
 Ferramentas v1: `consultar_projeto` (contexto do projeto vinculado), `buscar_catalogo` (serviços ativos com preços USD vigentes e cobrança mensal suportada), `simular_custo` (Decimal), `propor_plano` (rascunho validado, não grava perfil/recomendação), `encerrar_consulta` (retorna ao formulário). Nenhuma ferramenta aceita identidade ou projeto arbitrário. Escritas de trajetória são técnicas; confirmação é necessária para escritas de domínio.
 
-Limites: 8 ferramentas, 45 segundos por turno, contexto limitado e saída limitada. Antes de chamar o provedor, reservar um orçamento de tokens por turno, sessão e dia UTC no PostgreSQL. A reserva é conservadora e não é reembolsada, inclusive em falhas, evitando buracos após crashes. Tokens efetivamente reportados são registrados separadamente. Um lease por sessão impede concorrência; requests repetidos não cobram nova execução. O deadline cancela fetch; consultas SQL possuem timeout local nas transações do agente.
+Limites: 8 execuções de ferramentas, até 2 buscas de catálogo e 5 chamadas ao modelo (incluindo a finalização), com 120 segundos por turno por padrão. O navegador espera 150 segundos somente no envio da mensagem; outras requisições mantêm 60 segundos. Antes de chamar o provedor, reservar um orçamento de tokens por turno, sessão e dia UTC no PostgreSQL. A reserva é conservadora e não é reembolsada, inclusive em falhas, evitando buracos após crashes. Tokens efetivamente reportados são registrados separadamente. Um lease por sessão impede concorrência; requests repetidos não cobram nova execução. O deadline cancela fetch; consultas SQL possuem timeout local nas transações do agente.
+
+O agente reutiliza resultados de chamadas idênticas e remove ferramentas de consulta já esgotadas. Ao atingir o limite de passos, detectar repetição, validar uma proposta ou entrar nos últimos 30 segundos, tenta uma resposta final sem oferecer ferramentas. Essa finalização continua sujeita ao prazo e ao orçamento: não há retry ilimitado nem garantia de resposta se o provedor estiver indisponível. A busca inicial deve ser ampla; o filtro `query` atual pesquisa apenas o nome do serviço.
+
+GLM-5.3 usa raciocínio obrigatório; o adapter envia `reasoning_effort=low` por padrão para os modelos 5.2/5.3, preservando o raciocínio transitório entre ferramentas. Omitir esse parâmetro usava o padrão `max` do provedor. A profundidade pode ser ajustada, sem desativar o raciocínio. [Contrato oficial](https://docs.z.ai/api-reference/llm/chat-completion).
 
 Mensagens são dados não confiáveis. Redação defensiva de segredos não garante detectar todos os dados sensíveis: a interface orienta não enviá-los. Não persistir raciocínio interno do modelo nem respostas brutas de erro. Guardas de propriedade são obrigatórias mesmo quando o usuário do banco contorna RLS. Tabelas do agente têm RLS e não concedem escrita direta ao navegador.
 
@@ -27,12 +31,16 @@ AGENT_ENABLED=true
 GLM_API_KEY=configure-no-Railway-ou-env-local
 GLM_MODEL=glm-5.3-flash
 AGENT_MAX_OUTPUT_TOKENS=2048
+AGENT_TIMEOUT_MS=120000
+GLM_REASONING_EFFORT=low
 AGENT_TURN_TOKEN_BUDGET=60000
 AGENT_SESSION_TOKEN_BUDGET=240000
 AGENT_DAILY_TOKEN_BUDGET=600000
 ```
 
 Endpoint fixo de inferência: `https://api.z.ai/api/paas/v4/chat/completions`. Não usar endpoint Coding Plan. Sem flag/chave, o agente fica indisponível sem impedir a inicialização da API. Nunca usar `NEXT_PUBLIC_` para a chave.
+
+`AGENT_TIMEOUT_MS` aceita 60000–120000; `GLM_REASONING_EFFORT` aceita `low`, `high` ou `max`. Os novos padrões não exigem variáveis adicionais. Para aplicar a correção de limites, publicar a API no Railway e atualizar o frontend; não há migration nova. Os prazos acima substituem o limite inicial de 45 segundos do documento de planejamento.
 
 Aplicar a migration com `pnpm db:migrate:deploy`, gerar clientes com `pnpm db:generate`, fazer redeploy da API e reiniciar o web. Não aplicar seed de demonstração em produção. Preços do catálogo/seed não representam cotação atual automaticamente: revisar fontes e vigências antes de uso real. A simulação indica a data-base e não inclui impostos/descontos/tráfego não modelado.
 

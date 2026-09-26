@@ -26,6 +26,7 @@ ficam fora da formatação; os schemas Prisma continuam usando `pnpm db:format`.
 
 - [Modelagem, arquitetura, integração e testes](modelagem/modelagem-e-arquitetura.md)
 - [Prisma: configuração, migrations e regras de integridade](modelagem/prisma.md)
+- [Repositories: organização da camada de persistência](modelagem/repositories.md)
 - [Arquitetura de geração de projetos e Terraform](terraform/arquitetura-de-geracao.md)
 - [ADR 0001: Terraform como artefato central](adr/0001-terraform-como-artefato-central.md)
 - [ADR 0002: GitHub App e entrega por pull request](adr/0002-github-app-e-entrega-por-pull-request.md)

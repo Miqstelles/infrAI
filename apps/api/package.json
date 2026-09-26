@@ -9,7 +9,7 @@
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit",
     "test:github": "pnpm build && node --test test/github-reconnection.test.mjs",
-    "test:agent": "pnpm build && node --test test/agent.test.mjs",
+    "test:agent": "pnpm build && node --test test/agent.test.mjs test/agent-limits.test.mjs",
     "test:agent:db": "pnpm build && node --test test/agent-persistence.test.mjs"
   },
   "dependencies": {

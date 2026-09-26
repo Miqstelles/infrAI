@@ -1,3 +1,4 @@
+import { RepositoriesModule } from "../database/repositories.module.js";
 import { Module } from "@nestjs/common";
 import { AuthModule } from "../auth/auth.module.js";
 import { GitHubApiService } from "./github-api.service.js";
@@ -9,7 +10,7 @@ import { GitHubWebhookController } from "./github-webhook.controller.js";
 import { GitHubWebhookService } from "./github-webhook.service.js";
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, RepositoriesModule],
   controllers: [GitHubController, GitHubWebhookController],
   providers: [
     GitHubConfig,
