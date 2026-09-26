@@ -8,6 +8,9 @@ import { AgentRunner } from "./agent.runner.js";
 import { GlmProvider } from "./glm.provider.js";
 import { ProjectsController } from "./projects.controller.js";
 
-@Module({ imports: [AuthModule], controllers: [AgentController, ProjectsController],
-  providers: [AgentConfig, GlmProvider, AgentTools, AgentRunner, AgentService] })
+@Module({
+  imports: [AuthModule],
+  controllers: [AgentController, ProjectsController],
+  providers: [AgentConfig, GlmProvider, AgentTools, AgentRunner, AgentService],
+})
 export class AgentModule {}

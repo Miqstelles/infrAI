@@ -91,7 +91,9 @@ export function LoginForm({ nextPath }: LoginFormProps) {
       return;
     }
 
-    setMessage("Conta criada. Abra o e-mail de confirmação para concluir o acesso.");
+    setMessage(
+      "Conta criada. Abra o e-mail de confirmação para concluir o acesso.",
+    );
     setLoading(false);
   }
 
@@ -104,9 +106,18 @@ export function LoginForm({ nextPath }: LoginFormProps) {
   return (
     <main className="login-page">
       <section className="login-story" aria-labelledby="login-story-title">
-        <Link className="login-brand" href="/" aria-label="infrAI, página inicial">
-          <span className="brand-mark" aria-hidden="true">iA</span>
-          <span><strong>infrAI</strong><small>infraestrutura que vira código</small></span>
+        <Link
+          className="login-brand"
+          href="/"
+          aria-label="infrAI, página inicial"
+        >
+          <span className="brand-mark" aria-hidden="true">
+            iA
+          </span>
+          <span>
+            <strong>infrAI</strong>
+            <small>infraestrutura que vira código</small>
+          </span>
         </Link>
 
         <div className="login-story-copy">
@@ -117,20 +128,38 @@ export function LoginForm({ nextPath }: LoginFormProps) {
             <em>O Terraform volta.</em>
           </h1>
           <p>
-            Autorize somente os repositórios necessários. O infrAI analisa a base,
-            recomenda a infraestrutura e entrega tudo em uma branch revisável.
+            Autorize somente os repositórios necessários. O infrAI analisa a
+            base, recomenda a infraestrutura e entrega tudo em uma branch
+            revisável.
           </p>
         </div>
 
         <div className="login-flow" aria-label="Fluxo seguro da integração">
-          <div><span>01</span><ShieldCheck size={18} /><strong>Autentique</strong><small>Sessão emitida pelo Supabase</small></div>
+          <div>
+            <span>01</span>
+            <ShieldCheck size={18} />
+            <strong>Autentique</strong>
+            <small>Sessão emitida pelo Supabase</small>
+          </div>
           <i />
-          <div><span>02</span><KeyRound size={18} /><strong>Autorize</strong><small>GitHub App com acesso seletivo</small></div>
+          <div>
+            <span>02</span>
+            <KeyRound size={18} />
+            <strong>Autorize</strong>
+            <small>GitHub App com acesso seletivo</small>
+          </div>
           <i />
-          <div><span>03</span><GitPullRequest size={18} /><strong>Revise</strong><small>Entrega isolada em pull request</small></div>
+          <div>
+            <span>03</span>
+            <GitPullRequest size={18} />
+            <strong>Revise</strong>
+            <small>Entrega isolada em pull request</small>
+          </div>
         </div>
 
-        <p className="login-trust"><Check size={15} /> Nenhum commit direto na sua branch principal.</p>
+        <p className="login-trust">
+          <Check size={15} /> Nenhum commit direto na sua branch principal.
+        </p>
       </section>
 
       <section className="login-access" aria-labelledby="login-title">
@@ -138,7 +167,11 @@ export function LoginForm({ nextPath }: LoginFormProps) {
           <header>
             <span className="login-index">Acesso / 01</span>
             <p className="eyebrow">Conta infrAI</p>
-            <h2 id="login-title">{mode === "SIGN_IN" ? "Continue seu projeto." : "Crie seu workspace."}</h2>
+            <h2 id="login-title">
+              {mode === "SIGN_IN"
+                ? "Continue seu projeto."
+                : "Crie seu workspace."}
+            </h2>
             <p>
               {mode === "SIGN_IN"
                 ? "Entre para conectar um repositório e retomar suas decisões."
@@ -146,9 +179,29 @@ export function LoginForm({ nextPath }: LoginFormProps) {
             </p>
           </header>
 
-          <div className="login-tabs" role="tablist" aria-label="Tipo de acesso">
-            <button type="button" role="tab" aria-selected={mode === "SIGN_IN"} data-active={mode === "SIGN_IN" || undefined} onClick={() => switchMode("SIGN_IN")}>Entrar</button>
-            <button type="button" role="tab" aria-selected={mode === "SIGN_UP"} data-active={mode === "SIGN_UP" || undefined} onClick={() => switchMode("SIGN_UP")}>Criar conta</button>
+          <div
+            className="login-tabs"
+            role="tablist"
+            aria-label="Tipo de acesso"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "SIGN_IN"}
+              data-active={mode === "SIGN_IN" || undefined}
+              onClick={() => switchMode("SIGN_IN")}
+            >
+              Entrar
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "SIGN_UP"}
+              data-active={mode === "SIGN_UP" || undefined}
+              onClick={() => switchMode("SIGN_UP")}
+            >
+              Criar conta
+            </button>
           </div>
 
           <form className="login-form" onSubmit={handleSubmit}>
@@ -169,7 +222,9 @@ export function LoginForm({ nextPath }: LoginFormProps) {
               <span>Senha</span>
               <span className="password-field">
                 <input
-                  autoComplete={mode === "SIGN_IN" ? "current-password" : "new-password"}
+                  autoComplete={
+                    mode === "SIGN_IN" ? "current-password" : "new-password"
+                  }
                   minLength={6}
                   placeholder="Mínimo de 6 caracteres"
                   required
@@ -177,25 +232,52 @@ export function LoginForm({ nextPath }: LoginFormProps) {
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                 />
-                <button type="button" onClick={() => setShowPassword((current) => !current)} aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}>
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((current) => !current)}
+                  aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                >
                   {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                 </button>
               </span>
             </label>
 
-            {error ? <p className="login-feedback" data-error role="alert">{error}</p> : null}
-            {message ? <p className="login-feedback" role="status">{message}</p> : null}
+            {error ? (
+              <p className="login-feedback" data-error role="alert">
+                {error}
+              </p>
+            ) : null}
+            {message ? (
+              <p className="login-feedback" role="status">
+                {message}
+              </p>
+            ) : null}
 
-            <button className="login-submit" disabled={loading || checkingSession} type="submit">
-              {loading || checkingSession ? <LoaderCircle className="spin" size={18} /> : null}
-              {checkingSession ? "Verificando sessão" : loading ? "Processando" : mode === "SIGN_IN" ? "Entrar no workspace" : "Criar meu workspace"}
+            <button
+              className="login-submit"
+              disabled={loading || checkingSession}
+              type="submit"
+            >
+              {loading || checkingSession ? (
+                <LoaderCircle className="spin" size={18} />
+              ) : null}
+              {checkingSession
+                ? "Verificando sessão"
+                : loading
+                  ? "Processando"
+                  : mode === "SIGN_IN"
+                    ? "Entrar no workspace"
+                    : "Criar meu workspace"}
               {!loading && !checkingSession ? <ArrowRight size={18} /> : null}
             </button>
           </form>
 
           <footer>
             <ShieldCheck size={16} />
-            <p><strong>Sessão segura.</strong> A senha é processada pelo Supabase Auth e não é armazenada pelo infrAI.</p>
+            <p>
+              <strong>Sessão segura.</strong> A senha é processada pelo Supabase
+              Auth e não é armazenada pelo infrAI.
+            </p>
           </footer>
         </div>
       </section>

@@ -19,7 +19,8 @@ function readInstallationId(payload: JsonObject): bigint | null {
   const installation = payload.installation;
   if (!isObject(installation)) return null;
   const id = installation.id;
-  if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) return null;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1)
+    return null;
   return BigInt(id);
 }
 
@@ -146,7 +147,9 @@ export class GitHubWebhookService {
     return false;
   }
 
-  private async handleRepositoriesRemoved(payload: JsonObject): Promise<boolean> {
+  private async handleRepositoriesRemoved(
+    payload: JsonObject,
+  ): Promise<boolean> {
     const githubInstallationId = readInstallationId(payload);
     const removed = payload.repositories_removed;
     if (!githubInstallationId || !Array.isArray(removed)) return false;

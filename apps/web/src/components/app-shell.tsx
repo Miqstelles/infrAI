@@ -17,7 +17,12 @@ type AppShellProps = {
 const navigation = [
   { label: "Projetos", href: "/", icon: FolderKanban, id: "projects" },
   { label: "Catálogo", href: "/#catalogo", icon: Boxes, id: "catalog" },
-  { label: "Como funciona", href: "/#como-funciona", icon: BookOpenText, id: "guide" },
+  {
+    label: "Como funciona",
+    href: "/#como-funciona",
+    icon: BookOpenText,
+    id: "guide",
+  },
 ] as const;
 
 export function AppShell({ children, active = "projects" }: AppShellProps) {
@@ -83,7 +88,11 @@ export function AppShell({ children, active = "projects" }: AppShellProps) {
           </span>
           <strong>infrAI</strong>
         </Link>
-        <Link className="icon-link" href="/projetos/novo" aria-label="Iniciar geração">
+        <Link
+          className="icon-link"
+          href="/projetos/novo"
+          aria-label="Iniciar geração"
+        >
           <Plus size={20} />
         </Link>
       </header>

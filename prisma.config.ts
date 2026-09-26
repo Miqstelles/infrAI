@@ -5,8 +5,7 @@ import { defineConfig } from "prisma/config";
 // such as generate and validate. The local fallback keeps those commands secret-free;
 // database commands still fail unless a PostgreSQL server actually exists at this URL.
 const migrationDatabaseUrl =
-  process.env.DIRECT_URL ??
-  "postgresql://prisma:prisma@127.0.0.1:5432/infrai";
+  process.env.DIRECT_URL ?? "postgresql://prisma:prisma@127.0.0.1:5432/infrai";
 
 export default defineConfig({
   schema: "prisma",

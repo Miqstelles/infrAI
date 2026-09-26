@@ -6,14 +6,11 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import {
-  createRemoteJWKSet,
-  jwtVerify,
-  type JWTVerifyGetKey,
-} from "jose";
+import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import type { AuthenticatedRequest } from "./authenticated-user.js";
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class SupabaseJwtGuard implements CanActivate {
@@ -29,9 +26,13 @@ export class SupabaseJwtGuard implements CanActivate {
       throw new UnauthorizedException("Bearer token is required");
     }
 
-    const supabaseUrl = this.configService.get<string>("SUPABASE_URL")?.replace(/\/$/, "");
+    const supabaseUrl = this.configService
+      .get<string>("SUPABASE_URL")
+      ?.replace(/\/$/, "");
     if (!supabaseUrl) {
-      throw new ServiceUnavailableException("Supabase authentication is not configured");
+      throw new ServiceUnavailableException(
+        "Supabase authentication is not configured",
+      );
     }
 
     try {
@@ -41,7 +42,8 @@ export class SupabaseJwtGuard implements CanActivate {
         {
           issuer: `${supabaseUrl}/auth/v1`,
           audience:
-            this.configService.get<string>("SUPABASE_JWT_AUDIENCE") ?? "authenticated",
+            this.configService.get<string>("SUPABASE_JWT_AUDIENCE") ??
+            "authenticated",
         },
       );
 

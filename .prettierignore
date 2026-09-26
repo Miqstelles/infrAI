@@ -1,0 +1,23 @@
+# Dependencies, build output and generated code
+**/node_modules/
+**/.next/
+**/dist/
+**/coverage/
+**/*.tsbuildinfo
+**/next-env.d.ts
+**/generated/
+tmp/
+
+# Secrets and local tooling
+.env*
+.agents/
+.claude/
+.windsurf/
+.idea/
+.vscode/
+
+# Managed lockfiles, immutable migrations and generated diagrams
+pnpm-lock.yaml
+skills-lock.json
+prisma/migrations/
+docs/modelagem/uml/*.svg

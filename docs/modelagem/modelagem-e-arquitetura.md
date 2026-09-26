@@ -82,65 +82,65 @@ Entre as opções documentadas pela ferramenta estão Next.js, PostgreSQL, Prism
 
 ### 3.1 Atores
 
-| Ator | Responsabilidade |
-|---|---|
-| Visitante | Criar conta e iniciar autenticação. |
-| Usuário | Manter seus projetos, gerar recomendações, comparar alternativas, consultar histórico e exportar resultados. |
-| Administrador do catálogo | Manter provedores, serviços e preços de referência. |
-| Supabase Auth | Autenticar identidades e emitir sessão segura. |
-| API de LLM | Retornar alternativas estruturadas e justificadas a partir do contexto permitido. |
+| Ator                      | Responsabilidade                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Visitante                 | Criar conta e iniciar autenticação.                                                                          |
+| Usuário                   | Manter seus projetos, gerar recomendações, comparar alternativas, consultar histórico e exportar resultados. |
+| Administrador do catálogo | Manter provedores, serviços e preços de referência.                                                          |
+| Supabase Auth             | Autenticar identidades e emitir sessão segura.                                                               |
+| API de LLM                | Retornar alternativas estruturadas e justificadas a partir do contexto permitido.                            |
 
 ### 3.2 Requisitos funcionais
 
-| ID | Requisito | Prioridade |
-|---|---|---|
-| RF-01 | Permitir cadastro, autenticação e encerramento de sessão. | Must |
-| RF-02 | Permitir criar, consultar, editar e arquivar projetos. | Must |
-| RF-03 | Coletar tipo de produto, stack, usuários estimados, orçamento, escalabilidade e restrições por formulário guiado. | Must |
-| RF-04 | Validar campos obrigatórios, limites numéricos e consistência do perfil antes da análise. | Must |
-| RF-05 | Persistir uma cópia imutável do Perfil de Demanda usado em cada solicitação. | Must |
-| RF-06 | Consultar apenas serviços ativos e preços de referência aplicáveis ao contexto informado. | Must |
-| RF-07 | Gerar uma ou mais alternativas com componentes, justificativas, premissas e limitações. | Must |
-| RF-08 | Validar a resposta estruturada do LLM antes de usá-la ou persistí-la. | Must |
-| RF-09 | Calcular custos por item e por alternativa sem delegar cálculos ao LLM. | Must |
-| RF-10 | Comparar alternativas por custo, provedor, escalabilidade, complexidade e adequação. | Should |
-| RF-11 | Manter histórico versionado de recomendações por projeto. | Must |
-| RF-12 | Exportar uma recomendação concluída em PDF ou disponibilizá-la por link revogável. | Should |
-| RF-13 | Permitir ao administrador manter catálogo, vigência, fonte e região dos preços. | Must |
-| RF-14 | Registrar falhas de processamento com identificador de correlação e permitir nova tentativa. | Must |
-| RF-15 | Exibir a data-base, a moeda e um aviso de que valores são estimativas. | Must |
-| RF-16 | Permitir escolher entre uma ideia sem código e uma base de código existente. | Must |
-| RF-17 | Gerar scaffold de aplicação compatível via Better-T-Stack para uma ideia sem código. | Must |
-| RF-18 | Inspecionar estaticamente manifests, dependências e estrutura de uma base existente sem executar seus scripts. | Must |
-| RF-19 | Gerar e validar um pacote Terraform coerente com a recomendação e o custo calculado. | Must |
-| RF-20 | Disponibilizar um Artefato de Projeto contendo aplicação, Terraform, manifesto e relatório. | Must |
-| RF-21 | Permitir instalar o GitHub App apenas nos repositórios selecionados pelo usuário ou organização. | Must |
-| RF-22 | Criar Snapshot da Base a partir de repositório, branch e commit SHA selecionados. | Must |
-| RF-23 | Entregar as mudanças em branch própria e pull request, mantendo ZIP como fallback. | Must |
+| ID    | Requisito                                                                                                         | Prioridade |
+| ----- | ----------------------------------------------------------------------------------------------------------------- | ---------- |
+| RF-01 | Permitir cadastro, autenticação e encerramento de sessão.                                                         | Must       |
+| RF-02 | Permitir criar, consultar, editar e arquivar projetos.                                                            | Must       |
+| RF-03 | Coletar tipo de produto, stack, usuários estimados, orçamento, escalabilidade e restrições por formulário guiado. | Must       |
+| RF-04 | Validar campos obrigatórios, limites numéricos e consistência do perfil antes da análise.                         | Must       |
+| RF-05 | Persistir uma cópia imutável do Perfil de Demanda usado em cada solicitação.                                      | Must       |
+| RF-06 | Consultar apenas serviços ativos e preços de referência aplicáveis ao contexto informado.                         | Must       |
+| RF-07 | Gerar uma ou mais alternativas com componentes, justificativas, premissas e limitações.                           | Must       |
+| RF-08 | Validar a resposta estruturada do LLM antes de usá-la ou persistí-la.                                             | Must       |
+| RF-09 | Calcular custos por item e por alternativa sem delegar cálculos ao LLM.                                           | Must       |
+| RF-10 | Comparar alternativas por custo, provedor, escalabilidade, complexidade e adequação.                              | Should     |
+| RF-11 | Manter histórico versionado de recomendações por projeto.                                                         | Must       |
+| RF-12 | Exportar uma recomendação concluída em PDF ou disponibilizá-la por link revogável.                                | Should     |
+| RF-13 | Permitir ao administrador manter catálogo, vigência, fonte e região dos preços.                                   | Must       |
+| RF-14 | Registrar falhas de processamento com identificador de correlação e permitir nova tentativa.                      | Must       |
+| RF-15 | Exibir a data-base, a moeda e um aviso de que valores são estimativas.                                            | Must       |
+| RF-16 | Permitir escolher entre uma ideia sem código e uma base de código existente.                                      | Must       |
+| RF-17 | Gerar scaffold de aplicação compatível via Better-T-Stack para uma ideia sem código.                              | Must       |
+| RF-18 | Inspecionar estaticamente manifests, dependências e estrutura de uma base existente sem executar seus scripts.    | Must       |
+| RF-19 | Gerar e validar um pacote Terraform coerente com a recomendação e o custo calculado.                              | Must       |
+| RF-20 | Disponibilizar um Artefato de Projeto contendo aplicação, Terraform, manifesto e relatório.                       | Must       |
+| RF-21 | Permitir instalar o GitHub App apenas nos repositórios selecionados pelo usuário ou organização.                  | Must       |
+| RF-22 | Criar Snapshot da Base a partir de repositório, branch e commit SHA selecionados.                                 | Must       |
+| RF-23 | Entregar as mudanças em branch própria e pull request, mantendo ZIP como fallback.                                | Must       |
 
 ### 3.3 Requisitos não funcionais
 
-| ID | Categoria | Requisito verificável |
-|---|---|---|
-| RNF-01 | Segurança | Todo tráfego externo deve utilizar HTTPS/TLS; chaves do LLM devem existir apenas no backend e no cofre da plataforma. |
-| RNF-02 | Autorização | Políticas de acesso devem impedir leitura ou alteração de dados pertencentes a outro usuário. |
-| RNF-03 | Privacidade | O contexto enviado ao LLM deve conter somente dados necessários e não deve incluir credenciais ou dados pessoais não essenciais. |
-| RNF-04 | Confiabilidade | Falha da API de LLM não pode apagar o Perfil de Demanda nem produzir recomendação parcialmente concluída. |
-| RNF-05 | Integridade | Recomendação, alternativas e itens devem ser gravados de forma atômica. |
-| RNF-06 | Desempenho | Operações comuns de projeto e histórico devem responder em até 2 s no percentil 95, excluindo geração por LLM. |
-| RNF-07 | Tempo de geração | Uma solicitação deve concluir ou retornar erro controlado em até 60 s no MVP. |
-| RNF-08 | Usabilidade | A interface deve ser responsiva, navegável por teclado e apresentar mensagens de validação junto aos campos. |
-| RNF-09 | Acessibilidade | Fluxos principais devem atender WCAG 2.2 nível AA nas verificações aplicáveis. |
-| RNF-10 | Observabilidade | Logs estruturados devem conter correlationId, operação, duração e resultado, sem registrar secrets ou prompts com dados sensíveis. |
-| RNF-11 | Manutenibilidade | TypeScript deve operar em modo estrito; lint, testes e build devem ser gates de integração. |
-| RNF-12 | Portabilidade | Integrações externas devem ficar atrás de adaptadores, permitindo substituir o provedor de LLM sem alterar casos de uso. |
-| RNF-13 | Rastreabilidade | Cada estimativa deve apontar os preços de referência usados e cada mudança de schema deve possuir migration versionada. |
-| RNF-14 | Recuperação | Deve existir procedimento testado de restauração do banco e rollback da aplicação para a última versão estável. |
-| RNF-15 | Isolamento | Arquivos recebidos e gerados devem permanecer em workspace temporário isolado, com limites de tamanho, tempo e caminhos. |
-| RNF-16 | Código não confiável | O pipeline não deve instalar dependências nem executar scripts da Base de Código Existente. |
-| RNF-17 | Terraform | O pacote só pode ser liberado após formatação e validação estática bem-sucedidas, sem backend conectado. |
-| RNF-18 | Credenciais GitHub | Installation tokens não devem ser persistidos e devem ser limitados por repositório, permissão e duração. |
-| RNF-19 | Webhooks | Toda entrega deve validar `X-Hub-Signature-256`, deduplicar `X-GitHub-Delivery` e ignorar eventos fora do escopo. |
+| ID     | Categoria            | Requisito verificável                                                                                                              |
+| ------ | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| RNF-01 | Segurança            | Todo tráfego externo deve utilizar HTTPS/TLS; chaves do LLM devem existir apenas no backend e no cofre da plataforma.              |
+| RNF-02 | Autorização          | Políticas de acesso devem impedir leitura ou alteração de dados pertencentes a outro usuário.                                      |
+| RNF-03 | Privacidade          | O contexto enviado ao LLM deve conter somente dados necessários e não deve incluir credenciais ou dados pessoais não essenciais.   |
+| RNF-04 | Confiabilidade       | Falha da API de LLM não pode apagar o Perfil de Demanda nem produzir recomendação parcialmente concluída.                          |
+| RNF-05 | Integridade          | Recomendação, alternativas e itens devem ser gravados de forma atômica.                                                            |
+| RNF-06 | Desempenho           | Operações comuns de projeto e histórico devem responder em até 2 s no percentil 95, excluindo geração por LLM.                     |
+| RNF-07 | Tempo de geração     | Uma solicitação deve concluir ou retornar erro controlado em até 60 s no MVP.                                                      |
+| RNF-08 | Usabilidade          | A interface deve ser responsiva, navegável por teclado e apresentar mensagens de validação junto aos campos.                       |
+| RNF-09 | Acessibilidade       | Fluxos principais devem atender WCAG 2.2 nível AA nas verificações aplicáveis.                                                     |
+| RNF-10 | Observabilidade      | Logs estruturados devem conter correlationId, operação, duração e resultado, sem registrar secrets ou prompts com dados sensíveis. |
+| RNF-11 | Manutenibilidade     | TypeScript deve operar em modo estrito; lint, testes e build devem ser gates de integração.                                        |
+| RNF-12 | Portabilidade        | Integrações externas devem ficar atrás de adaptadores, permitindo substituir o provedor de LLM sem alterar casos de uso.           |
+| RNF-13 | Rastreabilidade      | Cada estimativa deve apontar os preços de referência usados e cada mudança de schema deve possuir migration versionada.            |
+| RNF-14 | Recuperação          | Deve existir procedimento testado de restauração do banco e rollback da aplicação para a última versão estável.                    |
+| RNF-15 | Isolamento           | Arquivos recebidos e gerados devem permanecer em workspace temporário isolado, com limites de tamanho, tempo e caminhos.           |
+| RNF-16 | Código não confiável | O pipeline não deve instalar dependências nem executar scripts da Base de Código Existente.                                        |
+| RNF-17 | Terraform            | O pacote só pode ser liberado após formatação e validação estática bem-sucedidas, sem backend conectado.                           |
+| RNF-18 | Credenciais GitHub   | Installation tokens não devem ser persistidos e devem ser limitados por repositório, permissão e duração.                          |
+| RNF-19 | Webhooks             | Toda entrega deve validar `X-Hub-Signature-256`, deduplicar `X-GitHub-Delivery` e ignorar eventos fora do escopo.                  |
 
 ## 4. Casos de uso
 
@@ -150,33 +150,33 @@ Fonte: [01-casos-de-uso.puml](uml/01-casos-de-uso.puml).
 
 ### 4.1 Resumo dos casos de uso
 
-| ID | Caso de uso | Ator principal | Resultado esperado |
-|---|---|---|---|
-| UC-01 | Cadastrar-se | Visitante | Conta criada e identidade confirmada conforme a política de autenticação. |
-| UC-02 | Autenticar-se | Visitante | Sessão válida iniciada. |
-| UC-03 | Gerenciar projeto | Usuário | Projeto criado, atualizado, consultado ou arquivado. |
-| UC-04 | Preencher perfil de demanda | Usuário | Dados consistentes prontos para análise. |
-| UC-05 | Gerar recomendação | Usuário | Recomendação versionada com alternativas e custos. |
-| UC-06 | Comparar alternativas | Usuário | Diferenças relevantes apresentadas de forma uniforme. |
-| UC-07 | Consultar histórico | Usuário | Recomendações anteriores do projeto exibidas sem alteração. |
-| UC-08 | Exportar ou compartilhar relatório | Usuário | PDF gerado ou link revogável criado. |
-| UC-09 | Manter catálogo de nuvem | Administrador | Serviços e preços atualizados com fonte e vigência. |
-| UC-10 | Gerar projeto novo | Usuário | Scaffold e Terraform compatíveis disponibilizados para download. |
-| UC-11 | Adicionar infraestrutura a código existente | Usuário | Cópia da base devolvida com Terraform e relatório de mudanças. |
-| UC-12 | Conectar repositório GitHub | Usuário | Repositório autorizado e vinculado ao projeto. |
-| UC-13 | Abrir proposta de mudança | Usuário | Branch isolada e pull request criados para revisão. |
+| ID    | Caso de uso                                 | Ator principal | Resultado esperado                                                        |
+| ----- | ------------------------------------------- | -------------- | ------------------------------------------------------------------------- |
+| UC-01 | Cadastrar-se                                | Visitante      | Conta criada e identidade confirmada conforme a política de autenticação. |
+| UC-02 | Autenticar-se                               | Visitante      | Sessão válida iniciada.                                                   |
+| UC-03 | Gerenciar projeto                           | Usuário        | Projeto criado, atualizado, consultado ou arquivado.                      |
+| UC-04 | Preencher perfil de demanda                 | Usuário        | Dados consistentes prontos para análise.                                  |
+| UC-05 | Gerar recomendação                          | Usuário        | Recomendação versionada com alternativas e custos.                        |
+| UC-06 | Comparar alternativas                       | Usuário        | Diferenças relevantes apresentadas de forma uniforme.                     |
+| UC-07 | Consultar histórico                         | Usuário        | Recomendações anteriores do projeto exibidas sem alteração.               |
+| UC-08 | Exportar ou compartilhar relatório          | Usuário        | PDF gerado ou link revogável criado.                                      |
+| UC-09 | Manter catálogo de nuvem                    | Administrador  | Serviços e preços atualizados com fonte e vigência.                       |
+| UC-10 | Gerar projeto novo                          | Usuário        | Scaffold e Terraform compatíveis disponibilizados para download.          |
+| UC-11 | Adicionar infraestrutura a código existente | Usuário        | Cópia da base devolvida com Terraform e relatório de mudanças.            |
+| UC-12 | Conectar repositório GitHub                 | Usuário        | Repositório autorizado e vinculado ao projeto.                            |
+| UC-13 | Abrir proposta de mudança                   | Usuário        | Branch isolada e pull request criados para revisão.                       |
 
 ### 4.2 Especificação detalhada — UC-05 Gerar recomendação
 
-| Campo | Especificação |
-|---|---|
-| Objetivo | Transformar um Perfil de Demanda válido em alternativas justificadas e comparáveis. |
-| Ator principal | Usuário. |
-| Atores secundários | API de LLM e banco PostgreSQL. |
-| Pré-condições | Usuário autenticado; projeto pertencente ao usuário; catálogo com ao menos um preço aplicável; formulário válido. |
-| Gatilho | Usuário seleciona “Gerar recomendação”. |
-| Pós-condição de sucesso | Perfil imutável, recomendação, alternativas, itens e preços utilizados ficam persistidos; status final `CONCLUIDA`. |
-| Garantia mínima | Em caso de falha, o perfil é preservado, a recomendação fica `FALHOU` e nenhum conjunto parcial de alternativas é tratado como válido. |
+| Campo                   | Especificação                                                                                                                          |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Objetivo                | Transformar um Perfil de Demanda válido em alternativas justificadas e comparáveis.                                                    |
+| Ator principal          | Usuário.                                                                                                                               |
+| Atores secundários      | API de LLM e banco PostgreSQL.                                                                                                         |
+| Pré-condições           | Usuário autenticado; projeto pertencente ao usuário; catálogo com ao menos um preço aplicável; formulário válido.                      |
+| Gatilho                 | Usuário seleciona “Gerar recomendação”.                                                                                                |
+| Pós-condição de sucesso | Perfil imutável, recomendação, alternativas, itens e preços utilizados ficam persistidos; status final `CONCLUIDA`.                    |
+| Garantia mínima         | Em caso de falha, o perfil é preservado, a recomendação fica `FALHOU` e nenhum conjunto parcial de alternativas é tratado como válido. |
 
 **Fluxo principal**
 
@@ -254,15 +254,15 @@ Fonte: [01-casos-de-uso.puml](uml/01-casos-de-uso.puml).
 
 ## 6. Matriz de rastreabilidade
 
-| História | Casos de uso | Requisitos | Testes principais |
-|---|---|---|---|
-| US-01 | UC-02, UC-03 | RF-01, RF-02; RNF-02 | TI-01, TS-01, TS-02 |
-| US-02 | UC-04 | RF-03, RF-04, RF-05 | TU-01, TS-03 |
-| US-03 | UC-05 | RF-05 a RF-09, RF-14, RF-15 | TU-02, TI-02 a TI-05, TS-04 a TS-06 |
-| US-04 | UC-06 | RF-10, RF-15 | TU-03, TS-07 |
-| US-05 | UC-07 | RF-11; RNF-13 | TI-06, TS-08 |
-| US-06 | UC-08 | RF-12; RNF-02 | TI-07, TS-09 |
-| US-07 | UC-09 | RF-06, RF-13; RNF-13 | TI-08, TS-10 |
+| História | Casos de uso | Requisitos                  | Testes principais                   |
+| -------- | ------------ | --------------------------- | ----------------------------------- |
+| US-01    | UC-02, UC-03 | RF-01, RF-02; RNF-02        | TI-01, TS-01, TS-02                 |
+| US-02    | UC-04        | RF-03, RF-04, RF-05         | TU-01, TS-03                        |
+| US-03    | UC-05        | RF-05 a RF-09, RF-14, RF-15 | TU-02, TI-02 a TI-05, TS-04 a TS-06 |
+| US-04    | UC-06        | RF-10, RF-15                | TU-03, TS-07                        |
+| US-05    | UC-07        | RF-11; RNF-13               | TI-06, TS-08                        |
+| US-06    | UC-08        | RF-12; RNF-02               | TI-07, TS-09                        |
+| US-07    | UC-09        | RF-06, RF-13; RNF-13        | TI-08, TS-10                        |
 
 ## 7. Modelagem estrutural
 
@@ -314,25 +314,25 @@ O MVP adotará um frontend Next.js e uma API NestJS no mesmo workspace pnpm. A A
 
 ### 9.2 Camadas e responsabilidades
 
-| Camada | Responsabilidade | Exemplos |
-|---|---|---|
-| Apresentação | Coletar dados, apresentar estados e resultados, aplicar validação de interação. | Páginas Next.js, componentes React. |
-| Aplicação | Orquestrar casos de uso, autorização, transações e idempotência. | Módulos NestJS, `CreateProject`, `GenerateRecommendation`. |
-| Domínio | Expressar entidades, valores, invariantes e cálculos determinísticos. | `DemandProfile`, `Recommendation`, `CostEngine`. |
-| Infraestrutura | Implementar acesso a banco, autenticação, GitHub, LLM, storage e logs. | Prisma, Supabase JWT, GitHub App e adaptador do LLM. |
+| Camada         | Responsabilidade                                                                | Exemplos                                                   |
+| -------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Apresentação   | Coletar dados, apresentar estados e resultados, aplicar validação de interação. | Páginas Next.js, componentes React.                        |
+| Aplicação      | Orquestrar casos de uso, autorização, transações e idempotência.                | Módulos NestJS, `CreateProject`, `GenerateRecommendation`. |
+| Domínio        | Expressar entidades, valores, invariantes e cálculos determinísticos.           | `DemandProfile`, `Recommendation`, `CostEngine`.           |
+| Infraestrutura | Implementar acesso a banco, autenticação, GitHub, LLM, storage e logs.          | Prisma, Supabase JWT, GitHub App e adaptador do LLM.       |
 
 ### 9.3 Módulos lógicos
 
-| Módulo | Responsabilidade |
-|---|---|
-| Identity | Sessão, identidade e papéis. |
-| Projects | Projetos e perfis de demanda. |
-| Catalog | Provedores, serviços e preços de referência. |
-| Recommendations | Pipeline de contexto, validação do LLM e ciclo de vida da recomendação. |
-| Costs | Fórmulas, unidades, arredondamento e totais. |
-| Reports | Consulta, comparação, PDF e links compartilháveis. |
-| Observability | Logs, métricas, correlação e auditoria técnica. |
-| GitHub Integration | OAuth, instalações, repositórios, webhooks e entrega por pull request. |
+| Módulo             | Responsabilidade                                                        |
+| ------------------ | ----------------------------------------------------------------------- |
+| Identity           | Sessão, identidade e papéis.                                            |
+| Projects           | Projetos e perfis de demanda.                                           |
+| Catalog            | Provedores, serviços e preços de referência.                            |
+| Recommendations    | Pipeline de contexto, validação do LLM e ciclo de vida da recomendação. |
+| Costs              | Fórmulas, unidades, arredondamento e totais.                            |
+| Reports            | Consulta, comparação, PDF e links compartilháveis.                      |
+| Observability      | Logs, métricas, correlação e auditoria técnica.                         |
+| GitHub Integration | OAuth, instalações, repositórios, webhooks e entrega por pull request.  |
 
 ### 9.4 Decisões arquiteturais
 
@@ -347,28 +347,28 @@ O MVP adotará um frontend Next.js e uma API NestJS no mesmo workspace pnpm. A A
 
 ### 10.1 Tabelas e correspondência com o domínio
 
-| Objeto de domínio | Tabela | Chaves e observações |
-|---|---|---|
-| Usuário | `profiles` | PK/FK `id` para `auth.users.id`; perfil público mínimo. |
-| Projeto | `projects` | PK `id`; FK `owner_id`; `archived_at` para arquivamento lógico. |
-| Perfil de Demanda | `demand_profiles` | PK `id`; FK `project_id`; colunas escalares e JSONB para listas/constraints. Imutável após criação. |
-| Recomendação | `recommendations` | PK `id`; FK `demand_profile_id`; UNIQUE (`demand_profile_id`, `version`). |
-| Alternativa | `architecture_alternatives` | PK `id`; FK `recommendation_id`; custo total persistido após cálculo. |
-| Item de Infraestrutura | `infrastructure_items` | PK `id`; FKs para alternativa, serviço e preço aplicado. |
-| Provedor | `cloud_providers` | PK `id`; `slug` único; desativação lógica. |
-| Serviço | `cloud_services` | PK `id`; FK `provider_id`; categoria controlada. |
-| Preço de Referência | `service_prices` | PK `id`; FK `cloud_service_id`; vigência, região, moeda, unidade, fonte e valor. |
-| Compartilhamento | `recommendation_shares` | PK `id`; FK `recommendation_id`; somente hash do token, expiração e revogação. |
-| Tentativa técnica | `recommendation_attempts` | PK `id`; FK `recommendation_id`; duração, modelo, status e erro sanitizado. |
-| Snapshot da Base | `source_snapshots` | PK `id`; FK `project_id`; hash, tamanho, storage temporário e resultado da análise estática. |
-| Plano de Infraestrutura | `infrastructure_plans` | PK `id`; FK única `alternative_id`; documento e versões imutáveis usados pelo gerador. |
-| Geração de Artefato | `artifact_generations` | PK `id`; FKs para plano e snapshot opcional; tipo, status e relatório de validação. |
-| Artefato de Projeto | `generated_artifacts` | PK `id`; FK única `generation_id`; hash, tamanho, chave de storage e expiração. |
-| Instalação GitHub | `github_installations` | PK `id`; FK `owner_id`; identificador externo, conta, permissões e estado, sem tokens persistidos. |
-| Conexão de Repositório | `repository_connections` | PK `id`; FKs para projeto e instalação; repositório, branch padrão e estado da conexão. |
-| Proposta de Mudança | `repository_deliveries` | PK `id`; FKs para geração e conexão; SHAs, branch, pull request e estado da entrega. |
-| Estado OAuth GitHub | `github_oauth_states` | Hash do estado, proprietário, expiração e consumo único; acesso exclusivo da API. |
-| Entrega de Webhook GitHub | `github_webhook_deliveries` | ID externo único, evento, estado técnico e erro sanitizado para deduplicação. |
+| Objeto de domínio         | Tabela                      | Chaves e observações                                                                                |
+| ------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------- |
+| Usuário                   | `profiles`                  | PK/FK `id` para `auth.users.id`; perfil público mínimo.                                             |
+| Projeto                   | `projects`                  | PK `id`; FK `owner_id`; `archived_at` para arquivamento lógico.                                     |
+| Perfil de Demanda         | `demand_profiles`           | PK `id`; FK `project_id`; colunas escalares e JSONB para listas/constraints. Imutável após criação. |
+| Recomendação              | `recommendations`           | PK `id`; FK `demand_profile_id`; UNIQUE (`demand_profile_id`, `version`).                           |
+| Alternativa               | `architecture_alternatives` | PK `id`; FK `recommendation_id`; custo total persistido após cálculo.                               |
+| Item de Infraestrutura    | `infrastructure_items`      | PK `id`; FKs para alternativa, serviço e preço aplicado.                                            |
+| Provedor                  | `cloud_providers`           | PK `id`; `slug` único; desativação lógica.                                                          |
+| Serviço                   | `cloud_services`            | PK `id`; FK `provider_id`; categoria controlada.                                                    |
+| Preço de Referência       | `service_prices`            | PK `id`; FK `cloud_service_id`; vigência, região, moeda, unidade, fonte e valor.                    |
+| Compartilhamento          | `recommendation_shares`     | PK `id`; FK `recommendation_id`; somente hash do token, expiração e revogação.                      |
+| Tentativa técnica         | `recommendation_attempts`   | PK `id`; FK `recommendation_id`; duração, modelo, status e erro sanitizado.                         |
+| Snapshot da Base          | `source_snapshots`          | PK `id`; FK `project_id`; hash, tamanho, storage temporário e resultado da análise estática.        |
+| Plano de Infraestrutura   | `infrastructure_plans`      | PK `id`; FK única `alternative_id`; documento e versões imutáveis usados pelo gerador.              |
+| Geração de Artefato       | `artifact_generations`      | PK `id`; FKs para plano e snapshot opcional; tipo, status e relatório de validação.                 |
+| Artefato de Projeto       | `generated_artifacts`       | PK `id`; FK única `generation_id`; hash, tamanho, chave de storage e expiração.                     |
+| Instalação GitHub         | `github_installations`      | PK `id`; FK `owner_id`; identificador externo, conta, permissões e estado, sem tokens persistidos.  |
+| Conexão de Repositório    | `repository_connections`    | PK `id`; FKs para projeto e instalação; repositório, branch padrão e estado da conexão.             |
+| Proposta de Mudança       | `repository_deliveries`     | PK `id`; FKs para geração e conexão; SHAs, branch, pull request e estado da entrega.                |
+| Estado OAuth GitHub       | `github_oauth_states`       | Hash do estado, proprietário, expiração e consumo único; acesso exclusivo da API.                   |
+| Entrega de Webhook GitHub | `github_webhook_deliveries` | ID externo único, evento, estado técnico e erro sanitizado para deduplicação.                       |
 
 ### 10.2 Modelo relacional resumido
 
@@ -438,13 +438,13 @@ O adaptador de persistência utiliza Prisma ORM sobre o PostgreSQL do Supabase. 
 
 ### 11.1 Integrações externas
 
-| Integração | Contrato | Controles |
-|---|---|---|
-| Supabase Auth | Sessão/JWT validado no servidor. | Expiração, rotação, verificação de papel e RLS. |
-| PostgreSQL/Supabase | SQL sobre TLS e migrations versionadas. | Transação, constraints, índices, backup e menor privilégio. |
-| API de LLM | HTTPS com JSON estruturado. | Timeout, limite de tokens, schema, allowlist de serviços, redaction e métricas de custo. |
-| Storage | Upload e URL assinada para relatório, se adotado. | MIME/type, expiração, tamanho e autorização. |
-| GitHub App | OAuth, REST API e webhooks. | Estado de uso único, tokens transitórios, permissões mínimas, assinatura e deduplicação. |
+| Integração          | Contrato                                          | Controles                                                                                |
+| ------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Supabase Auth       | Sessão/JWT validado no servidor.                  | Expiração, rotação, verificação de papel e RLS.                                          |
+| PostgreSQL/Supabase | SQL sobre TLS e migrations versionadas.           | Transação, constraints, índices, backup e menor privilégio.                              |
+| API de LLM          | HTTPS com JSON estruturado.                       | Timeout, limite de tokens, schema, allowlist de serviços, redaction e métricas de custo. |
+| Storage             | Upload e URL assinada para relatório, se adotado. | MIME/type, expiração, tamanho e autorização.                                             |
+| GitHub App          | OAuth, REST API e webhooks.                       | Estado de uso único, tokens transitórios, permissões mínimas, assinatura e deduplicação. |
 
 ### 11.2 Ordem de integração incremental
 
@@ -479,11 +479,11 @@ Fonte: [06-implantacao.puml](uml/06-implantacao.puml).
 
 ### 12.2 Ambientes
 
-| Ambiente | Finalidade | Dados e integrações |
-|---|---|---|
-| Desenvolvimento | Implementação local. | Banco local ou projeto de desenvolvimento; LLM falso por padrão. |
+| Ambiente            | Finalidade                          | Dados e integrações                                               |
+| ------------------- | ----------------------------------- | ----------------------------------------------------------------- |
+| Desenvolvimento     | Implementação local.                | Banco local ou projeto de desenvolvimento; LLM falso por padrão.  |
 | Preview/Homologação | Validar pull requests e integração. | Dados sintéticos; secrets próprios; API real opcional e limitada. |
-| Produção | Uso final. | Banco e credenciais exclusivos; logs e alertas ativos. |
+| Produção            | Uso final.                          | Banco e credenciais exclusivos; logs e alertas ativos.            |
 
 ### 12.3 Pipeline de entrega
 
@@ -565,51 +565,51 @@ Secrets são mantidos nos cofres da Vercel, Supabase e CI. Qualquer segredo expo
 
 ### 14.1 Pirâmide e responsabilidades
 
-| Nível | Objetivo | Exemplos | Execução |
-|---|---|---|---|
-| Unitário | Verificar regras isoladas e rápidas. | Validação do perfil, cálculo, moeda, arredondamento, transições de estado. | Em todo commit/PR. |
-| Integração | Verificar contratos entre módulos e infraestrutura real controlada. | Repositórios + PostgreSQL, RLS, transação, adaptador do LLM falso/servidor stub. | Em todo PR. |
-| Contrato | Detectar mudanças em APIs externas e schemas. | Resposta estruturada do LLM, autenticação, geração de URL assinada. | PR e execução agendada para fornecedor real. |
-| Sistema/E2E | Validar jornadas completas pela interface. | Cadastro, projeto, geração, histórico, comparação e compartilhamento. | PR crítico e antes de release. |
-| Não funcional | Verificar qualidades operacionais. | Acessibilidade, segurança, carga, timeout, recuperação e usabilidade. | Antes de release e periodicamente. |
+| Nível         | Objetivo                                                            | Exemplos                                                                         | Execução                                     |
+| ------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------- |
+| Unitário      | Verificar regras isoladas e rápidas.                                | Validação do perfil, cálculo, moeda, arredondamento, transições de estado.       | Em todo commit/PR.                           |
+| Integração    | Verificar contratos entre módulos e infraestrutura real controlada. | Repositórios + PostgreSQL, RLS, transação, adaptador do LLM falso/servidor stub. | Em todo PR.                                  |
+| Contrato      | Detectar mudanças em APIs externas e schemas.                       | Resposta estruturada do LLM, autenticação, geração de URL assinada.              | PR e execução agendada para fornecedor real. |
+| Sistema/E2E   | Validar jornadas completas pela interface.                          | Cadastro, projeto, geração, histórico, comparação e compartilhamento.            | PR crítico e antes de release.               |
+| Não funcional | Verificar qualidades operacionais.                                  | Acessibilidade, segurança, carga, timeout, recuperação e usabilidade.            | Antes de release e periodicamente.           |
 
 ### 14.2 Casos de teste unitário
 
-| ID | Cenário | Resultado |
-|---|---|---|
-| TU-01 | Perfil sem stack ou com carga negativa. | Rejeição com erros específicos. |
-| TU-02 | Item com quantidade e preço conhecidos. | Total reproduzível com regra de arredondamento definida. |
-| TU-03 | Alternativas em moedas diferentes. | Comparação financeira bloqueada ou conversão explicitamente fornecida. |
-| TU-04 | Transição `CONCLUIDA → PROCESSANDO`. | Transição rejeitada. |
-| TU-05 | Preço fora da vigência. | Preço não elegível. |
+| ID    | Cenário                                 | Resultado                                                              |
+| ----- | --------------------------------------- | ---------------------------------------------------------------------- |
+| TU-01 | Perfil sem stack ou com carga negativa. | Rejeição com erros específicos.                                        |
+| TU-02 | Item com quantidade e preço conhecidos. | Total reproduzível com regra de arredondamento definida.               |
+| TU-03 | Alternativas em moedas diferentes.      | Comparação financeira bloqueada ou conversão explicitamente fornecida. |
+| TU-04 | Transição `CONCLUIDA → PROCESSANDO`.    | Transição rejeitada.                                                   |
+| TU-05 | Preço fora da vigência.                 | Preço não elegível.                                                    |
 
 ### 14.3 Casos de teste de integração
 
-| ID | Integração | Cenário | Evidência esperada |
-|---|---|---|---|
-| TI-01 | Auth + API + DB | Usuário tenta ler projeto alheio. | HTTP 404/403 e nenhuma linha retornada. |
-| TI-02 | Recommendation + catálogo | Catálogo retorna serviços e preços vigentes. | Somente candidatos ativos entram no contexto. |
-| TI-03 | Recommendation + LLM stub | Stub retorna JSON válido. | Alternativas convertidas para tipos internos. |
-| TI-04 | Recommendation + LLM stub | Stub retorna JSON inválido ou serviço inexistente. | Resposta rejeitada e status `FALHOU`. |
-| TI-05 | Aplicação + PostgreSQL | Falha ao inserir um item no meio da gravação. | Rollback de toda recomendação, sem dados parciais. |
-| TI-06 | Histórico + DB | Catálogo muda após recomendação concluída. | Histórico mantém preço aplicado originalmente. |
-| TI-07 | Reports + Storage | Gerar link e depois revogá-lo. | Link válido antes e negado depois da revogação. |
-| TI-08 | Catalog + DB | Inserir nova vigência de preço. | Novo preço aplicável sem apagar o anterior. |
+| ID    | Integração                | Cenário                                            | Evidência esperada                                 |
+| ----- | ------------------------- | -------------------------------------------------- | -------------------------------------------------- |
+| TI-01 | Auth + API + DB           | Usuário tenta ler projeto alheio.                  | HTTP 404/403 e nenhuma linha retornada.            |
+| TI-02 | Recommendation + catálogo | Catálogo retorna serviços e preços vigentes.       | Somente candidatos ativos entram no contexto.      |
+| TI-03 | Recommendation + LLM stub | Stub retorna JSON válido.                          | Alternativas convertidas para tipos internos.      |
+| TI-04 | Recommendation + LLM stub | Stub retorna JSON inválido ou serviço inexistente. | Resposta rejeitada e status `FALHOU`.              |
+| TI-05 | Aplicação + PostgreSQL    | Falha ao inserir um item no meio da gravação.      | Rollback de toda recomendação, sem dados parciais. |
+| TI-06 | Histórico + DB            | Catálogo muda após recomendação concluída.         | Histórico mantém preço aplicado originalmente.     |
+| TI-07 | Reports + Storage         | Gerar link e depois revogá-lo.                     | Link válido antes e negado depois da revogação.    |
+| TI-08 | Catalog + DB              | Inserir nova vigência de preço.                    | Novo preço aplicável sem apagar o anterior.        |
 
 ### 14.4 Casos de teste de sistema
 
-| ID | Jornada | Resultado esperado |
-|---|---|---|
-| TS-01 | Cadastrar, autenticar e encerrar sessão. | Sessão criada e invalidada corretamente. |
-| TS-02 | Criar, editar e arquivar projeto. | Lista e detalhes refletem cada ação. |
-| TS-03 | Preencher formulário com erros e corrigi-los. | Erros acessíveis, dados preservados e envio liberado após correção. |
-| TS-04 | Gerar recomendação de aplicação web pequena. | Alternativa concluída com serviços válidos, premissas e custos. |
-| TS-05 | API de LLM excede timeout. | Mensagem recuperável, perfil preservado e nova tentativa disponível. |
-| TS-06 | Duplo clique em gerar. | Apenas uma solicitação lógica criada pela chave de idempotência. |
-| TS-07 | Comparar duas alternativas. | Critérios equivalentes apresentados lado a lado. |
-| TS-08 | Consultar duas versões do mesmo projeto. | Entradas e preços históricos permanecem distintos e corretos. |
-| TS-09 | Exportar PDF e abrir link compartilhado. | Conteúdo corresponde à recomendação e não expõe dados extras da conta. |
-| TS-10 | Administrador publica preço inválido. | Publicação impedida com validação específica. |
+| ID    | Jornada                                       | Resultado esperado                                                     |
+| ----- | --------------------------------------------- | ---------------------------------------------------------------------- |
+| TS-01 | Cadastrar, autenticar e encerrar sessão.      | Sessão criada e invalidada corretamente.                               |
+| TS-02 | Criar, editar e arquivar projeto.             | Lista e detalhes refletem cada ação.                                   |
+| TS-03 | Preencher formulário com erros e corrigi-los. | Erros acessíveis, dados preservados e envio liberado após correção.    |
+| TS-04 | Gerar recomendação de aplicação web pequena.  | Alternativa concluída com serviços válidos, premissas e custos.        |
+| TS-05 | API de LLM excede timeout.                    | Mensagem recuperável, perfil preservado e nova tentativa disponível.   |
+| TS-06 | Duplo clique em gerar.                        | Apenas uma solicitação lógica criada pela chave de idempotência.       |
+| TS-07 | Comparar duas alternativas.                   | Critérios equivalentes apresentados lado a lado.                       |
+| TS-08 | Consultar duas versões do mesmo projeto.      | Entradas e preços históricos permanecem distintos e corretos.          |
+| TS-09 | Exportar PDF e abrir link compartilhado.      | Conteúdo corresponde à recomendação e não expõe dados extras da conta. |
+| TS-10 | Administrador publica preço inválido.         | Publicação impedida com validação específica.                          |
 
 ### 14.5 Testes específicos da IA
 
@@ -631,15 +631,15 @@ O texto do LLM é não determinístico; portanto, os testes não devem exigir fr
 
 ## 15. Riscos técnicos e respostas
 
-| Risco | Resposta planejada |
-|---|---|
-| Alucinação ou serviço inexistente | Catálogo permitido, saída estruturada e validação de identificadores. |
-| Estimativa desatualizada | Preço versionado, fonte e data-base visíveis; atualização administrativa periódica. |
-| Custo excessivo do LLM | Limite de tokens, contexto filtrado, rate limit, métricas e modelo alternativo. |
-| Vazamento entre usuários | Verificação de propriedade, RLS e testes negativos de autorização. |
-| Dependência do fornecedor de IA | Porta `LlmGateway`, contrato interno estável e adaptadores substituíveis. |
-| Gravação parcial | Transação atômica e teste de falha intermediária. |
-| Deploy incompatível com o banco | Migrations expand/contract e rollback do artefato. |
+| Risco                             | Resposta planejada                                                                  |
+| --------------------------------- | ----------------------------------------------------------------------------------- |
+| Alucinação ou serviço inexistente | Catálogo permitido, saída estruturada e validação de identificadores.               |
+| Estimativa desatualizada          | Preço versionado, fonte e data-base visíveis; atualização administrativa periódica. |
+| Custo excessivo do LLM            | Limite de tokens, contexto filtrado, rate limit, métricas e modelo alternativo.     |
+| Vazamento entre usuários          | Verificação de propriedade, RLS e testes negativos de autorização.                  |
+| Dependência do fornecedor de IA   | Porta `LlmGateway`, contrato interno estável e adaptadores substituíveis.           |
+| Gravação parcial                  | Transação atômica e teste de falha intermediária.                                   |
+| Deploy incompatível com o banco   | Migrations expand/contract e rollback do artefato.                                  |
 
 ## 16. Geração de código e Terraform
 
@@ -664,16 +664,16 @@ O LLM sugere uma saída estruturada com identificadores permitidos, mas não esc
 
 ### 16.3 Componentes
 
-| Componente | Responsabilidade |
-|---|---|
-| Source Inspector | Validar e resumir a Base de Código Existente sem executar scripts. |
-| Better-T-Stack Adapter | Planejar e gerar scaffolds compatíveis por contrato estruturado. |
-| Infrastructure Plan Validator | Garantir que serviços, parâmetros e relações pertencem ao catálogo permitido. |
-| Terraform Module Catalog | Manter módulos aprovados e versionados por provedor e padrão arquitetural. |
-| Terraform Generator | Converter o Plano de Infraestrutura em configuração conhecida. |
-| Terraform Validator | Executar `fmt`, inicialização sem backend e `validate` com saída estruturada. |
-| Artifact Packager | Produzir ZIP, manifesto de versões e relatório das decisões. |
-| GitHub Adapter | Resolver refs em SHAs, baixar archives temporários e publicar branch e pull request. |
+| Componente                    | Responsabilidade                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------------ |
+| Source Inspector              | Validar e resumir a Base de Código Existente sem executar scripts.                   |
+| Better-T-Stack Adapter        | Planejar e gerar scaffolds compatíveis por contrato estruturado.                     |
+| Infrastructure Plan Validator | Garantir que serviços, parâmetros e relações pertencem ao catálogo permitido.        |
+| Terraform Module Catalog      | Manter módulos aprovados e versionados por provedor e padrão arquitetural.           |
+| Terraform Generator           | Converter o Plano de Infraestrutura em configuração conhecida.                       |
+| Terraform Validator           | Executar `fmt`, inicialização sem backend e `validate` com saída estruturada.        |
+| Artifact Packager             | Produzir ZIP, manifesto de versões e relatório das decisões.                         |
+| GitHub Adapter                | Resolver refs em SHAs, baixar archives temporários e publicar branch e pull request. |
 
 ### 16.4 Segurança da geração
 

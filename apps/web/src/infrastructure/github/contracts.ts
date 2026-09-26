@@ -37,6 +37,10 @@ export type GitHubPullRequestResult = Readonly<{
  */
 export interface GitHubRepositoryGateway {
   resolveRef(input: GitHubRepositoryRef): Promise<ResolvedGitHubRef>;
-  downloadArchive(input: ResolvedGitHubRef): Promise<ReadableStream<Uint8Array>>;
-  openPullRequest(input: GitHubPullRequestInput): Promise<GitHubPullRequestResult>;
+  downloadArchive(
+    input: ResolvedGitHubRef,
+  ): Promise<ReadableStream<Uint8Array>>;
+  openPullRequest(
+    input: GitHubPullRequestInput,
+  ): Promise<GitHubPullRequestResult>;
 }

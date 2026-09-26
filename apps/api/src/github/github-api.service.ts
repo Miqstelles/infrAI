@@ -33,35 +33,43 @@ export class GitHubApiService {
   buildAuthorizationUrl(state: string): string {
     const url = new URL("https://github.com/login/oauth/authorize");
     url.searchParams.set("client_id", this.config.require("GITHUB_CLIENT_ID"));
-    url.searchParams.set("redirect_uri", `${this.config.apiPublicUrl}/v1/integrations/github/callback`);
+    url.searchParams.set(
+      "redirect_uri",
+      `${this.config.apiPublicUrl}/v1/integrations/github/callback`,
+    );
     url.searchParams.set("state", state);
     return url.toString();
   }
 
-  async listUserInstallations(accessToken: string): Promise<GitHubInstallation[]> {
+  async listUserInstallations(
+    accessToken: string,
+  ): Promise<GitHubInstallation[]> {
     const installations: GitHubInstallation[] = [];
     for (let page = 1; ; page += 1) {
-      const result = await this.githubRequest<{ installations: GitHubInstallation[] }>(
-        `/user/installations?per_page=100&page=${page}`, accessToken,
-      );
+      const result = await this.githubRequest<{
+        installations: GitHubInstallation[];
+      }>(`/user/installations?per_page=100&page=${page}`, accessToken);
       installations.push(...result.installations);
       if (result.installations.length < 100) return installations;
     }
   }
 
   async exchangeOAuthCode(code: string): Promise<GitHubOAuthToken> {
-    const response = await fetch("https://github.com/login/oauth/access_token", {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
+    const response = await fetch(
+      "https://github.com/login/oauth/access_token",
+      {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          client_id: this.config.require("GITHUB_CLIENT_ID"),
+          client_secret: this.config.require("GITHUB_CLIENT_SECRET"),
+          code,
+        }),
       },
-      body: JSON.stringify({
-        client_id: this.config.require("GITHUB_CLIENT_ID"),
-        client_secret: this.config.require("GITHUB_CLIENT_SECRET"),
-        code,
-      }),
-    });
+    );
 
     if (!response.ok) {
       throw new BadGatewayException("GitHub rejected the OAuth code exchange");
@@ -72,7 +80,9 @@ export class GitHubApiService {
     };
 
     if (token.error || !token.access_token) {
-      throw new UnauthorizedException("GitHub OAuth code is invalid or expired");
+      throw new UnauthorizedException(
+        "GitHub OAuth code is invalid or expired",
+      );
     }
 
     return token as GitHubOAuthToken;
@@ -110,7 +120,9 @@ export class GitHubApiService {
     return repositories;
   }
 
-  private async createInstallationToken(installationId: number): Promise<string> {
+  private async createInstallationToken(
+    installationId: number,
+  ): Promise<string> {
     try {
       const result = await this.githubRequest<{ token: string }>(
         `/app/installations/${installationId}/access_tokens`,
@@ -122,7 +134,8 @@ export class GitHubApiService {
       if (error instanceof GitHubRequestError && error.upstreamStatus === 404) {
         throw new ConflictException({
           code: "GITHUB_INSTALLATION_UNAVAILABLE",
-          message: "Esta instalação não está mais acessível. Se você reinstalou o App, clique em Reconectar GitHub para atualizar a conexão.",
+          message:
+            "Esta instalação não está mais acessível. Se você reinstalou o App, clique em Reconectar GitHub para atualizar a conexão.",
         });
       }
       throw error;
@@ -131,8 +144,12 @@ export class GitHubApiService {
 
   private async createAppJwt(): Promise<string> {
     const appId = this.config.require("GITHUB_APP_ID");
-    const encodedPrivateKey = this.config.require("GITHUB_APP_PRIVATE_KEY_BASE64");
-    const privateKeyPem = Buffer.from(encodedPrivateKey, "base64").toString("utf8");
+    const encodedPrivateKey = this.config.require(
+      "GITHUB_APP_PRIVATE_KEY_BASE64",
+    );
+    const privateKeyPem = Buffer.from(encodedPrivateKey, "base64").toString(
+      "utf8",
+    );
 
     let privateKey: ReturnType<typeof createPrivateKey>;
     try {

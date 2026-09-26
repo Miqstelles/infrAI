@@ -2,6 +2,20 @@
 
 Este diretório reúne os documentos acadêmicos e técnicos do projeto.
 
+## Formatação do código
+
+Execute na raiz do monorepo:
+
+```bash
+pnpm format
+pnpm format:check
+```
+
+O Prettier está fixado nas dependências de desenvolvimento e usa a configuração
+compartilhada `.prettierrc.json`. No editor, selecione a extensão do Prettier como
+formatador e ative a formatação ao salvar. Arquivos gerados, segredos e migrations
+ficam fora da formatação; os schemas Prisma continuam usando `pnpm db:format`.
+
 ## Planejamento
 
 - [Planejamento do projeto](planejamento/planejamento-do-projeto.md)

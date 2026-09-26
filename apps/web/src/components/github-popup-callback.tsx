@@ -2,7 +2,10 @@
 
 import { useEffect } from "react";
 import { ArrowRight, Check, GitFork } from "lucide-react";
-import { completeGitHubPopup, GITHUB_CONNECTED_MESSAGE } from "../infrastructure/github/github-popup";
+import {
+  completeGitHubPopup,
+  GITHUB_CONNECTED_MESSAGE,
+} from "../infrastructure/github/github-popup";
 
 type GitHubPopupCallbackProps = Readonly<{
   account?: string;
@@ -49,18 +52,28 @@ export function GitHubPopupCallback({ account }: GitHubPopupCallbackProps) {
   }
 
   return (
-    <main className="github-callback-page" aria-labelledby="github-callback-title">
+    <main
+      className="github-callback-page"
+      aria-labelledby="github-callback-title"
+    >
       <section className="github-callback-card" role="status">
         <div className="github-callback-mark" aria-hidden="true">
           <GitFork size={29} />
-          <span><Check size={15} strokeWidth={3} /></span>
+          <span>
+            <Check size={15} strokeWidth={3} />
+          </span>
         </div>
         <p className="eyebrow">GitHub conectado</p>
         <h1 id="github-callback-title">Autorização concluída.</h1>
         <p>
-          {account
-            ? <>A conta <strong>{account}</strong> já pode fornecer os repositórios autorizados ao infrAI.</>
-            : "Os repositórios autorizados já podem ser carregados pelo infrAI."}
+          {account ? (
+            <>
+              A conta <strong>{account}</strong> já pode fornecer os
+              repositórios autorizados ao infrAI.
+            </>
+          ) : (
+            "Os repositórios autorizados já podem ser carregados pelo infrAI."
+          )}
         </p>
         <button className="primary-action" type="button" onClick={handleReturn}>
           Voltar ao projeto <ArrowRight size={17} />

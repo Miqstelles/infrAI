@@ -22,11 +22,19 @@ type ApiError = Readonly<{
 }>;
 
 export class GitHubApiError extends Error {
-  constructor(message: string, readonly code?: string) { super(message); }
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
 }
 
 function getApiUrl(): string {
-  return (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001").replace(/\/$/, "");
+  return (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001").replace(
+    /\/$/,
+    "",
+  );
 }
 
 async function githubRequest<T>(
@@ -45,20 +53,34 @@ async function githubRequest<T>(
 
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as ApiError;
-    const message = Array.isArray(body.message) ? body.message.join(" ") : body.message;
-    throw new GitHubApiError(message || `A API respondeu com status ${response.status}.`, body.code);
+    const message = Array.isArray(body.message)
+      ? body.message.join(" ")
+      : body.message;
+    throw new GitHubApiError(
+      message || `A API respondeu com status ${response.status}.`,
+      body.code,
+    );
   }
 
   return response.json() as Promise<T>;
 }
 
-export function createGitHubInstallSession(accessToken: string, reconnect = false): Promise<{ startUrl: string }> {
-  return githubRequest(`/v1/integrations/github/${reconnect ? "reconnect" : "install"}`, accessToken, {
-    method: "POST",
-  });
+export function createGitHubInstallSession(
+  accessToken: string,
+  reconnect = false,
+): Promise<{ startUrl: string }> {
+  return githubRequest(
+    `/v1/integrations/github/${reconnect ? "reconnect" : "install"}`,
+    accessToken,
+    {
+      method: "POST",
+    },
+  );
 }
 
-export function listGitHubInstallations(accessToken: string): Promise<GitHubInstallation[]> {
+export function listGitHubInstallations(
+  accessToken: string,
+): Promise<GitHubInstallation[]> {
   return githubRequest("/v1/integrations/github/installations", accessToken);
 }
 

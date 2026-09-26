@@ -40,7 +40,9 @@ export class GitHubWebhookController {
     }
 
     if (!deliveryId || !eventName) {
-      throw new BadRequestException("GitHub delivery and event headers are required");
+      throw new BadRequestException(
+        "GitHub delivery and event headers are required",
+      );
     }
 
     let payload: unknown;
@@ -50,7 +52,11 @@ export class GitHubWebhookController {
       throw new BadRequestException("GitHub webhook body is not valid JSON");
     }
 
-    if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+    if (
+      typeof payload !== "object" ||
+      payload === null ||
+      Array.isArray(payload)
+    ) {
       throw new BadRequestException("GitHub webhook payload must be an object");
     }
 

@@ -11,7 +11,9 @@ export const metadata: Metadata = {
   description: "Recomendações comparáveis de infraestrutura em nuvem.",
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default function RootLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="pt-BR" data-scroll-behavior="smooth">
       <body>{children}</body>

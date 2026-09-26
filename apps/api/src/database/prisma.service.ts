@@ -7,7 +7,9 @@ import { PrismaClient } from "../generated/prisma/client.js";
 export class PrismaService extends PrismaClient implements OnModuleDestroy {
   constructor(configService: ConfigService) {
     const connectionString = configService.get<string>("DATABASE_URL");
-    const poolMax = Number(configService.get<string>("DATABASE_POOL_MAX") ?? "5");
+    const poolMax = Number(
+      configService.get<string>("DATABASE_POOL_MAX") ?? "5",
+    );
 
     if (!connectionString) {
       throw new Error("DATABASE_URL is required to start the API");

@@ -73,21 +73,21 @@ O baseline `00000000000000_supabase_auth_baseline` não cria nem altera objetos.
 
 ## Comandos
 
-| Comando | Finalidade |
-|---|---|
-| `pnpm db:format` | Formatar todos os arquivos do schema. |
-| `pnpm db:validate` | Validar relações, tipos e configuração. |
-| `pnpm db:generate` | Gerar o Prisma Client tipado. |
-| `pnpm db:migrate --name nome_da_mudanca` | Criar e aplicar migration de desenvolvimento. |
-| `pnpm db:baseline:supabase` | Registrar uma única vez o schema externo do Supabase Auth antes do primeiro deploy. |
-| `pnpm db:migrate:deploy` | Aplicar migrations existentes em CI/produção. |
-| `pnpm db:migrate:status` | Consultar o estado das migrations. |
-| `pnpm db:seed` | Executar o seed idempotente. |
-| `pnpm db:studio` | Abrir o Prisma Studio. |
-| `pnpm db:local:up` | Iniciar e aguardar o PostgreSQL local. |
-| `pnpm db:local:down` | Parar o ambiente local sem apagar o volume. |
-| `pnpm db:local:logs` | Acompanhar os logs do PostgreSQL local. |
-| `pnpm typecheck` | Gerar o Client e verificar o TypeScript. |
+| Comando                                  | Finalidade                                                                          |
+| ---------------------------------------- | ----------------------------------------------------------------------------------- |
+| `pnpm db:format`                         | Formatar todos os arquivos do schema.                                               |
+| `pnpm db:validate`                       | Validar relações, tipos e configuração.                                             |
+| `pnpm db:generate`                       | Gerar o Prisma Client tipado.                                                       |
+| `pnpm db:migrate --name nome_da_mudanca` | Criar e aplicar migration de desenvolvimento.                                       |
+| `pnpm db:baseline:supabase`              | Registrar uma única vez o schema externo do Supabase Auth antes do primeiro deploy. |
+| `pnpm db:migrate:deploy`                 | Aplicar migrations existentes em CI/produção.                                       |
+| `pnpm db:migrate:status`                 | Consultar o estado das migrations.                                                  |
+| `pnpm db:seed`                           | Executar o seed idempotente.                                                        |
+| `pnpm db:studio`                         | Abrir o Prisma Studio.                                                              |
+| `pnpm db:local:up`                       | Iniciar e aguardar o PostgreSQL local.                                              |
+| `pnpm db:local:down`                     | Parar o ambiente local sem apagar o volume.                                         |
+| `pnpm db:local:logs`                     | Acompanhar os logs do PostgreSQL local.                                             |
+| `pnpm typecheck`                         | Gerar o Client e verificar o TypeScript.                                            |
 
 ## Supabase Auth
 

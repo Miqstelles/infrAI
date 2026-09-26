@@ -8,23 +8,49 @@ export type LlmMessage = {
   content: string | null;
   reasoning_content?: string | undefined;
   tool_call_id?: string;
-  tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }> | undefined;
+  tool_calls?:
+    | Array<{
+        id: string;
+        type: "function";
+        function: { name: string; arguments: string };
+      }>
+    | undefined;
 };
 export class LlmError extends Error {
-  constructor(readonly code: string) { super(code); }
+  constructor(readonly code: string) {
+    super(code);
+  }
 }
 const responseSchema = z.object({
-  choices: z.array(z.object({
-    finish_reason: z.string(),
-    message: z.object({
-      role: z.literal("assistant"), content: z.string().max(30000).nullable().optional(),
-      reasoning_content: z.string().max(150000).optional(),
-      tool_calls: z.array(z.object({ id: z.string().min(1).max(128), type: z.literal("function"),
-        function: z.object({ name: z.string().max(80), arguments: z.string().max(16000) }),
-      })).max(8).optional(),
-    }),
-  })).length(1),
-  usage: z.object({ prompt_tokens: z.number().int().nonnegative(), completion_tokens: z.number().int().nonnegative() }),
+  choices: z
+    .array(
+      z.object({
+        finish_reason: z.string(),
+        message: z.object({
+          role: z.literal("assistant"),
+          content: z.string().max(30000).nullable().optional(),
+          reasoning_content: z.string().max(150000).optional(),
+          tool_calls: z
+            .array(
+              z.object({
+                id: z.string().min(1).max(128),
+                type: z.literal("function"),
+                function: z.object({
+                  name: z.string().max(80),
+                  arguments: z.string().max(16000),
+                }),
+              }),
+            )
+            .max(8)
+            .optional(),
+        }),
+      }),
+    )
+    .length(1),
+  usage: z.object({
+    prompt_tokens: z.number().int().nonnegative(),
+    completion_tokens: z.number().int().nonnegative(),
+  }),
 });
 
 @Injectable()
@@ -32,16 +58,36 @@ export class GlmProvider {
   constructor(private readonly config: AgentConfig) {}
   async complete(messages: LlmMessage[], signal: AbortSignal) {
     signal.throwIfAborted();
-    const response = await fetch("https://api.z.ai/api/paas/v4/chat/completions", {
-      method: "POST", signal, redirect: "error",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.config.requireKey()}` },
-      body: JSON.stringify({ model: this.config.model, messages, tools: toolDefinitions,
-        tool_choice: "auto", stream: false, max_tokens: this.config.maxOutput,
-        thinking: { type: "enabled", clear_thinking: false } }),
-    });
+    const response = await fetch(
+      "https://api.z.ai/api/paas/v4/chat/completions",
+      {
+        method: "POST",
+        signal,
+        redirect: "error",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this.config.requireKey()}`,
+        },
+        body: JSON.stringify({
+          model: this.config.model,
+          messages,
+          tools: toolDefinitions,
+          tool_choice: "auto",
+          stream: false,
+          max_tokens: this.config.maxOutput,
+          thinking: { type: "enabled", clear_thinking: false },
+        }),
+      },
+    );
     if (!response.ok) {
       await response.body?.cancel();
-      throw new LlmError(response.status === 429 ? "PROVIDER_RATE_LIMIT" : response.status === 401 || response.status === 403 ? "PROVIDER_AUTH" : "PROVIDER_UNAVAILABLE");
+      throw new LlmError(
+        response.status === 429
+          ? "PROVIDER_RATE_LIMIT"
+          : response.status === 401 || response.status === 403
+            ? "PROVIDER_AUTH"
+            : "PROVIDER_UNAVAILABLE",
+      );
     }
     const reader = response.body?.getReader();
     if (!reader) throw new LlmError("INVALID_RESPONSE");
@@ -52,19 +98,30 @@ export class GlmProvider {
         const { done, value } = await reader.read();
         if (done) break;
         size += value.byteLength;
-        if (size > 1_000_000) { await reader.cancel(); throw new LlmError("INVALID_RESPONSE"); }
+        if (size > 1_000_000) {
+          await reader.cancel();
+          throw new LlmError("INVALID_RESPONSE");
+        }
         chunks.push(value);
       }
-      const result = responseSchema.safeParse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      const result = responseSchema.safeParse(
+        JSON.parse(Buffer.concat(chunks).toString("utf8")),
+      );
       if (!result.success) throw new LlmError("INVALID_RESPONSE");
       const choice = result.data.choices[0]!;
-      if (!["stop", "tool_calls"].includes(choice.finish_reason)) throw new LlmError("INCOMPLETE_RESPONSE");
+      if (!["stop", "tool_calls"].includes(choice.finish_reason))
+        throw new LlmError("INCOMPLETE_RESPONSE");
       const { content, ...rest } = choice.message;
-      return { message: { ...rest, content: content ?? null } satisfies LlmMessage, usage: result.data.usage };
+      return {
+        message: { ...rest, content: content ?? null } satisfies LlmMessage,
+        usage: result.data.usage,
+      };
     } catch (error) {
       if (signal.aborted) throw error;
       if (error instanceof LlmError) throw error;
       throw new LlmError("INVALID_RESPONSE");
-    } finally { reader.releaseLock(); }
+    } finally {
+      reader.releaseLock();
+    }
   }
 }

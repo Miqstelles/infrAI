@@ -10,10 +10,14 @@ type NewProjectPageProps = Readonly<{
   }>;
 }>;
 
-export default async function NewProjectPage({ searchParams }: NewProjectPageProps) {
+export default async function NewProjectPage({
+  searchParams,
+}: NewProjectPageProps) {
   const query = await searchParams;
   const github = Array.isArray(query.github) ? query.github[0] : query.github;
-  const account = Array.isArray(query.account) ? query.account[0] : query.account;
+  const account = Array.isArray(query.account)
+    ? query.account[0]
+    : query.account;
 
   return (
     <AppShell>

@@ -8,9 +8,13 @@ type GitHubCallbackPageProps = Readonly<{
   }>;
 }>;
 
-export default async function GitHubCallbackPage({ searchParams }: GitHubCallbackPageProps) {
+export default async function GitHubCallbackPage({
+  searchParams,
+}: GitHubCallbackPageProps) {
   const query = await searchParams;
-  const account = Array.isArray(query.account) ? query.account[0] : query.account;
+  const account = Array.isArray(query.account)
+    ? query.account[0]
+    : query.account;
 
   return <GitHubPopupCallback {...(account ? { account } : {})} />;
 }

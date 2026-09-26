@@ -46,7 +46,9 @@ export class GitHubOAuthStateService {
       oauthState.consumedAt ||
       oauthState.expiresAt.getTime() <= Date.now()
     ) {
-      throw new UnauthorizedException("GitHub OAuth state is invalid or expired");
+      throw new UnauthorizedException(
+        "GitHub OAuth state is invalid or expired",
+      );
     }
   }
 
@@ -65,7 +67,9 @@ export class GitHubOAuthStateService {
         oauthState.consumedAt ||
         oauthState.expiresAt.getTime() <= now.getTime()
       ) {
-        throw new UnauthorizedException("GitHub OAuth state is invalid or expired");
+        throw new UnauthorizedException(
+          "GitHub OAuth state is invalid or expired",
+        );
       }
 
       const claimed = await transaction.gitHubOAuthState.updateMany({
@@ -74,7 +78,9 @@ export class GitHubOAuthStateService {
       });
 
       if (claimed.count !== 1) {
-        throw new UnauthorizedException("GitHub OAuth state was already consumed");
+        throw new UnauthorizedException(
+          "GitHub OAuth state was already consumed",
+        );
       }
 
       return oauthState.ownerId;

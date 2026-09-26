@@ -19,12 +19,16 @@ import { formatCompactNumber, formatCurrency, formatDate } from "../lib/format";
 export const dynamic = "force-dynamic";
 
 export default function DashboardPage() {
-  const { data, error } = useApiResource<{ projects: ProjectDetail[]; catalogSize: number }>("/projects");
+  const { data, error } = useApiResource<{
+    projects: ProjectDetail[];
+    catalogSize: number;
+  }>("/projects");
   const projects = data?.projects ?? [];
   const catalogSize = data?.catalogSize ?? 0;
 
   const completedCount = projects.filter(
-    (project) => project.demandProfiles[0]?.recommendations[0]?.status === "CONCLUIDA",
+    (project) =>
+      project.demandProfiles[0]?.recommendations[0]?.status === "CONCLUIDA",
   ).length;
 
   return (
@@ -45,12 +49,19 @@ export default function DashboardPage() {
           </Link>
         </header>
 
-        {error ? <p className="consultant-error" role="alert">{error} <Link href="/login">Entrar na conta</Link></p> : !data ? <p role="status">Carregando seus projetos…</p> : null}
+        {error ? (
+          <p className="consultant-error" role="alert">
+            {error} <Link href="/login">Entrar na conta</Link>
+          </p>
+        ) : !data ? (
+          <p role="status">Carregando seus projetos…</p>
+        ) : null}
 
         <section className="dashboard-intro" aria-label="Resumo do workspace">
           <p>
-            Comece do zero ou traga sua base. O infrAI transforma contexto em arquitetura,
-            custo e <strong>uma proposta revisável.</strong> A entrega de Terraform está em desenvolvimento.
+            Comece do zero ou traga sua base. O infrAI transforma contexto em
+            arquitetura, custo e <strong>uma proposta revisável.</strong> A
+            entrega de Terraform está em desenvolvimento.
           </p>
           <dl className="inline-stats">
             <div>
@@ -69,52 +80,88 @@ export default function DashboardPage() {
         </section>
 
         <div className="dashboard-grid">
-          <section className="projects-section" aria-labelledby="projects-title">
+          <section
+            className="projects-section"
+            aria-labelledby="projects-title"
+          >
             <div className="section-heading">
               <div>
                 <span className="section-index">01</span>
                 <h2 id="projects-title">Seus projetos</h2>
               </div>
-              <span className="section-count">{String(projects.length).padStart(2, "0")}</span>
+              <span className="section-count">
+                {String(projects.length).padStart(2, "0")}
+              </span>
             </div>
 
             <div className="project-list">
-              {data && !projects.length && <p>Seu workspace está vazio. Crie um projeto para conversar com o consultor.</p>}
+              {data && !projects.length && (
+                <p>
+                  Seu workspace está vazio. Crie um projeto para conversar com o
+                  consultor.
+                </p>
+              )}
               {projects.map((project, index) => {
                 const profile = project.demandProfiles[0];
                 const recommendation = profile?.recommendations[0];
-                const lowestCost = recommendation?.alternatives.reduce<number | null>(
-                  (lowest, alternative) => {
-                    const cost = Number(alternative.estimatedMonthlyCost);
-                    return lowest === null || cost < lowest ? cost : lowest;
-                  },
-                  null,
-                );
+                const lowestCost = recommendation?.alternatives.reduce<
+                  number | null
+                >((lowest, alternative) => {
+                  const cost = Number(alternative.estimatedMonthlyCost);
+                  return lowest === null || cost < lowest ? cost : lowest;
+                }, null);
 
                 return (
-                  <Link className="project-row" href={`/projetos/${project.id}`} key={project.id}>
-                    <span className="project-number">{String(index + 1).padStart(2, "0")}</span>
+                  <Link
+                    className="project-row"
+                    href={`/projetos/${project.id}`}
+                    key={project.id}
+                  >
+                    <span className="project-number">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
                     <div className="project-identity">
                       <div className="project-icon" aria-hidden="true">
-                        {index === 0 ? <CloudCog /> : index === 1 ? <Braces /> : <Layers3 />}
+                        {index === 0 ? (
+                          <CloudCog />
+                        ) : index === 1 ? (
+                          <Braces />
+                        ) : (
+                          <Layers3 />
+                        )}
                       </div>
                       <div>
                         <h3>{project.name}</h3>
-                        <p>{profile?.productType ?? "Perfil ainda não preenchido"}</p>
+                        <p>
+                          {profile?.productType ??
+                            "Perfil ainda não preenchido"}
+                        </p>
                       </div>
                     </div>
                     <div className="project-load">
                       <span>Escala estimada</span>
                       <strong>
-                        {profile ? formatCompactNumber(profile.estimatedUsers) : "—"}
+                        {profile
+                          ? formatCompactNumber(profile.estimatedUsers)
+                          : "—"}
                         <small> usuários/mês</small>
                       </strong>
                     </div>
                     <div className="project-result">
-                      {recommendation ? <StatusLabel status={recommendation.status} /> : null}
-                      <strong>{lowestCost === null || lowestCost === undefined ? "—" : `a partir de ${formatCurrency(lowestCost)}`}</strong>
+                      {recommendation ? (
+                        <StatusLabel status={recommendation.status} />
+                      ) : null}
+                      <strong>
+                        {lowestCost === null || lowestCost === undefined
+                          ? "—"
+                          : `a partir de ${formatCurrency(lowestCost)}`}
+                      </strong>
                     </div>
-                    <ArrowUpRight className="project-arrow" size={22} aria-hidden="true" />
+                    <ArrowUpRight
+                      className="project-arrow"
+                      size={22}
+                      aria-hidden="true"
+                    />
                   </Link>
                 );
               })}
@@ -147,25 +194,42 @@ export default function DashboardPage() {
                 <span>03</span>
                 <div>
                   <strong>Você revisa a proposta</strong>
-                  <p>Confirme perfil e arquitetura. A geração de código é a próxima etapa.</p>
+                  <p>
+                    Confirme perfil e arquitetura. A geração de código é a
+                    próxima etapa.
+                  </p>
                 </div>
               </li>
             </ol>
-            <Link href={projects[0] ? `/projetos/${projects[0].id}/consultor` : "/projetos/novo"} className="text-link">
+            <Link
+              href={
+                projects[0]
+                  ? `/projetos/${projects[0].id}/consultor`
+                  : "/projetos/novo"
+              }
+              className="text-link"
+            >
               Abrir o consultor
               <ArrowRight size={17} aria-hidden="true" />
             </Link>
           </aside>
         </div>
 
-        <section className="catalog-strip" id="catalogo" aria-label="Catálogo disponível">
+        <section
+          className="catalog-strip"
+          id="catalogo"
+          aria-label="Catálogo disponível"
+        >
           <span>Catálogo curado</span>
           <strong>AWS</strong>
           <i />
           <strong>Google Cloud</strong>
           <i />
           <strong>Microsoft Azure</strong>
-          <small>Dados demonstrativos · atualizados em {formatDate(new Date("2026-09-01T12:00:00Z"))}</small>
+          <small>
+            Dados demonstrativos · atualizados em{" "}
+            {formatDate(new Date("2026-09-01T12:00:00Z"))}
+          </small>
         </section>
       </div>
     </AppShell>

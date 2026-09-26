@@ -8,6 +8,8 @@
     "node": ">=20.19.0"
   },
   "scripts": {
+    "format": "prettier . --write",
+    "format:check": "prettier . --check",
     "dev": "pnpm --parallel --filter @infrai/web --filter @infrai/api dev",
     "dev:web": "pnpm --filter @infrai/web dev",
     "dev:api": "pnpm --filter @infrai/api dev",
@@ -41,6 +43,7 @@
   "devDependencies": {
     "@types/node": "20.19.43",
     "@types/pg": "8.23.1",
+    "prettier": "3.9.9",
     "prisma": "7.10.0",
     "tsx": "4.23.15",
     "typescript": "5.9.3"

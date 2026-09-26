@@ -12,8 +12,14 @@ import { ProjectsController } from "../dist/agent/projects.controller.js";
 
 // Refuse production/dev URLs: only the dedicated disposable database is allowed.
 const url = process.env.AGENT_TEST_DATABASE_URL;
-assert.equal(url, "postgresql://postgres:local_test_only@127.0.0.1:55439/infrai_agent_test", "Start the documented disposable test container first.");
-const db = new PrismaService(new ConfigService({ DATABASE_URL: url, DATABASE_POOL_MAX: "3" }));
+assert.equal(
+  url,
+  "postgresql://postgres:local_test_only@127.0.0.1:55439/infrai_agent_test",
+  "Start the documented disposable test container first.",
+);
+const db = new PrismaService(
+  new ConfigService({ DATABASE_URL: url, DATABASE_POOL_MAX: "3" }),
+);
 after(() => db.$disconnect());
 
 async function fixture(overrides = {}) {
@@ -22,59 +28,174 @@ async function fixture(overrides = {}) {
   for (const id of [ownerId, outsiderId]) {
     await db.$executeRaw`INSERT INTO auth.users(id,email,raw_user_meta_data) VALUES (${id}::uuid,${`${id}@example.test`},'{}'::jsonb)`;
   }
-  const project = await db.project.create({ data: { ownerId, name: "Private test project", description: "Aplicação web de teste." } });
-  const provider = await db.cloudProvider.create({ data: { name: "Test provider", slug: randomUUID() } });
-  const cloudService = await db.cloudService.create({ data: { providerId: provider.id, name: randomUUID(), slug: randomUUID(),
-    category: "COMPUTACAO", description: "Monthly compute", useCases: [], limitations: [] } });
-  const price = await db.servicePrice.create({ data: { cloudServiceId: cloudService.id, region: "local", currency: "USD", billingUnit: "instancia-mes",
-    unitPrice: "10.5", validFrom: new Date("2020-01-01"), collectedAt: new Date("2026-09-01"), sourceUrl: "https://example.test/prices" } });
-  const plan = { productType: "Aplicação web", stack: ["Node.js"], estimatedUsers: 100, monthlyBudget: 30,
-    requirements: ["HTTPS"], summary: "Uma instância para validar o MVP.", assumptions: ["Carga pequena a validar"],
-    items: [{ priceId: price.id, quantity: 2, justification: "Duas instâncias no mês." }] };
-  const config = new AgentConfig(new ConfigService({ AGENT_ENABLED: "true", GLM_API_KEY: "test-only", ...overrides }));
+  const project = await db.project.create({
+    data: {
+      ownerId,
+      name: "Private test project",
+      description: "Aplicação web de teste.",
+    },
+  });
+  const provider = await db.cloudProvider.create({
+    data: { name: "Test provider", slug: randomUUID() },
+  });
+  const cloudService = await db.cloudService.create({
+    data: {
+      providerId: provider.id,
+      name: randomUUID(),
+      slug: randomUUID(),
+      category: "COMPUTACAO",
+      description: "Monthly compute",
+      useCases: [],
+      limitations: [],
+    },
+  });
+  const price = await db.servicePrice.create({
+    data: {
+      cloudServiceId: cloudService.id,
+      region: "local",
+      currency: "USD",
+      billingUnit: "instancia-mes",
+      unitPrice: "10.5",
+      validFrom: new Date("2020-01-01"),
+      collectedAt: new Date("2026-09-01"),
+      sourceUrl: "https://example.test/prices",
+    },
+  });
+  const plan = {
+    productType: "Aplicação web",
+    stack: ["Node.js"],
+    estimatedUsers: 100,
+    monthlyBudget: 30,
+    requirements: ["HTTPS"],
+    summary: "Uma instância para validar o MVP.",
+    assumptions: ["Carga pequena a validar"],
+    items: [
+      {
+        priceId: price.id,
+        quantity: 2,
+        justification: "Duas instâncias no mês.",
+      },
+    ],
+  };
+  const config = new AgentConfig(
+    new ConfigService({
+      AGENT_ENABLED: "true",
+      GLM_API_KEY: "test-only",
+      ...overrides,
+    }),
+  );
   const tools = new AgentTools(db);
   let requests = 0;
-  const mockProvider = { complete: async () => {
-    const step = requests++ % 4;
-    return { message: step === 3 ? { role: "assistant", content: "Revise a proposta e confirme pelo botão." } : {
-      role: "assistant", content: null, tool_calls: [{ id: randomUUID(), type: "function", function: {
-        name: ["consultar_projeto", "buscar_catalogo", "propor_plano"][step],
-        arguments: JSON.stringify(step === 2 ? plan : step === 1 ? { query: cloudService.name } : {}),
-      } }] }, usage: { prompt_tokens: 50, completion_tokens: 20 } };
-  } };
+  const mockProvider = {
+    complete: async () => {
+      const step = requests++ % 4;
+      return {
+        message:
+          step === 3
+            ? {
+                role: "assistant",
+                content: "Revise a proposta e confirme pelo botão.",
+              }
+            : {
+                role: "assistant",
+                content: null,
+                tool_calls: [
+                  {
+                    id: randomUUID(),
+                    type: "function",
+                    function: {
+                      name: [
+                        "consultar_projeto",
+                        "buscar_catalogo",
+                        "propor_plano",
+                      ][step],
+                      arguments: JSON.stringify(
+                        step === 2
+                          ? plan
+                          : step === 1
+                            ? { query: cloudService.name }
+                            : {},
+                      ),
+                    },
+                  },
+                ],
+              },
+        usage: { prompt_tokens: 50, completion_tokens: 20 },
+      };
+    },
+  };
   const runner = new AgentRunner(mockProvider, tools, config);
   const target = new AgentService(db, config, tools, runner);
   const session = await target.createSession(ownerId, project.id);
-  return { ownerId, outsiderId, project, price, plan, config, tools, target, session, requests: () => requests };
+  return {
+    ownerId,
+    outsiderId,
+    project,
+    price,
+    plan,
+    config,
+    tools,
+    target,
+    session,
+    requests: () => requests,
+  };
 }
 
 test("should persist trajectory and draft without writing domain records", async () => {
   // GIVEN a private project and real catalog
   const f = await fixture();
   // WHEN the bounded runner completes using a stubbed provider
-  const result = await f.target.message(f.ownerId, f.session.id, { requestId: randomUUID(), message: "Proponha uma arquitetura." });
+  const result = await f.target.message(f.ownerId, f.session.id, {
+    requestId: randomUUID(),
+    message: "Proponha uma arquitetura.",
+  });
   // THEN only draft and sanitized trajectory are stored
   assert.equal(result.turns[0].stopReason, "final_answer");
   assert.equal(result.turns[0].calls.length, 3);
   assert.equal(result.turns[0].inputTokens, 200);
   assert.equal(result.draft.quote.monthlyCost, "21.0000");
   assert.equal(result.reservedTokens, f.config.turnBudget);
-  assert.equal(await db.demandProfile.count({ where: { projectId: f.project.id } }), 0);
+  assert.equal(
+    await db.demandProfile.count({ where: { projectId: f.project.id } }),
+    0,
+  );
   assert.equal(result.lockedUntil, null);
 });
 test("should deny another user on sessions, tools and projects", async () => {
   const f = await fixture();
   const projects = new ProjectsController(db);
-  await assert.rejects(f.target.getSession(f.outsiderId, f.session.id), { status: 404 });
-  await assert.rejects(f.target.message(f.outsiderId, f.session.id, { requestId: randomUUID(), message: "Read secret project" }), { status: 404 });
-  await assert.rejects(f.tools.execute("consultar_projeto", {}, f.outsiderId, f.project.id, new AbortController().signal), { status: 404 });
-  await assert.rejects(projects.get({ id: f.outsiderId }, f.project.id), { status: 404 });
+  await assert.rejects(f.target.getSession(f.outsiderId, f.session.id), {
+    status: 404,
+  });
+  await assert.rejects(
+    f.target.message(f.outsiderId, f.session.id, {
+      requestId: randomUUID(),
+      message: "Read secret project",
+    }),
+    { status: 404 },
+  );
+  await assert.rejects(
+    f.tools.execute(
+      "consultar_projeto",
+      {},
+      f.outsiderId,
+      f.project.id,
+      new AbortController().signal,
+    ),
+    { status: 404 },
+  );
+  await assert.rejects(projects.get({ id: f.outsiderId }, f.project.id), {
+    status: 404,
+  });
   assert.deepEqual((await projects.list({ id: f.outsiderId })).projects, []);
   assert.equal(f.requests(), 0);
 });
 test("should replay identical request without additional model calls or quota", async () => {
   const f = await fixture();
-  const input = { requestId: randomUUID(), message: "Proponha uma arquitetura." };
+  const input = {
+    requestId: randomUUID(),
+    message: "Proponha uma arquitetura.",
+  };
   await f.target.message(f.ownerId, f.session.id, input);
   const result = await f.target.message(f.ownerId, f.session.id, input);
   assert.equal(f.requests(), 4);
@@ -83,62 +204,154 @@ test("should replay identical request without additional model calls or quota", 
 });
 test("should reject reused request ID with different input", async () => {
   const f = await fixture();
-  const input = { requestId: randomUUID(), message: "Proponha uma arquitetura." };
+  const input = {
+    requestId: randomUUID(),
+    message: "Proponha uma arquitetura.",
+  };
   await f.target.message(f.ownerId, f.session.id, input);
-  await assert.rejects(f.target.message(f.ownerId, f.session.id, { ...input, message: "Outra solicitação" }), { status: 409 });
+  await assert.rejects(
+    f.target.message(f.ownerId, f.session.id, {
+      ...input,
+      message: "Outra solicitação",
+    }),
+    { status: 409 },
+  );
   assert.equal(f.requests(), 4);
 });
 test("should atomically confirm once under concurrent double-clicks", async () => {
   const f = await fixture();
-  const draft = await f.target.message(f.ownerId, f.session.id, { requestId: randomUUID(), message: "Proponha uma arquitetura." });
-  const results = await Promise.all([f.target.confirm(f.ownerId, f.session.id, draft.draftId), f.target.confirm(f.ownerId, f.session.id, draft.draftId)]);
+  const draft = await f.target.message(f.ownerId, f.session.id, {
+    requestId: randomUUID(),
+    message: "Proponha uma arquitetura.",
+  });
+  const results = await Promise.all([
+    f.target.confirm(f.ownerId, f.session.id, draft.draftId),
+    f.target.confirm(f.ownerId, f.session.id, draft.draftId),
+  ]);
   assert.deepEqual(results[0], results[1]);
-  assert.equal(await db.demandProfile.count({ where: { projectId: f.project.id } }), 1);
-  const recommendation = await db.recommendation.findUnique({ where: { id: results[0].recommendationId }, include: { alternatives: { include: { items: true } } } });
+  assert.equal(
+    await db.demandProfile.count({ where: { projectId: f.project.id } }),
+    1,
+  );
+  const recommendation = await db.recommendation.findUnique({
+    where: { id: results[0].recommendationId },
+    include: { alternatives: { include: { items: true } } },
+  });
   assert.equal(recommendation.status, "CONCLUIDA");
-  assert.equal(recommendation.alternatives[0].estimatedMonthlyCost.toString(), "21");
-  assert.equal(recommendation.alternatives[0].items[0].appliedPriceId, f.price.id);
-  assert.equal((await f.target.getSession(f.ownerId, f.session.id)).status, "CLOSED");
+  assert.equal(
+    recommendation.alternatives[0].estimatedMonthlyCost.toString(),
+    "21",
+  );
+  assert.equal(
+    recommendation.alternatives[0].items[0].appliedPriceId,
+    f.price.id,
+  );
+  assert.equal(
+    (await f.target.getSession(f.ownerId, f.session.id)).status,
+    "CLOSED",
+  );
 });
 test("should reject stale draft confirmation", async () => {
   const f = await fixture();
-  await f.target.message(f.ownerId, f.session.id, { requestId: randomUUID(), message: "Proponha uma arquitetura." });
-  await assert.rejects(f.target.confirm(f.ownerId, f.session.id, randomUUID()), { status: 409 });
-  assert.equal(await db.demandProfile.count({ where: { projectId: f.project.id } }), 0);
+  await f.target.message(f.ownerId, f.session.id, {
+    requestId: randomUUID(),
+    message: "Proponha uma arquitetura.",
+  });
+  await assert.rejects(
+    f.target.confirm(f.ownerId, f.session.id, randomUUID()),
+    { status: 409 },
+  );
+  assert.equal(
+    await db.demandProfile.count({ where: { projectId: f.project.id } }),
+    0,
+  );
 });
 test("should reject confirmation when a catalog service is deactivated", async () => {
   const f = await fixture();
-  const draft = await f.target.message(f.ownerId, f.session.id, { requestId: randomUUID(), message: "Proponha uma arquitetura." });
-  await db.cloudService.update({ where: { id: f.price.cloudServiceId }, data: { active: false } });
-  await assert.rejects(f.target.confirm(f.ownerId, f.session.id, draft.draftId), { status: 400 });
-  assert.equal(await db.demandProfile.count({ where: { projectId: f.project.id } }), 0);
+  const draft = await f.target.message(f.ownerId, f.session.id, {
+    requestId: randomUUID(),
+    message: "Proponha uma arquitetura.",
+  });
+  await db.cloudService.update({
+    where: { id: f.price.cloudServiceId },
+    data: { active: false },
+  });
+  await assert.rejects(
+    f.target.confirm(f.ownerId, f.session.id, draft.draftId),
+    { status: 400 },
+  );
+  assert.equal(
+    await db.demandProfile.count({ where: { projectId: f.project.id } }),
+    0,
+  );
 });
 test("should enforce daily quota across sessions and roll back failed reservation", async () => {
   const f = await fixture({ AGENT_DAILY_TOKEN_BUDGET: "60000" });
-  await f.target.message(f.ownerId, f.session.id, { requestId: randomUUID(), message: "Primeiro turno" });
+  await f.target.message(f.ownerId, f.session.id, {
+    requestId: randomUUID(),
+    message: "Primeiro turno",
+  });
   const second = await f.target.createSession(f.ownerId, f.project.id);
-  await assert.rejects(f.target.message(f.ownerId, second.id, { requestId: randomUUID(), message: "Segundo turno" }), { status: 429 });
-  assert.equal((await f.target.getSession(f.ownerId, second.id)).reservedTokens, 0);
+  await assert.rejects(
+    f.target.message(f.ownerId, second.id, {
+      requestId: randomUUID(),
+      message: "Segundo turno",
+    }),
+    { status: 429 },
+  );
+  assert.equal(
+    (await f.target.getSession(f.ownerId, second.id)).reservedTokens,
+    0,
+  );
   assert.equal(f.requests(), 4);
 });
 test("should reject concurrent session execution before calling model", async () => {
   const f = await fixture();
-  await db.agentSession.update({ where: { id: f.session.id }, data: { lockedUntil: new Date(Date.now() + 60000), leaseId: randomUUID() } });
-  await assert.rejects(f.target.message(f.ownerId, f.session.id, { requestId: randomUUID(), message: "Oi" }), { status: 409 });
+  await db.agentSession.update({
+    where: { id: f.session.id },
+    data: { lockedUntil: new Date(Date.now() + 60000), leaseId: randomUUID() },
+  });
+  await assert.rejects(
+    f.target.message(f.ownerId, f.session.id, {
+      requestId: randomUUID(),
+      message: "Oi",
+    }),
+    { status: 409 },
+  );
   assert.equal(f.requests(), 0);
 });
 test("should recover expired lease while preserving the conservative reservation", async () => {
   const f = await fixture();
-  await db.agentSession.update({ where: { id: f.session.id }, data: { lockedUntil: new Date(0), leaseId: randomUUID(), reservedTokens: 60000 } });
-  await db.agentTurn.create({ data: { sessionId: f.session.id, requestId: randomUUID(), userMessage: "Crashed turn", model: "stub", promptVersion: "test", toolsVersion: "test" } });
-  const result = await f.target.message(f.ownerId, f.session.id, { requestId: randomUUID(), message: "Continuar" });
+  await db.agentSession.update({
+    where: { id: f.session.id },
+    data: {
+      lockedUntil: new Date(0),
+      leaseId: randomUUID(),
+      reservedTokens: 60000,
+    },
+  });
+  await db.agentTurn.create({
+    data: {
+      sessionId: f.session.id,
+      requestId: randomUUID(),
+      userMessage: "Crashed turn",
+      model: "stub",
+      promptVersion: "test",
+      toolsVersion: "test",
+    },
+  });
+  const result = await f.target.message(f.ownerId, f.session.id, {
+    requestId: randomUUID(),
+    message: "Continuar",
+  });
   assert.equal(result.turns[0].status, "FAILED");
   assert.equal(result.turns[0].stopReason, "interrupted");
   assert.equal(result.reservedTokens, 120000);
   assert.equal(result.lockedUntil, null);
 });
 test("should deny browser roles direct writes to the agent tables", async () => {
-  const rows = await db.$queryRaw`SELECT has_table_privilege('authenticated','public.agent_sessions','INSERT') AS can_insert,
+  const rows =
+    await db.$queryRaw`SELECT has_table_privilege('authenticated','public.agent_sessions','INSERT') AS can_insert,
     has_table_privilege('anon','public.agent_turns','SELECT') AS can_read`;
   assert.deepEqual(rows, [{ can_insert: false, can_read: false }]);
 });

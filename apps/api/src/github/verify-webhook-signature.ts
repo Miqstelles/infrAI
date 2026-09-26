@@ -20,5 +20,7 @@ export function verifyGitHubWebhookSignature(
   const supplied = Buffer.from(suppliedDigest, "hex");
   const expected = Buffer.from(expectedDigest, "hex");
 
-  return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+  return (
+    supplied.length === expected.length && timingSafeEqual(supplied, expected)
+  );
 }

@@ -36,10 +36,16 @@ export class GitHubIntegrationService {
     return this.saveInstallation(ownerId, installation);
   }
 
-  async reconnect(ownerId: string, code: string): Promise<{ accountLogin: string; installationId: string }> {
+  async reconnect(
+    ownerId: string,
+    code: string,
+  ): Promise<{ accountLogin: string; installationId: string }> {
     const token = await this.githubApi.exchangeOAuthCode(code);
-    const installations = await this.githubApi.listUserInstallations(token.access_token);
-    let firstSaved: { accountLogin: string; installationId: string } | undefined;
+    const installations = await this.githubApi.listUserInstallations(
+      token.access_token,
+    );
+    let firstSaved:
+      { accountLogin: string; installationId: string } | undefined;
     for (const installation of installations) {
       if (installation.suspended_at) continue;
       const existing = await this.prisma.gitHubInstallation.findUnique({
@@ -52,12 +58,17 @@ export class GitHubIntegrationService {
       firstSaved ??= saved;
     }
     if (!firstSaved) {
-      throw new BadRequestException("Nenhuma instalação ativa disponível para esta conta. Instale o GitHub App em uma conta autorizada e volte ao infrAI.");
+      throw new BadRequestException(
+        "Nenhuma instalação ativa disponível para esta conta. Instale o GitHub App em uma conta autorizada e volte ao infrAI.",
+      );
     }
     return firstSaved;
   }
 
-  private async saveInstallation(ownerId: string, installation: GitHubInstallation) {
+  private async saveInstallation(
+    ownerId: string,
+    installation: GitHubInstallation,
+  ) {
     const existing = await this.prisma.gitHubInstallation.findUnique({
       where: { githubInstallationId: BigInt(installation.id) },
       select: { ownerId: true },
@@ -92,7 +103,10 @@ export class GitHubIntegrationService {
       });
       await tx.gitHubInstallation.updateMany({
         where: { ...stale, status: { not: GitHubInstallationStatus.REMOVED } },
-        data: { status: GitHubInstallationStatus.REMOVED, removedAt: new Date() },
+        data: {
+          status: GitHubInstallationStatus.REMOVED,
+          removedAt: new Date(),
+        },
       });
       return current;
     });
@@ -132,7 +146,10 @@ export class GitHubIntegrationService {
     }));
   }
 
-  async listRepositories(ownerId: string, installationId: string): Promise<
+  async listRepositories(
+    ownerId: string,
+    installationId: string,
+  ): Promise<
     Array<{
       id: string;
       name: string;
@@ -143,11 +160,16 @@ export class GitHubIntegrationService {
       ownerLogin: string;
     }>
   > {
-    const installation = await this.requireActiveInstallation(ownerId, installationId);
+    const installation = await this.requireActiveInstallation(
+      ownerId,
+      installationId,
+    );
     const repositories = await this.githubApi.listRepositories(
       Number(installation.githubInstallationId),
     );
-    return repositories.map((repository) => this.serializeRepository(repository));
+    return repositories.map((repository) =>
+      this.serializeRepository(repository),
+    );
   }
 
   async connectRepository(

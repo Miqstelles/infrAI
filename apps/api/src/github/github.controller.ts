@@ -27,7 +27,10 @@ import { GitHubOAuthStateService } from "./github-oauth-state.service.js";
 
 const OAUTH_STATE_COOKIE = "infrai_github_state";
 
-function equalState(cookieState: string | undefined, queryState: string): boolean {
+function equalState(
+  cookieState: string | undefined,
+  queryState: string,
+): boolean {
   if (!cookieState) return false;
   const cookieBuffer = Buffer.from(cookieState);
   const queryBuffer = Buffer.from(queryState);
@@ -81,15 +84,20 @@ export class GitHubController {
       path: "/v1/integrations/github/callback",
       maxAge: 10 * 60 * 1000,
     });
-    response.redirect(302, query.mode === "reconnect"
-      ? this.githubApi.buildAuthorizationUrl(query.state)
-      : this.githubApi.buildInstallationUrl(query.state));
+    response.redirect(
+      302,
+      query.mode === "reconnect"
+        ? this.githubApi.buildAuthorizationUrl(query.state)
+        : this.githubApi.buildInstallationUrl(query.state),
+    );
   }
 
   @Post("reconnect")
   @HttpCode(201)
   @UseGuards(SupabaseJwtGuard)
-  async reconnect(@CurrentUser() user: AuthenticatedUser): Promise<{ startUrl: string }> {
+  async reconnect(
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<{ startUrl: string }> {
     const session = await this.install(user);
     const startUrl = new URL(session.startUrl);
     startUrl.searchParams.set("mode", "reconnect");
@@ -102,15 +110,27 @@ export class GitHubController {
     @Req() request: Request,
     @Res() response: Response,
   ): Promise<void> {
-    if (!equalState(request.cookies?.[OAUTH_STATE_COOKIE] as string | undefined, query.state)) {
-      response.status(401).json({ message: "GitHub OAuth state cookie is invalid" });
+    if (
+      !equalState(
+        request.cookies?.[OAUTH_STATE_COOKIE] as string | undefined,
+        query.state,
+      )
+    ) {
+      response
+        .status(401)
+        .json({ message: "GitHub OAuth state cookie is invalid" });
       return;
     }
 
     const ownerId = await this.oauthState.consume(query.state);
-    const installation = query.installation_id === undefined
-      ? await this.integration.reconnect(ownerId, query.code)
-      : await this.integration.finishInstallation(ownerId, query.code, query.installation_id);
+    const installation =
+      query.installation_id === undefined
+        ? await this.integration.reconnect(ownerId, query.code)
+        : await this.integration.finishInstallation(
+            ownerId,
+            query.code,
+            query.installation_id,
+          );
 
     response.clearCookie(OAUTH_STATE_COOKIE, {
       path: "/v1/integrations/github/callback",

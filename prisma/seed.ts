@@ -135,9 +135,13 @@ const catalog: CatalogSeed[] = [
     name: "Amazon EC2",
     slug: "amazon-ec2",
     category: ServiceCategory.COMPUTACAO,
-    description: "Máquina virtual para executar a aplicação web e tarefas de backend.",
+    description:
+      "Máquina virtual para executar a aplicação web e tarefas de backend.",
     useCases: ["APIs", "aplicações web", "workers"],
-    limitations: ["Exige administração do sistema operacional", "custo contínuo enquanto ligada"],
+    limitations: [
+      "Exige administração do sistema operacional",
+      "custo contínuo enquanto ligada",
+    ],
     price: {
       id: "b1000000-0000-4000-8000-000000000001",
       region: "demo-sa-east-1",
@@ -153,7 +157,10 @@ const catalog: CatalogSeed[] = [
     category: ServiceCategory.BANCO_DE_DADOS,
     description: "PostgreSQL gerenciado com backups e manutenção automatizada.",
     useCases: ["dados transacionais", "catálogo", "pedidos"],
-    limitations: ["Custo mínimo por instância", "menos controle que PostgreSQL autogerenciado"],
+    limitations: [
+      "Custo mínimo por instância",
+      "menos controle que PostgreSQL autogerenciado",
+    ],
     price: {
       id: "b1000000-0000-4000-8000-000000000002",
       region: "demo-sa-east-1",
@@ -167,7 +174,8 @@ const catalog: CatalogSeed[] = [
     name: "Amazon S3",
     slug: "amazon-s3",
     category: ServiceCategory.ARMAZENAMENTO,
-    description: "Armazenamento de objetos para imagens, documentos e arquivos exportados.",
+    description:
+      "Armazenamento de objetos para imagens, documentos e arquivos exportados.",
     useCases: ["imagens de produtos", "relatórios", "backups"],
     limitations: ["Transferência e operações podem gerar custos adicionais"],
     price: {
@@ -201,7 +209,10 @@ const catalog: CatalogSeed[] = [
     category: ServiceCategory.HOSPEDAGEM,
     description: "Execução serverless de containers com escala automática.",
     useCases: ["APIs HTTP", "frontend SSR", "serviços stateless"],
-    limitations: ["Aplicações devem ser stateless", "cold start em baixa utilização"],
+    limitations: [
+      "Aplicações devem ser stateless",
+      "cold start em baixa utilização",
+    ],
     price: {
       id: "b2000000-0000-4000-8000-000000000001",
       region: "demo-southamerica-east1",
@@ -233,7 +244,9 @@ const catalog: CatalogSeed[] = [
     category: ServiceCategory.ARMAZENAMENTO,
     description: "Armazenamento de objetos durável para conteúdo e relatórios.",
     useCases: ["mídia", "arquivos", "exports"],
-    limitations: ["Egress e operações não estão incluídos no valor demonstrativo"],
+    limitations: [
+      "Egress e operações não estão incluídos no valor demonstrativo",
+    ],
     price: {
       id: "b2000000-0000-4000-8000-000000000003",
       region: "demo-southamerica-east1",
@@ -293,8 +306,16 @@ const catalog: CatalogSeed[] = [
 
 async function seedUsers(): Promise<void> {
   const users = [
-    { id: ids.users.ana, email: "ana@infrai.local", name: "Ana Desenvolvedora" },
-    { id: ids.users.bruno, email: "bruno@infrai.local", name: "Bruno Fundador" },
+    {
+      id: ids.users.ana,
+      email: "ana@infrai.local",
+      name: "Ana Desenvolvedora",
+    },
+    {
+      id: ids.users.bruno,
+      email: "bruno@infrai.local",
+      name: "Bruno Fundador",
+    },
   ];
 
   for (const user of users) {
@@ -314,7 +335,9 @@ async function seedUsers(): Promise<void> {
   }
 }
 
-async function seedCatalog(): Promise<Map<string, { serviceId: string; priceId: string }>> {
+async function seedCatalog(): Promise<
+  Map<string, { serviceId: string; priceId: string }>
+> {
   const providerIds = new Map<string, string>();
 
   for (const provider of providers) {
@@ -330,7 +353,8 @@ async function seedCatalog(): Promise<Map<string, { serviceId: string; priceId: 
 
   for (const entry of catalog) {
     const providerId = providerIds.get(entry.providerSlug);
-    if (!providerId) throw new Error(`Provider not found for ${entry.providerSlug}`);
+    if (!providerId)
+      throw new Error(`Provider not found for ${entry.providerSlug}`);
 
     const service = await prisma.cloudService.upsert({
       where: { providerId_slug: { providerId, slug: entry.slug } },
@@ -354,20 +378,24 @@ async function seedCatalog(): Promise<Map<string, { serviceId: string; priceId: 
       },
     });
 
-    const existingPrice = await prisma.servicePrice.findUnique({ where: { id: entry.price.id } });
-    const price = existingPrice ?? await prisma.servicePrice.create({
-      data: {
-        id: entry.price.id,
-        cloudServiceId: service.id,
-        region: entry.price.region,
-        currency: "USD",
-        billingUnit: entry.price.billingUnit,
-        unitPrice: entry.price.unitPrice,
-        validFrom: new Date("2026-09-01T00:00:00.000Z"),
-        collectedAt: new Date("2026-09-01T12:00:00.000Z"),
-        sourceUrl: "https://example.invalid/infrai/demo-pricing",
-      },
+    const existingPrice = await prisma.servicePrice.findUnique({
+      where: { id: entry.price.id },
     });
+    const price =
+      existingPrice ??
+      (await prisma.servicePrice.create({
+        data: {
+          id: entry.price.id,
+          cloudServiceId: service.id,
+          region: entry.price.region,
+          currency: "USD",
+          billingUnit: entry.price.billingUnit,
+          unitPrice: entry.price.unitPrice,
+          validFrom: new Date("2026-09-01T00:00:00.000Z"),
+          collectedAt: new Date("2026-09-01T12:00:00.000Z"),
+          sourceUrl: "https://example.invalid/infrai/demo-pricing",
+        },
+      }));
 
     references.set(entry.slug, { serviceId: service.id, priceId: price.id });
   }
@@ -381,21 +409,24 @@ async function seedProjects(): Promise<void> {
       id: ids.projects.store,
       ownerId: ids.users.ana,
       name: "Loja Aurora",
-      description: "E-commerce de produtos artesanais com checkout, catálogo e upload de imagens.",
+      description:
+        "E-commerce de produtos artesanais com checkout, catálogo e upload de imagens.",
       origin: ProjectOrigin.GREENFIELD,
     },
     {
       id: ids.projects.scheduling,
       ownerId: ids.users.ana,
       name: "AgendaFácil API",
-      description: "API SaaS para agenda, confirmação de horários e notificações.",
+      description:
+        "API SaaS para agenda, confirmação de horários e notificações.",
       origin: ProjectOrigin.EXISTING_CODEBASE,
     },
     {
       id: ids.projects.portal,
       ownerId: ids.users.bruno,
       name: "Portal Norte",
-      description: "Portal de conteúdo regional com picos de tráfego em dias de evento.",
+      description:
+        "Portal de conteúdo regional com picos de tráfego em dias de evento.",
       origin: ProjectOrigin.GREENFIELD,
     },
   ];
@@ -416,7 +447,12 @@ async function seedProjects(): Promise<void> {
       stack: ["Next.js", "TypeScript", "PostgreSQL"],
       estimatedUsers: 5_000,
       monthlyBudget: "150.0000",
-      requirements: { availability: "99.5%", scaling: "moderada", region: "Brasil", uploads: true },
+      requirements: {
+        availability: "99.5%",
+        scaling: "moderada",
+        region: "Brasil",
+        uploads: true,
+      },
     },
     {
       id: ids.demandProfiles.scheduling,
@@ -425,7 +461,12 @@ async function seedProjects(): Promise<void> {
       stack: ["NestJS", "TypeScript", "PostgreSQL", "Redis"],
       estimatedUsers: 1_200,
       monthlyBudget: "80.0000",
-      requirements: { availability: "99.9%", scaling: "baixa inicialmente", region: "Brasil", backgroundJobs: true },
+      requirements: {
+        availability: "99.9%",
+        scaling: "baixa inicialmente",
+        region: "Brasil",
+        backgroundJobs: true,
+      },
     },
     {
       id: ids.demandProfiles.portal,
@@ -434,12 +475,20 @@ async function seedProjects(): Promise<void> {
       stack: ["Next.js", "TypeScript", "PostgreSQL"],
       estimatedUsers: 20_000,
       monthlyBudget: "120.0000",
-      requirements: { availability: "99.5%", scaling: "picos sazonais", region: "Brasil", cdn: true },
+      requirements: {
+        availability: "99.5%",
+        scaling: "picos sazonais",
+        region: "Brasil",
+        cdn: true,
+      },
     },
   ];
 
   for (const profile of demandProfiles) {
-    const exists = await prisma.demandProfile.findUnique({ where: { id: profile.id }, select: { id: true } });
+    const exists = await prisma.demandProfile.findUnique({
+      where: { id: profile.id },
+      select: { id: true },
+    });
     if (!exists) await prisma.demandProfile.create({ data: profile });
   }
 }
@@ -505,7 +554,9 @@ async function seedGenerationArtifacts(): Promise<void> {
         alternativeId: ids.alternatives.aws,
         schemaVersion: "1.0.0",
         templateVersion: "aws-web-postgres-v1",
-        planSha256: createHash("sha256").update(JSON.stringify(planDocument)).digest("hex"),
+        planSha256: createHash("sha256")
+          .update(JSON.stringify(planDocument))
+          .digest("hex"),
         document: planDocument,
         createdAt: new Date("2026-09-20T14:06:00.000Z"),
       },
@@ -728,7 +779,8 @@ async function seedCompletedRecommendation(
           id: ids.alternatives.aws,
           recommendationId: ids.recommendations.completed,
           name: "AWS gerenciada",
-          description: "Arquitetura tradicional e previsível, com aplicação em EC2 e serviços gerenciados.",
+          description:
+            "Arquitetura tradicional e previsível, com aplicação em EC2 e serviços gerenciados.",
           estimatedMonthlyCost: "117.0000",
           currency: "USD",
           createdAt: new Date("2026-09-20T14:00:05.000Z"),
@@ -737,7 +789,8 @@ async function seedCompletedRecommendation(
           id: ids.alternatives.gcp,
           recommendationId: ids.recommendations.completed,
           name: "Google Cloud serverless",
-          description: "Alternativa com menos operação e escala automática para variações de tráfego.",
+          description:
+            "Alternativa com menos operação e escala automática para variações de tráfego.",
           estimatedMonthlyCost: "94.0000",
           currency: "USD",
           createdAt: new Date("2026-09-20T14:00:06.000Z"),
@@ -747,13 +800,79 @@ async function seedCompletedRecommendation(
 
     await transaction.infrastructureItem.createMany({
       data: [
-        { id: ids.items.ec2, alternativeId: ids.alternatives.aws, cloudServiceId: ec2.serviceId, appliedPriceId: ec2.priceId, quantity: "1.0000", configuration: { size: "small", instances: 1 }, justification: "Hospeda o frontend Next.js e as rotas de API.", estimatedMonthlyCost: "34.5000" },
-        { id: ids.items.rds, alternativeId: ids.alternatives.aws, cloudServiceId: rds.serviceId, appliedPriceId: rds.priceId, quantity: "1.0000", configuration: { engine: "postgresql", backups: true }, justification: "Mantém pedidos e catálogo em banco relacional gerenciado.", estimatedMonthlyCost: "62.0000" },
-        { id: ids.items.s3, alternativeId: ids.alternatives.aws, cloudServiceId: s3.serviceId, appliedPriceId: s3.priceId, quantity: "100.0000", configuration: { storageGb: 100, publicAccess: false }, justification: "Armazena imagens sem ocupar o disco da aplicação.", estimatedMonthlyCost: "12.0000" },
-        { id: ids.items.cloudWatch, alternativeId: ids.alternatives.aws, cloudServiceId: cloudWatch.serviceId, appliedPriceId: cloudWatch.priceId, quantity: "1.0000", configuration: { retentionDays: 14, alerts: 3 }, justification: "Fornece logs e alertas mínimos para operação.", estimatedMonthlyCost: "8.5000" },
-        { id: ids.items.cloudRun, alternativeId: ids.alternatives.gcp, cloudServiceId: cloudRun.serviceId, appliedPriceId: cloudRun.priceId, quantity: "1.0000", configuration: { minInstances: 0, maxInstances: 5 }, justification: "Reduz a administração e escala conforme as requisições.", estimatedMonthlyCost: "25.0000" },
-        { id: ids.items.cloudSql, alternativeId: ids.alternatives.gcp, cloudServiceId: cloudSql.serviceId, appliedPriceId: cloudSql.priceId, quantity: "1.0000", configuration: { engine: "postgresql", backups: true }, justification: "Preserva o modelo relacional com operação gerenciada.", estimatedMonthlyCost: "59.0000" },
-        { id: ids.items.cloudStorage, alternativeId: ids.alternatives.gcp, cloudServiceId: cloudStorage.serviceId, appliedPriceId: cloudStorage.priceId, quantity: "100.0000", configuration: { storageGb: 100, lifecycleDays: 90 }, justification: "Armazena imagens e relatórios com ciclo de vida.", estimatedMonthlyCost: "10.0000" },
+        {
+          id: ids.items.ec2,
+          alternativeId: ids.alternatives.aws,
+          cloudServiceId: ec2.serviceId,
+          appliedPriceId: ec2.priceId,
+          quantity: "1.0000",
+          configuration: { size: "small", instances: 1 },
+          justification: "Hospeda o frontend Next.js e as rotas de API.",
+          estimatedMonthlyCost: "34.5000",
+        },
+        {
+          id: ids.items.rds,
+          alternativeId: ids.alternatives.aws,
+          cloudServiceId: rds.serviceId,
+          appliedPriceId: rds.priceId,
+          quantity: "1.0000",
+          configuration: { engine: "postgresql", backups: true },
+          justification:
+            "Mantém pedidos e catálogo em banco relacional gerenciado.",
+          estimatedMonthlyCost: "62.0000",
+        },
+        {
+          id: ids.items.s3,
+          alternativeId: ids.alternatives.aws,
+          cloudServiceId: s3.serviceId,
+          appliedPriceId: s3.priceId,
+          quantity: "100.0000",
+          configuration: { storageGb: 100, publicAccess: false },
+          justification: "Armazena imagens sem ocupar o disco da aplicação.",
+          estimatedMonthlyCost: "12.0000",
+        },
+        {
+          id: ids.items.cloudWatch,
+          alternativeId: ids.alternatives.aws,
+          cloudServiceId: cloudWatch.serviceId,
+          appliedPriceId: cloudWatch.priceId,
+          quantity: "1.0000",
+          configuration: { retentionDays: 14, alerts: 3 },
+          justification: "Fornece logs e alertas mínimos para operação.",
+          estimatedMonthlyCost: "8.5000",
+        },
+        {
+          id: ids.items.cloudRun,
+          alternativeId: ids.alternatives.gcp,
+          cloudServiceId: cloudRun.serviceId,
+          appliedPriceId: cloudRun.priceId,
+          quantity: "1.0000",
+          configuration: { minInstances: 0, maxInstances: 5 },
+          justification:
+            "Reduz a administração e escala conforme as requisições.",
+          estimatedMonthlyCost: "25.0000",
+        },
+        {
+          id: ids.items.cloudSql,
+          alternativeId: ids.alternatives.gcp,
+          cloudServiceId: cloudSql.serviceId,
+          appliedPriceId: cloudSql.priceId,
+          quantity: "1.0000",
+          configuration: { engine: "postgresql", backups: true },
+          justification:
+            "Preserva o modelo relacional com operação gerenciada.",
+          estimatedMonthlyCost: "59.0000",
+        },
+        {
+          id: ids.items.cloudStorage,
+          alternativeId: ids.alternatives.gcp,
+          cloudServiceId: cloudStorage.serviceId,
+          appliedPriceId: cloudStorage.priceId,
+          quantity: "100.0000",
+          configuration: { storageGb: 100, lifecycleDays: 90 },
+          justification: "Armazena imagens e relatórios com ciclo de vida.",
+          estimatedMonthlyCost: "10.0000",
+        },
       ],
     });
 
@@ -776,7 +895,9 @@ async function seedCompletedRecommendation(
       data: {
         id: ids.share,
         recommendationId: ids.recommendations.completed,
-        tokenHash: createHash("sha256").update("infrai-demo-share-loja-aurora").digest("hex"),
+        tokenHash: createHash("sha256")
+          .update("infrai-demo-share-loja-aurora")
+          .digest("hex"),
         createdAt: new Date("2026-09-20T14:05:00.000Z"),
         expiresAt: new Date("2027-12-31T23:59:59.000Z"),
       },
@@ -786,7 +907,8 @@ async function seedCompletedRecommendation(
       where: { id: ids.recommendations.completed },
       data: {
         status: RecommendationStatus.CONCLUIDA,
-        summary: "Para o estágio atual da Loja Aurora, a alternativa serverless no Google Cloud apresenta menor custo demonstrativo e exige menos operação. A opção AWS oferece maior familiaridade e controle.",
+        summary:
+          "Para o estágio atual da Loja Aurora, a alternativa serverless no Google Cloud apresenta menor custo demonstrativo e exige menos operação. A opção AWS oferece maior familiaridade e controle.",
         assumptions: [
           "Valores fictícios para demonstração local.",
           "Carga estimada de 5 mil usuários mensais.",
@@ -799,7 +921,10 @@ async function seedCompletedRecommendation(
 }
 
 async function seedOtherRecommendationStates(): Promise<void> {
-  const failed = await prisma.recommendation.findUnique({ where: { id: ids.recommendations.failed }, select: { id: true } });
+  const failed = await prisma.recommendation.findUnique({
+    where: { id: ids.recommendations.failed },
+    select: { id: true },
+  });
   if (!failed) {
     await prisma.recommendation.create({
       data: {
@@ -819,7 +944,11 @@ async function seedOtherRecommendationStates(): Promise<void> {
             promptVersion: "1.0.0",
             schemaVersion: "1.0.0",
             durationMs: 60_000,
-            sanitizedError: { code: "LLM_TIMEOUT", message: "O provedor de IA não respondeu no tempo esperado.", retryable: true },
+            sanitizedError: {
+              code: "LLM_TIMEOUT",
+              message: "O provedor de IA não respondeu no tempo esperado.",
+              retryable: true,
+            },
             startedAt: new Date("2026-09-22T10:30:00.000Z"),
             finishedAt: new Date("2026-09-22T10:31:00.000Z"),
           },
@@ -828,7 +957,10 @@ async function seedOtherRecommendationStates(): Promise<void> {
     });
   }
 
-  const processing = await prisma.recommendation.findUnique({ where: { id: ids.recommendations.processing }, select: { id: true } });
+  const processing = await prisma.recommendation.findUnique({
+    where: { id: ids.recommendations.processing },
+    select: { id: true },
+  });
   if (!processing) {
     await prisma.recommendation.create({
       data: {
@@ -857,23 +989,52 @@ async function seedOtherRecommendationStates(): Promise<void> {
 
 async function printSummary(): Promise<void> {
   const counts = await Promise.all([
-    prisma.authUser.count(), prisma.profile.count(), prisma.project.count(),
-    prisma.demandProfile.count(), prisma.cloudProvider.count(), prisma.cloudService.count(),
-    prisma.servicePrice.count(), prisma.recommendation.count(), prisma.architectureAlternative.count(),
-    prisma.infrastructureItem.count(), prisma.recommendationShare.count(), prisma.recommendationAttempt.count(),
-    prisma.sourceSnapshot.count(), prisma.infrastructurePlan.count(),
-    prisma.artifactGeneration.count(), prisma.generatedArtifact.count(),
-    prisma.gitHubInstallation.count(), prisma.repositoryConnection.count(),
+    prisma.authUser.count(),
+    prisma.profile.count(),
+    prisma.project.count(),
+    prisma.demandProfile.count(),
+    prisma.cloudProvider.count(),
+    prisma.cloudService.count(),
+    prisma.servicePrice.count(),
+    prisma.recommendation.count(),
+    prisma.architectureAlternative.count(),
+    prisma.infrastructureItem.count(),
+    prisma.recommendationShare.count(),
+    prisma.recommendationAttempt.count(),
+    prisma.sourceSnapshot.count(),
+    prisma.infrastructurePlan.count(),
+    prisma.artifactGeneration.count(),
+    prisma.generatedArtifact.count(),
+    prisma.gitHubInstallation.count(),
+    prisma.repositoryConnection.count(),
     prisma.repositoryDelivery.count(),
   ]);
 
-  console.table(Object.fromEntries([
-    "authUsers", "profiles", "projects", "demandProfiles", "cloudProviders", "cloudServices",
-    "servicePrices", "recommendations", "architectureAlternatives", "infrastructureItems",
-    "recommendationShares", "recommendationAttempts",
-    "sourceSnapshots", "infrastructurePlans", "artifactGenerations", "generatedArtifacts",
-    "githubInstallations", "repositoryConnections", "repositoryDeliveries",
-  ].map((name, index) => [name, counts[index]])));
+  console.table(
+    Object.fromEntries(
+      [
+        "authUsers",
+        "profiles",
+        "projects",
+        "demandProfiles",
+        "cloudProviders",
+        "cloudServices",
+        "servicePrices",
+        "recommendations",
+        "architectureAlternatives",
+        "infrastructureItems",
+        "recommendationShares",
+        "recommendationAttempts",
+        "sourceSnapshots",
+        "infrastructurePlans",
+        "artifactGenerations",
+        "generatedArtifacts",
+        "githubInstallations",
+        "repositoryConnections",
+        "repositoryDeliveries",
+      ].map((name, index) => [name, counts[index]]),
+    ),
+  );
 }
 
 async function main(): Promise<void> {

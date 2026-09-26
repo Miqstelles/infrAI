@@ -43,14 +43,24 @@ export function AuthProfile() {
   }, []);
 
   if (!ready) {
-    return <div className="profile-chip profile-loading" aria-label="Verificando sessão" />;
+    return (
+      <div
+        className="profile-chip profile-loading"
+        aria-label="Verificando sessão"
+      />
+    );
   }
 
   if (!session) {
     return (
       <Link className="profile-chip profile-login" href="/login">
-        <span className="profile-avatar" aria-hidden="true"><LogIn size={15} /></span>
-        <span><strong>Entrar</strong><small>Acessar seu workspace</small></span>
+        <span className="profile-avatar" aria-hidden="true">
+          <LogIn size={15} />
+        </span>
+        <span>
+          <strong>Entrar</strong>
+          <small>Acessar seu workspace</small>
+        </span>
       </Link>
     );
   }
@@ -61,9 +71,16 @@ export function AuthProfile() {
 
   return (
     <div className="profile-chip">
-      <span className="profile-avatar" aria-hidden="true">{getInitials(email)}</span>
-      <span><strong>{label}</strong><small>{email}</small></span>
-      <button type="button" onClick={signOut} aria-label="Sair da conta"><LogOut size={14} /></button>
+      <span className="profile-avatar" aria-hidden="true">
+        {getInitials(email)}
+      </span>
+      <span>
+        <strong>{label}</strong>
+        <small>{email}</small>
+      </span>
+      <button type="button" onClick={signOut} aria-label="Sair da conta">
+        <LogOut size={14} />
+      </button>
     </div>
   );
 }

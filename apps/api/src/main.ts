@@ -9,7 +9,8 @@ import { AppModule } from "./app.module.js";
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { rawBody: true });
   const config = app.get(ConfigService);
-  const webAppUrl = config.get<string>("WEB_APP_URL") ?? "http://localhost:3000";
+  const webAppUrl =
+    config.get<string>("WEB_APP_URL") ?? "http://localhost:3000";
 
   app.setGlobalPrefix("v1");
   app.use(helmet());

@@ -39,8 +39,14 @@ function readRequiredEnvironmentValue(
 function decodePrivateKey(encodedPrivateKey: string): string {
   const privateKey = Buffer.from(encodedPrivateKey, "base64").toString("utf8");
 
-  if (!/^-----BEGIN (?:RSA )?PRIVATE KEY-----[\s\S]+-----END (?:RSA )?PRIVATE KEY-----\s*$/.test(privateKey)) {
-    throw new Error("GITHUB_APP_PRIVATE_KEY_BASE64 must contain a base64-encoded PEM private key");
+  if (
+    !/^-----BEGIN (?:RSA )?PRIVATE KEY-----[\s\S]+-----END (?:RSA )?PRIVATE KEY-----\s*$/.test(
+      privateKey,
+    )
+  ) {
+    throw new Error(
+      "GITHUB_APP_PRIVATE_KEY_BASE64 must contain a base64-encoded PEM private key",
+    );
   }
 
   return privateKey;
@@ -49,7 +55,9 @@ function decodePrivateKey(encodedPrivateKey: string): string {
 export function getGitHubAppConfigurationStatus(
   environment: NodeJS.ProcessEnv = process.env,
 ): GitHubAppConfigurationStatus {
-  const missing = GITHUB_APP_ENV_NAMES.filter((name) => !environment[name]?.trim());
+  const missing = GITHUB_APP_ENV_NAMES.filter(
+    (name) => !environment[name]?.trim(),
+  );
 
   return {
     configured: missing.length === 0,
@@ -69,8 +77,14 @@ export function getGitHubAppConfig(
     appId: readRequiredEnvironmentValue(environment, "GITHUB_APP_ID"),
     appSlug: readRequiredEnvironmentValue(environment, "GITHUB_APP_SLUG"),
     privateKey: decodePrivateKey(encodedPrivateKey),
-    webhookSecret: readRequiredEnvironmentValue(environment, "GITHUB_WEBHOOK_SECRET"),
+    webhookSecret: readRequiredEnvironmentValue(
+      environment,
+      "GITHUB_WEBHOOK_SECRET",
+    ),
     clientId: readRequiredEnvironmentValue(environment, "GITHUB_CLIENT_ID"),
-    clientSecret: readRequiredEnvironmentValue(environment, "GITHUB_CLIENT_SECRET"),
+    clientSecret: readRequiredEnvironmentValue(
+      environment,
+      "GITHUB_CLIENT_SECRET",
+    ),
   };
 }

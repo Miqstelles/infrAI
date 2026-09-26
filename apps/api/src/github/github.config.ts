@@ -57,8 +57,7 @@ export class GitHubConfig {
 
   get webAppUrl(): string {
     return (
-      this.configService.get<string>("WEB_APP_URL") ??
-      "http://localhost:3000"
+      this.configService.get<string>("WEB_APP_URL") ?? "http://localhost:3000"
     ).replace(/\/$/, "");
   }
 

@@ -3,9 +3,15 @@ const POPUP_SESSION_KEY = "infrai:github-popup";
 const ACK = "infrai:github-received";
 
 // Stored only in the popup's tab session, so a regular redirect never closes the main tab.
-export function prepareGitHubPopup(popup: Window, onConnected: () => void): () => void {
+export function prepareGitHubPopup(
+  popup: Window,
+  onConnected: () => void,
+): () => void {
   const channelName = `infrai:github:${crypto.randomUUID()}`;
-  popup.sessionStorage.setItem(POPUP_SESSION_KEY, JSON.stringify({ channelName, expires: Date.now() + 600_000 }));
+  popup.sessionStorage.setItem(
+    POPUP_SESSION_KEY,
+    JSON.stringify({ channelName, expires: Date.now() + 600_000 }),
+  );
   const channel = new BroadcastChannel(channelName);
   let received = false;
   channel.onmessage = (event: MessageEvent<unknown>) => {
@@ -28,12 +34,21 @@ export function completeGitHubPopup(account?: string): (() => void) | null {
   let marker: { channelName: string; expires: number };
   try {
     marker = JSON.parse(sessionStorage.getItem(POPUP_SESSION_KEY) ?? "null");
-    if (!marker || typeof marker.channelName !== "string" || marker.expires < Date.now()) return null;
+    if (
+      !marker ||
+      typeof marker.channelName !== "string" ||
+      marker.expires < Date.now()
+    )
+      return null;
   } catch {
     return null;
   }
   const channel = new BroadcastChannel(marker.channelName);
-  const notify = () => channel.postMessage({ type: GITHUB_CONNECTED_MESSAGE, ...(account ? { account } : {}) });
+  const notify = () =>
+    channel.postMessage({
+      type: GITHUB_CONNECTED_MESSAGE,
+      ...(account ? { account } : {}),
+    });
   const cleanup = () => {
     window.clearInterval(retry);
     window.clearTimeout(timeout);
@@ -56,7 +71,9 @@ export type GitHubConnectedMessage = Readonly<{
   account?: string;
 }>;
 
-export function isGitHubConnectedMessage(value: unknown): value is GitHubConnectedMessage {
+export function isGitHubConnectedMessage(
+  value: unknown,
+): value is GitHubConnectedMessage {
   if (typeof value !== "object" || value === null) return false;
 
   const message = value as Record<string, unknown>;
