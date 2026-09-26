@@ -5,8 +5,8 @@ A API é publicada como um serviço persistente construído pelo Dockerfile do m
 ## Configuração do serviço
 
 1. Crie um serviço no Railway a partir do repositório GitHub do infrAI.
-2. Mantenha a raiz do repositório como contexto de build. Não defina `apps/api` como Root Directory, pois o build também precisa de `package.json`, `pnpm-lock.yaml` e `prisma/` da raiz.
-3. Em **Build > Dockerfile Path**, informe `apps/api/Dockerfile`. Como alternativa, defina `RAILWAY_DOCKERFILE_PATH=apps/api/Dockerfile` nas variáveis do serviço.
+2. Mantenha a raiz do repositório como contexto de build. Deixe **Root Directory** vazio ou definido como `/`; não use `apps/api`, pois o build também precisa de `package.json`, `pnpm-lock.yaml` e `prisma/` da raiz.
+3. O Railway detectará automaticamente o `Dockerfile` da raiz. Se o serviço estiver configurado manualmente como Railpack, altere o builder para Dockerfile e remova qualquer Build Command personalizado.
 4. Em **Networking**, gere um domínio público.
 5. Configure o health check como `/v1/health`.
 

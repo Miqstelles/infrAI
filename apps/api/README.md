@@ -29,7 +29,7 @@ A API inicia por padrão em `http://localhost:3001`.
 
 O deploy precisa fornecer `DATABASE_URL`, `API_PUBLIC_URL`, `WEB_APP_URL`, `SUPABASE_URL` e as variáveis `GITHUB_*` descritas no `.env.example`. `API_PUBLIC_URL` e `WEB_APP_URL` devem usar HTTPS no ambiente publicado.
 
-Para o Railway, use a raiz do repositório como contexto de build e selecione `apps/api/Dockerfile`. A API aceita o `PORT` injetado pela plataforma e deriva `API_PUBLIC_URL` de `RAILWAY_PUBLIC_DOMAIN` quando a variável explícita não for informada. Configure o health check como `/v1/health`.
+Para o Railway, use a raiz do repositório como contexto de build. O `Dockerfile` da raiz é detectado automaticamente e gera o Prisma Client antes de compilar a API. A API aceita o `PORT` injetado pela plataforma e deriva `API_PUBLIC_URL` de `RAILWAY_PUBLIC_DOMAIN` quando a variável explícita não for informada. Configure o health check como `/v1/health`.
 
 O procedimento completo está em [Deploy da API no Railway](../../docs/deploy/railway-api.md).
 
