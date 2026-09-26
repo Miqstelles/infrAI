@@ -19,6 +19,7 @@ import {
 import { SupabaseJwtGuard } from "../auth/supabase-jwt.guard.js";
 import { ConnectRepositoryDto } from "./dto/connect-repository.dto.js";
 import { GitHubCallbackQueryDto } from "./dto/github-callback-query.dto.js";
+import { GitHubInstallStartQueryDto } from "./dto/github-install-start-query.dto.js";
 import { GitHubApiService } from "./github-api.service.js";
 import { GitHubConfig } from "./github.config.js";
 import { GitHubIntegrationService } from "./github-integration.service.js";
@@ -50,21 +51,37 @@ export class GitHubController {
     return this.config.getStatus();
   }
 
-  @Get("install")
+  @Post("install")
+  @HttpCode(201)
   @UseGuards(SupabaseJwtGuard)
   async install(
     @CurrentUser() user: AuthenticatedUser,
+  ): Promise<{ startUrl: string }> {
+    const state = await this.oauthState.create(user.id);
+
+    const startUrl = new URL(
+      "/v1/integrations/github/install/start",
+      this.config.apiPublicUrl,
+    );
+    startUrl.searchParams.set("state", state);
+
+    return { startUrl: startUrl.toString() };
+  }
+
+  @Get("install/start")
+  async startInstall(
+    @Query() query: GitHubInstallStartQueryDto,
     @Res() response: Response,
   ): Promise<void> {
-    const state = await this.oauthState.create(user.id);
-    response.cookie(OAUTH_STATE_COOKIE, state, {
+    await this.oauthState.assertPending(query.state);
+    response.cookie(OAUTH_STATE_COOKIE, query.state, {
       httpOnly: true,
       sameSite: "lax",
       secure: this.config.apiPublicUrl.startsWith("https://"),
       path: "/v1/integrations/github/callback",
       maxAge: 10 * 60 * 1000,
     });
-    response.redirect(302, this.githubApi.buildInstallationUrl(state));
+    response.redirect(302, this.githubApi.buildInstallationUrl(query.state));
   }
 
   @Get("callback")

@@ -6,9 +6,11 @@ A API é publicada como um serviço persistente construído pelo Dockerfile do m
 
 1. Crie um serviço no Railway a partir do repositório GitHub do infrAI.
 2. Mantenha a raiz do repositório como contexto de build. Deixe **Root Directory** vazio ou definido como `/`; não use `apps/api`, pois o build também precisa de `package.json`, `pnpm-lock.yaml` e `prisma/` da raiz.
-3. O Railway detectará automaticamente o `Dockerfile` da raiz. Se o serviço estiver configurado manualmente como Railpack, altere o builder para Dockerfile e remova qualquer Build Command personalizado.
-4. Em **Networking**, gere um domínio público.
-5. Configure o health check como `/v1/health`.
+3. O Railway detectará automaticamente o `Dockerfile` da raiz. Se o serviço estiver configurado manualmente como Railpack, altere o builder para Dockerfile.
+4. Em **Build**, deixe **Build Command** vazio.
+5. Em **Deploy**, deixe **Start Command** vazio. Um comando salvo pelo detector de monorepo, como `pnpm --filter @infrai/api start`, sobrescreve o `CMD` da imagem e falha porque o runtime final executa Node diretamente, sem pnpm.
+6. Em **Networking**, gere um domínio público.
+7. Configure o health check como `/v1/health`.
 
 O Railway injeta `PORT` automaticamente. A API usa esse valor antes do `API_PORT` local e escuta em `0.0.0.0`.
 
@@ -34,15 +36,29 @@ GITHUB_API_VERSION=2026-03-10
 
 Depois que o domínio público for gerado, a API deriva `API_PUBLIC_URL` de `RAILWAY_PUBLIC_DOMAIN`. `API_PUBLIC_URL` ainda pode ser informado explicitamente para usar um domínio próprio.
 
-## Migrations
+Para o deploy atual da API, use:
 
-Execute migrations com a conexão direta do Supabase antes de publicar uma versão que dependa delas:
-
-```sh
-DIRECT_URL="<URL direta do Supabase>" pnpm db:migrate:deploy
+```dotenv
+API_PUBLIC_URL=https://infraiapi-production.up.railway.app
+WEB_APP_URL=http://localhost:3000
+SUPABASE_URL=https://mgxasjuiqrpqoqunerul.supabase.co
 ```
 
-Não coloque `DIRECT_URL` dentro da imagem. Ela é necessária apenas no ambiente controlado que executa migrations.
+O `WEB_APP_URL` acima é temporário enquanto o frontend roda localmente. Substitua-o pela URL HTTPS do frontend assim que ele for publicado. O domínio público do Railway não leva `:8080`; essa é apenas a porta interna para a qual o edge encaminha as requisições.
+
+Não use uma URL com `127.0.0.1` ou `localhost` em `DATABASE_URL` no Railway. Para runtime, prefira a URL do pooler do Supabase; mantenha a conexão direta administrativa somente em `DIRECT_URL` para migrations.
+
+## Migrations
+
+No primeiro deploy em um projeto Supabase novo, registre o baseline do schema externo de autenticação e depois aplique todas as migrations do infrAI:
+
+```sh
+pnpm db:baseline:supabase
+pnpm db:migrate:deploy
+pnpm db:migrate:status
+```
+
+Esses comandos leem `DIRECT_URL`, que deve apontar para a conexão direta administrativa do Supabase. O baseline é executado somente uma vez por banco novo; nos deploys seguintes execute apenas `pnpm db:migrate:deploy`. Não coloque `DIRECT_URL` dentro da imagem. Ela é necessária apenas no ambiente controlado que executa migrations.
 
 ## Verificação
 

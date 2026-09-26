@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import type { Session } from "@supabase/supabase-js";
 import {
   ArrowLeft,
   ArrowRight,
@@ -17,15 +18,32 @@ import {
   GitPullRequest,
   Layers3,
   LockKeyhole,
+  LogIn,
   PackageCheck,
   ShieldCheck,
   Sparkles,
   UploadCloud,
   WalletCards,
 } from "lucide-react";
+import { getSupabaseBrowserClient } from "../infrastructure/auth/supabase-browser";
+import {
+  createGitHubInstallSession,
+  listGitHubInstallations,
+  listGitHubRepositories,
+  type GitHubInstallation,
+  type GitHubRepository,
+} from "../infrastructure/github/github-api-client";
 
 type Journey = "GREENFIELD" | "EXISTING_CODEBASE";
 type ExistingSource = "GITHUB" | "ZIP";
+
+type NewProjectWizardProps = Readonly<{
+  resumeGitHub?: boolean;
+  githubCallback?: Readonly<{
+    connected: boolean;
+    account?: string;
+  }>;
+}>;
 
 const stackOptions = ["Next.js", "React", "Hono", "Node.js", "PostgreSQL", "Redis"];
 
@@ -57,9 +75,11 @@ const journeyCopy = {
   }
 >;
 
-export function NewProjectWizard() {
-  const [journey, setJourney] = useState<Journey | null>(null);
-  const [step, setStep] = useState(0);
+export function NewProjectWizard({ githubCallback, resumeGitHub = false }: NewProjectWizardProps) {
+  const [journey, setJourney] = useState<Journey | null>(
+    resumeGitHub ? "EXISTING_CODEBASE" : null,
+  );
+  const [step, setStep] = useState(resumeGitHub ? 1 : 0);
   const [finished, setFinished] = useState(false);
   const [name, setName] = useState("Minha nova ideia");
   const [productType, setProductType] = useState("Aplicação web");
@@ -68,12 +88,149 @@ export function NewProjectWizard() {
   );
   const [stack, setStack] = useState(["Next.js", "PostgreSQL"]);
   const [existingSource, setExistingSource] = useState<ExistingSource>("GITHUB");
-  const [githubConnected, setGithubConnected] = useState(false);
-  const [repository, setRepository] = useState("ana-demo/agendafacil-api");
-  const [branch, setBranch] = useState("main");
+  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [githubConnected, setGithubConnected] = useState(
+    githubCallback?.connected ?? false,
+  );
+  const [githubAccount, setGithubAccount] = useState(githubCallback?.account ?? "");
+  const [githubInstallations, setGithubInstallations] = useState<GitHubInstallation[]>([]);
+  const [selectedInstallationId, setSelectedInstallationId] = useState("");
+  const [repositories, setRepositories] = useState<GitHubRepository[]>([]);
+  const [repositoryId, setRepositoryId] = useState("");
+  const [githubLoading, setGithubLoading] = useState(false);
+  const [githubError, setGithubError] = useState("");
   const [sourceFile, setSourceFile] = useState("");
   const [users, setUsers] = useState(5000);
   const [budget, setBudget] = useState(150);
+
+  const selectedRepository = repositories.find((item) => item.id === repositoryId);
+  const repository = selectedRepository?.fullName ?? "";
+  const branch = selectedRepository?.defaultBranch ?? "";
+
+  useEffect(() => {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) {
+      setAuthReady(true);
+      setGithubError(
+        "Configure NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY no frontend.",
+      );
+      return;
+    }
+
+    let active = true;
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return;
+      if (error) setGithubError(error.message);
+      setSession(data.session);
+      setAuthReady(true);
+    });
+
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return;
+      setSession(nextSession);
+      setAuthReady(true);
+    });
+
+    return () => {
+      active = false;
+      data.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!session) {
+      setGithubInstallations([]);
+      setRepositories([]);
+      setSelectedInstallationId("");
+      setRepositoryId("");
+      return;
+    }
+
+    let active = true;
+    setGithubLoading(true);
+    setGithubError("");
+
+    void listGitHubInstallations(session.access_token)
+      .then((installations) => {
+        if (!active) return;
+        setGithubInstallations(installations);
+        const firstInstallation = installations[0];
+        setSelectedInstallationId(firstInstallation?.id ?? "");
+        setGithubAccount(firstInstallation?.accountLogin ?? githubCallback?.account ?? "");
+        setGithubConnected(installations.length > 0);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setGithubError(
+          error instanceof Error ? error.message : "Não foi possível carregar as instalações.",
+        );
+      })
+      .finally(() => {
+        if (active) setGithubLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [githubCallback?.account, session]);
+
+  useEffect(() => {
+    if (!session || !selectedInstallationId) {
+      setRepositories([]);
+      setRepositoryId("");
+      return;
+    }
+
+    let active = true;
+    setGithubLoading(true);
+    setGithubError("");
+
+    void listGitHubRepositories(session.access_token, selectedInstallationId)
+      .then((availableRepositories) => {
+        if (!active) return;
+        const selectableRepositories = availableRepositories.filter((item) => !item.archived);
+        setRepositories(selectableRepositories);
+        setRepositoryId(selectableRepositories[0]?.id ?? "");
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setGithubError(
+          error instanceof Error ? error.message : "Não foi possível carregar os repositórios.",
+        );
+      })
+      .finally(() => {
+        if (active) setGithubLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedInstallationId, session]);
+
+  async function handleGitHubInstall() {
+    if (!session) return;
+    setGithubLoading(true);
+    setGithubError("");
+
+    try {
+      const { startUrl } = await createGitHubInstallSession(session.access_token);
+      window.location.assign(startUrl);
+    } catch (error) {
+      setGithubError(
+        error instanceof Error ? error.message : "Não foi possível iniciar a instalação.",
+      );
+      setGithubLoading(false);
+    }
+  }
+
+  async function handleSignOut() {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setGithubConnected(false);
+    setGithubAccount("");
+  }
 
   const steps = useMemo(
     () => [
@@ -273,17 +430,46 @@ export function NewProjectWizard() {
                     <div><strong>GitHub App do infrAI</strong><small>Acesso somente aos repositórios escolhidos por você.</small></div>
                     <LockKeyhole size={18} />
                   </div>
-                  {!githubConnected ? (
+                  {!authReady ? (
                     <div className="github-connect-action">
-                      <p>Conecte uma conta ou organização para selecionar o repositório sem enviar arquivos manualmente.</p>
-                      <button className="primary-action" type="button" onClick={() => setGithubConnected(true)}><GitFork size={17} /> Simular conexão</button>
-                      <small>Prévia visual. O GitHub App real ainda precisa de App ID, chave privada e webhook secret.</small>
+                      <p>Verificando sua sessão…</p>
+                    </div>
+                  ) : !session ? (
+                    <div className="github-connect-action">
+                      <p>Entre no seu workspace antes de autorizar o acesso aos repositórios.</p>
+                      {githubError ? <p className="github-feedback" data-error>{githubError}</p> : null}
+                      <Link
+                        className="primary-action"
+                        href="/login?next=%2Fprojetos%2Fnovo%3Fgithub%3Dresume"
+                      >
+                        <LogIn size={17} /> Entrar para conectar
+                      </Link>
+                      <small>Depois do login, você volta diretamente para esta etapa.</small>
+                    </div>
+                  ) : !githubConnected ? (
+                    <div className="github-connect-action">
+                      <p>Autorize o GitHub App para selecionar somente os repositórios que o infrAI poderá acessar.</p>
+                      {githubError ? <p className="github-feedback" data-error>{githubError}</p> : null}
+                      <button
+                        className="primary-action"
+                        disabled={githubLoading}
+                        type="button"
+                        onClick={handleGitHubInstall}
+                      >
+                        <GitFork size={17} /> {githubLoading ? "Preparando…" : "Conectar GitHub"}
+                      </button>
+                      <small>Você será redirecionado ao GitHub para escolher a conta e os repositórios.</small>
                     </div>
                   ) : (
                     <div className="repository-picker">
-                      <div className="connection-state"><span><i /> Conectado como ana-demo</span><button type="button" onClick={() => setGithubConnected(false)}>Desconectar</button></div>
-                      <label>Repositório<select value={repository} onChange={(event) => setRepository(event.target.value)}><option>ana-demo/agendafacil-api</option><option>ana-demo/loja-aurora</option></select></label>
-                      <label>Branch de origem<select value={branch} onChange={(event) => setBranch(event.target.value)}><option>main</option><option>develop</option></select></label>
+                      <div className="connection-state"><span><i /> Conectado como {githubAccount || "GitHub"}</span><button type="button" onClick={handleSignOut}>Sair</button></div>
+                      {githubInstallations.length > 1 ? (
+                        <label>Conta<select value={selectedInstallationId} onChange={(event) => setSelectedInstallationId(event.target.value)}>{githubInstallations.map((installation) => <option key={installation.id} value={installation.id}>{installation.accountLogin}</option>)}</select></label>
+                      ) : null}
+                      <label>Repositório<select disabled={githubLoading || repositories.length === 0} value={repositoryId} onChange={(event) => setRepositoryId(event.target.value)}>{repositories.map((item) => <option key={item.id} value={item.id}>{item.fullName}{item.private ? " · privado" : ""}</option>)}</select></label>
+                      <label>Branch de origem<select disabled value={branch}><option value={branch}>{branch || "Branch padrão"}</option></select></label>
+                      {githubError ? <p className="github-feedback" data-error>{githubError}</p> : null}
+                      {!githubLoading && repositories.length === 0 ? <p className="github-feedback" data-error>Nenhum repositório autorizado foi encontrado. Atualize a instalação no GitHub e conceda acesso a pelo menos um repositório.</p> : null}
                       <div className="pull-request-preview"><GitPullRequest size={18} /><p><strong>Entrega por pull request</strong><small>O infrAI criará uma branch própria. Você revisa antes do merge.</small></p></div>
                     </div>
                   )}

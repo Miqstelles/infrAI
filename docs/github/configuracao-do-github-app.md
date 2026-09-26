@@ -16,6 +16,16 @@ Crie um GitHub App para cada ambiente do infrAI. Configure:
 - **Subscribe to events:** `Installation`, `Installation repositories` e `Pull request`;
 - **Where can this GitHub App be installed?:** somente nesta conta durante o desenvolvimento; amplie quando o produto estiver pronto para usuários externos.
 
+Para o deploy atual, use:
+
+```text
+Homepage URL: https://infraiapi-production.up.railway.app
+Callback URL: https://infraiapi-production.up.railway.app/v1/integrations/github/callback
+Webhook URL: https://infraiapi-production.up.railway.app/v1/integrations/github/webhook
+```
+
+Enquanto o frontend estiver local, a Homepage URL pode apontar para a API. Quando o frontend for publicado, troque somente a Homepage URL para o domínio dele e atualize `WEB_APP_URL` no Railway; Callback URL e Webhook URL continuam apontando para a API.
+
 O `installation_id` recebido no callback não prova quem instalou o App. A API confere o acesso com o user access token obtido no OAuth e valida um `state` opaco, curto, expirável e de uso único. Somente o hash do `state` é persistido.
 
 ## Variáveis locais
@@ -28,16 +38,36 @@ base64 < caminho/para/chave.pem | tr -d '\n'
 
 Configure também `API_PUBLIC_URL`, `WEB_APP_URL` e `SUPABASE_URL`. O endpoint `GET /v1/integrations/github/status` informa variáveis ausentes e mostra as URLs finais sem expor secrets.
 
+No frontend, configure as variáveis públicas abaixo. A chave deve ser a
+`publishable`/`anon` key do Supabase, nunca a `service_role`:
+
+```dotenv
+NEXT_PUBLIC_API_URL=http://localhost:3001
+NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable-key>
+```
+
+Enquanto estiver local, inclua `http://localhost:3000/login` nas URLs de
+redirecionamento permitidas do Supabase Auth. No ambiente publicado, substitua
+pelo domínio HTTPS do frontend.
+
+O `apps/web/next.config.ts` carrega o `.env` da raiz do monorepo durante o
+desenvolvimento e o build local. No Railway, as variáveis `NEXT_PUBLIC_*`
+precisam existir no serviço do frontend antes do build, pois o Next.js as
+incorpora ao bundle do navegador.
+
 Nunca grave no banco a chave privada, o client secret, o webhook secret, o código OAuth, user access tokens ou installation tokens. O banco guarda apenas identificadores, permissões observadas, metadados da instalação, hash do estado OAuth e IDs de entrega de webhook.
 
 ## Fluxo esperado
 
-1. O usuário autenticado inicia a instalação com um `state` opaco associado ao seu perfil.
-2. O GitHub conclui OAuth e instalação; o backend valida o `state` e associa a instalação ao usuário correto.
-3. O usuário escolhe repositório e branch dentre os recursos autorizados à instalação.
-4. O backend resolve a branch para um commit SHA e analisa um arquivo temporário desse SHA.
-5. O infrAI gera os arquivos, cria uma branch `infrai/*` e abre uma pull request.
-6. Mudanças de acesso, suspensão, remoção e estado da PR são sincronizados por webhooks cuja assinatura é validada antes do processamento.
+1. O usuário entra pelo Supabase Auth e o frontend envia seu access token ao `POST /v1/integrations/github/install`.
+2. A API cria um `state` opaco associado ao perfil e devolve uma URL curta de início; essa URL grava o cookie HTTP-only no domínio da API antes de redirecionar ao GitHub.
+3. O GitHub conclui OAuth e instalação; o backend valida cookie e `state` e associa a instalação ao usuário correto.
+4. O frontend usa o JWT Supabase para listar as instalações e os repositórios autorizados.
+5. O usuário escolhe o repositório e a branch dentre os recursos autorizados à instalação.
+6. O backend resolve a branch para um commit SHA e analisa um arquivo temporário desse SHA.
+7. O infrAI gera os arquivos, cria uma branch `infrai/*` e abre uma pull request.
+8. Mudanças de acesso, suspensão, remoção e estado da PR são sincronizados por webhooks cuja assinatura é validada antes do processamento.
 
 Não há commit direto nem merge automático na branch principal. O ZIP continua como fallback.
 

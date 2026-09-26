@@ -35,6 +35,21 @@ export class GitHubOAuthStateService {
     return state;
   }
 
+  async assertPending(state: string): Promise<void> {
+    const oauthState = await this.prisma.gitHubOAuthState.findUnique({
+      where: { stateHash: hashState(state) },
+      select: { expiresAt: true, consumedAt: true },
+    });
+
+    if (
+      !oauthState ||
+      oauthState.consumedAt ||
+      oauthState.expiresAt.getTime() <= Date.now()
+    ) {
+      throw new UnauthorizedException("GitHub OAuth state is invalid or expired");
+    }
+  }
+
   async consume(state: string): Promise<string> {
     const stateHash = hashState(state);
     const now = new Date();

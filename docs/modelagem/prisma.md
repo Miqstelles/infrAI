@@ -59,6 +59,18 @@ O seed é idempotente e cria um conjunto completo para demonstração do fronten
 
 Por segurança, esse seed é bloqueado fora de `localhost`. Para utilizá-lo em uma base remota descartável de desenvolvimento, é necessário definir explicitamente `ALLOW_DEMO_SEED=true`; nunca use essa opção em produção.
 
+## Primeiro deploy no Supabase
+
+Um projeto Supabase novo já possui objetos no schema `auth`, por isso não é um banco vazio para o Prisma Migrate. Antes do primeiro deploy, configure `DIRECT_URL` com a conexão direta administrativa e registre somente o baseline externo:
+
+```bash
+pnpm db:baseline:supabase
+pnpm db:migrate:deploy
+pnpm db:migrate:status
+```
+
+O baseline `00000000000000_supabase_auth_baseline` não cria nem altera objetos. Ele representa apenas os objetos já mantidos pelo Supabase Auth. As migrations seguintes continuam sendo executadas normalmente e criam todas as tabelas do infrAI. Execute o comando de baseline uma única vez por banco Supabase novo; nunca marque as cinco migrations da aplicação como aplicadas sem que seus objetos existam.
+
 ## Comandos
 
 | Comando | Finalidade |
@@ -67,6 +79,7 @@ Por segurança, esse seed é bloqueado fora de `localhost`. Para utilizá-lo em 
 | `pnpm db:validate` | Validar relações, tipos e configuração. |
 | `pnpm db:generate` | Gerar o Prisma Client tipado. |
 | `pnpm db:migrate --name nome_da_mudanca` | Criar e aplicar migration de desenvolvimento. |
+| `pnpm db:baseline:supabase` | Registrar uma única vez o schema externo do Supabase Auth antes do primeiro deploy. |
 | `pnpm db:migrate:deploy` | Aplicar migrations existentes em CI/produção. |
 | `pnpm db:migrate:status` | Consultar o estado das migrations. |
 | `pnpm db:seed` | Executar o seed idempotente. |

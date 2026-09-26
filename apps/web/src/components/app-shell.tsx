@@ -7,6 +7,7 @@ import {
   FolderKanban,
   Plus,
 } from "lucide-react";
+import { AuthProfile } from "./auth-profile";
 
 type AppShellProps = {
   children: ReactNode;
@@ -73,15 +74,7 @@ export function AppShell({ children, active = "projects" }: AppShellProps) {
           <i aria-label="conectado" />
         </div>
 
-        <div className="profile-chip">
-          <span className="profile-avatar" aria-hidden="true">
-            AD
-          </span>
-          <span>
-            <strong>Ana Desenvolvedora</strong>
-            <small>ana@infrai.local</small>
-          </span>
-        </div>
+        <AuthProfile />
       </aside>
 
       <header className="mobile-header">
