@@ -1,3 +1,4 @@
+FROM hashicorp/terraform:1.14.5 AS terraform
 FROM node:20.20-alpine AS build
 
 ENV CI=true
@@ -27,6 +28,7 @@ LABEL org.opencontainers.image.description="NestJS API for infrAI"
 COPY --chown=node:node --from=build /opt/infrai-api/node_modules ./node_modules
 COPY --chown=node:node --from=build /workspace/apps/api/dist ./dist
 COPY --chown=node:node --from=build /workspace/apps/api/package.json ./package.json
+COPY --from=terraform /bin/terraform /usr/local/bin/terraform
 
 EXPOSE 3001
 USER node

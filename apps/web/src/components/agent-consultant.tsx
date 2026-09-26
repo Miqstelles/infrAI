@@ -18,6 +18,7 @@ import {
 import { useApiResource } from "../infrastructure/agent/use-api-resource";
 import { getSupabaseBrowserClient } from "../infrastructure/auth/supabase-browser";
 import { formatCurrency } from "../lib/format";
+import { TerraformDelivery } from "./terraform-delivery";
 
 export function AgentConsultant({ projectId }: { projectId: string }) {
   const { data: project, error: projectError } = useApiResource<ProjectDetail>(
@@ -204,6 +205,17 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
           {projectError || error} <Link href="/login">Entrar</Link> ·{" "}
           <Link href="/projetos/novo">Formulário guiado</Link>
         </p>
+      )}
+      {project?.origin === "EXISTING_CODEBASE" && (
+        <TerraformDelivery
+          projectId={projectId}
+          recommendationId={session?.confirmedRecommendationId}
+          onInspected={() =>
+            setText(
+              "Analise os arquivos inspecionados deste repositório, cite as evidências e proponha uma arquitetura AWS. Pergunte apenas o que não puder inferir do código.",
+            )
+          }
+        />
       )}
       {project && (
         <div className="consultant-layout">

@@ -2,7 +2,7 @@
 
 ## Escopo implementado
 
-Um agente por sessão e projeto, autenticado via Supabase, na API NestJS. O modelo consulta contexto e catálogo, simula custos e propõe um perfil com itens de arquitetura. A confirmação é uma ação separada do usuário, fora das ferramentas do modelo. Não executa código, SQL, Terraform, deploy ou alterações no GitHub. A conexão GitHub continua disponível, mas esta entrega não envia arquivos privados nem implementa o pipeline de inspeção/ZIP/PR.
+Um agente por sessão e projeto, autenticado via Supabase, na API NestJS. O modelo consulta contexto e catálogo, simula custos e propõe um perfil com itens de arquitetura. A confirmação é uma ação separada do usuário, fora das ferramentas do modelo. Não executa código do repositório nem provisiona infraestrutura. A seção separada de [Terraform e GitHub](terraform-github.md) permite autorizar leitura limitada, gerar e validar templates AWS e abrir PR após revisão explícita. ZIP continua fora deste fluxo.
 
 ## Contrato e segurança
 
@@ -70,7 +70,7 @@ Esperar `pg_isready` indicar disponibilidade antes das migrations. O container n
 ### Diferenças explícitas em relação à proposta acadêmica
 
 - `agent_turns` guarda o par de mensagens e metadados do turno; `agent_tool_calls` guarda as chamadas. Isso substitui a tabela genérica de mensagens da proposta nesta primeira implementação.
-- Há cinco ferramentas implementadas, não todas as nove enumeradas no PDF. O contexto consultado é declarado pelo usuário; não há leitura de arquivos, execução em background, comparação automática de múltiplas arquiteturas ou gerador Terraform nesta entrega.
+- Há cinco ferramentas de conversa implementadas, não todas as nove enumeradas no PDF. O contexto inclui dados declarados e, após autorização explícita, trechos da inspeção GitHub. A geração Terraform/PR é um fluxo separado com confirmação humana; não há execução em background nem comparação automática de múltiplas arquiteturas.
 - Quotas são conservadoras em tokens reservados, não um teto monetário garantido. Validar tarifas e uso faturado na conta do provedor.
 - Não há rotina automática de expurgo nesta versão. Definir retenção e implementar limpeza auditada antes de abrir o serviço ao público.
 - Os testes automatizados não substituem a avaliação dos 25 cenários, revisão humana e homologação com o GLM real.

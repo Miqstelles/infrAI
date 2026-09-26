@@ -19,5 +19,6 @@ import { GitHubWebhookService } from "./github-webhook.service.js";
     GitHubIntegrationService,
     GitHubWebhookService,
   ],
+  exports: [GitHubApiService],
 })
 export class GitHubModule {}

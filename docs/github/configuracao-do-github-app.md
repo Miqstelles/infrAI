@@ -73,6 +73,8 @@ Não há commit direto nem merge automático na branch principal. O ZIP continua
 
 ## Estado atual
 
+O fluxo de [leitura do código, geração Terraform AWS e entrega por PR](../ia/terraform-github.md) está disponível no consultor de projetos de base existente. Atualize a instalação após conceder `Contents: write` e `Pull requests: write`; o usuário precisa aprovar a leitura e, separadamente, os arquivos que serão publicados. Nenhum PR é aberto apenas por uma mensagem na conversa.
+
 ### Reinstalação e reconexão
 
 Se o App foi removido e instalado diretamente no GitHub, use **Reconectar GitHub** no infrAI (ou **Já instalei o App · Reconectar**). Esse botão inicia OAuth por `POST /v1/integrations/github/reconnect`, valida cookie e estado e consulta `/user/installations` com o token do usuário. O callback de reconexão não exige `installation_id`.

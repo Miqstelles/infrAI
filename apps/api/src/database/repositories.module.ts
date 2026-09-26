@@ -6,6 +6,8 @@ import { CatalogRepository } from "../catalog/catalog.repository.js";
 import { RecommendationsRepository } from "../recommendations/recommendations.repository.js";
 import { GitHubRepository } from "../github/github.repository.js";
 import { IdentityRepository } from "../identity/identity.repository.js";
+import { SourceRepository } from "../source/source.repository.js";
+import { TerraformRepository } from "../terraform/terraform.repository.js";
 
 const repositories = [
   AgentRepository,
@@ -14,6 +16,8 @@ const repositories = [
   RecommendationsRepository,
   GitHubRepository,
   IdentityRepository,
+  SourceRepository,
+  TerraformRepository,
 ];
 @Module({
   imports: [DatabaseModule],

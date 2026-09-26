@@ -30,6 +30,18 @@ type InstallationData = {
 @Injectable()
 export class GitHubRepository {
   constructor(private readonly prisma: PrismaService) {}
+  connectedProject(ownerId: string, projectId: string) {
+    return this.prisma.repositoryConnection.findFirst({
+      where: {
+        projectId,
+        disconnectedAt: null,
+        archived: false,
+        project: { ownerId, archivedAt: null, origin: "EXISTING_CODEBASE" },
+        installation: { ownerId, status: "ACTIVE" },
+      },
+      include: { installation: { select: { githubInstallationId: true } } },
+    });
+  }
   findOwner(installationId: number) {
     return this.prisma.gitHubInstallation.findUnique({
       where: { githubInstallationId: BigInt(installationId) },

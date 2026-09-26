@@ -128,9 +128,28 @@ export class ProjectsRepository {
         repositoryConnection: {
           select: { fullName: true, defaultBranch: true },
         },
+        sourceSnapshots: {
+          where: {
+            inspectionStatus: "CONCLUIDA",
+            expiresAt: { gt: new Date() },
+            repositoryConnection: {
+              disconnectedAt: null,
+              installation: { ownerId, status: "ACTIVE" },
+            },
+          },
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          select: { commitSha: true, inspectionReport: true },
+        },
       },
     });
     if (!project) throw new NotFoundException("Projeto não encontrado.");
+    project.sourceSnapshots = project.sourceSnapshots.filter((snapshot) => {
+      const report = snapshot.inspectionReport as {
+        repository?: string;
+      } | null;
+      return report?.repository === project.repositoryConnection?.fullName;
+    });
     return project;
   }
 

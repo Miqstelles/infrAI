@@ -2,6 +2,7 @@ import {
   BadGatewayException,
   ConflictException,
   Injectable,
+  ForbiddenException,
   UnauthorizedException,
 } from "@nestjs/common";
 import { createPrivateKey } from "node:crypto";
@@ -122,12 +123,27 @@ export class GitHubApiService {
 
   private async createInstallationToken(
     installationId: number,
+    scope?: { repositoryId: number; write: boolean },
+    signal?: AbortSignal,
   ): Promise<string> {
     try {
       const result = await this.githubRequest<{ token: string }>(
         `/app/installations/${installationId}/access_tokens`,
         await this.createAppJwt(),
-        { method: "POST" },
+        {
+          method: "POST",
+          ...(signal ? { signal } : {}),
+          ...(scope
+            ? {
+                body: JSON.stringify({
+                  repository_ids: [scope.repositoryId],
+                  permissions: scope.write
+                    ? { contents: "write", pull_requests: "write" }
+                    : { contents: "read" },
+                }),
+              }
+            : {}),
+        },
       );
       return result.token;
     } catch (error) {
@@ -140,6 +156,38 @@ export class GitHubApiService {
       }
       throw error;
     }
+  }
+
+  async repositoryClient(
+    installationId: number,
+    repositoryId: number,
+    owner: string,
+    repo: string,
+    write: boolean,
+    signal: AbortSignal,
+  ) {
+    let token: string;
+    try {
+      token = await this.createInstallationToken(
+        installationId,
+        { repositoryId, write },
+        signal,
+      );
+    } catch (error) {
+      if (
+        error instanceof GitHubRequestError &&
+        [403, 422].includes(error.upstreamStatus)
+      )
+        throw new ForbiddenException(
+          write
+            ? "Atualize as permissões do GitHub App: Contents e Pull requests como Read and write; aprove a atualização da instalação."
+            : "O GitHub App precisa de Contents: read e acesso a este repositório.",
+        );
+      throw error;
+    }
+    const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+    return <T>(path: string, init: RequestInit = {}) =>
+      this.githubRequest<T>(`${base}${path}`, token, { ...init, signal });
   }
 
   private async createAppJwt(): Promise<string> {
@@ -174,11 +222,14 @@ export class GitHubApiService {
   ): Promise<T> {
     const response = await fetch(`https://api.github.com${path}`, {
       ...init,
+      redirect: "error",
+      signal: init.signal ?? AbortSignal.timeout(15000),
       headers: {
         Accept: "application/vnd.github+json",
         Authorization: `Bearer ${token}`,
         "X-GitHub-Api-Version": this.config.apiVersion,
         "User-Agent": "infrai-api",
+        "Content-Type": "application/json",
         ...init.headers,
       },
     });
@@ -187,6 +238,24 @@ export class GitHubApiService {
       throw new GitHubRequestError(response.status);
     }
 
-    return (await response.json()) as T;
+    const reader = response.body?.getReader();
+    if (!reader) throw new BadGatewayException("Resposta vazia do GitHub.");
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > 8_000_000) {
+          await reader.cancel();
+          throw new BadGatewayException("Resposta do GitHub excede o limite.");
+        }
+        chunks.push(value);
+      }
+      return JSON.parse(Buffer.concat(chunks).toString("utf8")) as T;
+    } finally {
+      reader.releaseLock();
+    }
   }
 }
