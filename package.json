@@ -1,0 +1,54 @@
+{
+  "name": "infrai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.29.3",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @infrai/web --filter @infrai/api dev",
+    "dev:web": "pnpm --filter @infrai/web dev",
+    "dev:api": "pnpm --filter @infrai/api dev",
+    "build": "pnpm db:generate && pnpm --filter @infrai/web build && pnpm --filter @infrai/api build",
+    "build:web": "pnpm db:generate && pnpm --filter @infrai/web build",
+    "build:api": "pnpm db:generate && pnpm --filter @infrai/api build",
+    "start:web": "pnpm --filter @infrai/web start",
+    "start:api": "pnpm --filter @infrai/api start",
+    "db:format": "prisma format",
+    "db:generate": "prisma generate",
+    "db:validate": "prisma validate",
+    "db:migrate": "prisma migrate dev",
+    "db:migrate:deploy": "prisma migrate deploy",
+    "db:migrate:status": "prisma migrate status",
+    "db:seed": "prisma db seed",
+    "db:studio": "prisma studio",
+    "db:local:up": "docker compose up -d --wait db",
+    "db:local:down": "docker compose down",
+    "db:local:logs": "docker compose logs -f db",
+    "typecheck": "pnpm db:generate && pnpm --filter @infrai/web typecheck && pnpm --filter @infrai/api typecheck",
+    "typecheck:web": "pnpm db:generate && pnpm --filter @infrai/web typecheck",
+    "typecheck:api": "pnpm db:generate && pnpm --filter @infrai/api typecheck"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "7.10.0",
+    "@prisma/client": "7.10.0",
+    "dotenv": "18.0.0",
+    "pg": "8.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "@types/pg": "8.23.1",
+    "prisma": "7.10.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/engines",
+      "esbuild",
+      "prisma"
+    ]
+  }
+}

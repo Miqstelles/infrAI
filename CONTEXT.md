@@ -1,6 +1,6 @@
 # Domínio infrAI
 
-O infrAI apoia a decisão de infraestrutura para produtos de software ainda não provisionados. No MVP, seu domínio termina na recomendação e na estimativa: ele não cria nem monitora recursos nos provedores de nuvem. Uma fase futura poderá adicionar Implantação Assistida sem alterar o significado de Recomendação.
+O infrAI transforma a intenção de um produto ou uma base de código existente em uma arquitetura de nuvem explicada, estimada e acompanhada por código Terraform validado. O domínio termina na geração de artefatos revisáveis: o sistema não executa o provisionamento na conta de nuvem do Usuário.
 
 ## Linguagem
 
@@ -9,8 +9,32 @@ Pessoa autenticada que cadastra projetos e solicita recomendações.
 _Evitar_: Cliente, conta
 
 **Projeto**:
-Produto de software que o Usuário pretende hospedar e para o qual deseja avaliar infraestrutura.
+Produto de software que o Usuário pretende criar ou já possui e para o qual deseja gerar infraestrutura.
 _Evitar_: Aplicação, sistema do cliente
+
+**Origem do Projeto**:
+Condição inicial do Projeto: uma Ideia sem código ou uma Base de Código Existente.
+_Evitar_: Tipo de usuário, modo da IA
+
+**Ideia sem Código**:
+Origem em que o Usuário descreve o produto e escolhe a stack para receber uma nova Base de Código.
+_Evitar_: Projeto vazio, projeto greenfield
+
+**Base de Código Existente**:
+Conjunto de arquivos fornecido pelo Usuário para análise estática e devolução com o Pacote Terraform incorporado.
+_Evitar_: Repositório remoto, código legado
+
+**Snapshot da Base**:
+Registro imutável da identidade e do resultado da inspeção de uma Base de Código Existente em um momento específico.
+_Evitar_: Upload, arquivo temporário
+
+**Instalação GitHub**:
+Autorização revogável que limita o acesso do infrAI a uma conta ou organização e aos repositórios explicitamente selecionados.
+_Evitar_: Login do GitHub, token pessoal
+
+**Conexão de Repositório**:
+Vínculo entre um Projeto e um repositório disponibilizado por uma Instalação GitHub.
+_Evitar_: URL do Git, clone
 
 **Perfil de Demanda**:
 Registro imutável das características, restrições e expectativas de carga submetidas para análise em um momento específico.
@@ -56,6 +80,34 @@ _Evitar_: Base da IA, tabela de preços
 Representação exportável de uma Recomendação já persistida, sem criar uma nova análise.
 _Evitar_: Recomendação em PDF
 
+**Scaffold de Aplicação**:
+Base de Código inicial gerada a partir de uma combinação compatível de tecnologias escolhidas para uma Ideia sem Código.
+_Evitar_: Template pronto para produção, infraestrutura
+
+**Plano de Infraestrutura**:
+Descrição estruturada e validada dos componentes de nuvem de uma Alternativa de Arquitetura escolhida e usada como entrada do gerador Terraform.
+_Evitar_: Resposta livre da IA, terraform plan
+
+**Pacote Terraform**:
+Conjunto versionado de arquivos Terraform gerado a partir de um Plano de Infraestrutura e entregue para revisão do Usuário.
+_Evitar_: Deploy, provisionamento, script da IA
+
+**Artefato de Projeto**:
+Resultado que reúne o Scaffold de Aplicação ou uma cópia da Base de Código Existente com seu Pacote Terraform, entregue por download ou Proposta de Mudança.
+_Evitar_: Ambiente implantado, código aplicado
+
+**Geração de Artefato**:
+Tentativa rastreável de transformar um Plano de Infraestrutura e, quando aplicável, um Snapshot da Base em um Artefato de Projeto validado.
+_Evitar_: Deploy, execução Terraform
+
+**Proposta de Mudança**:
+Entrega de um Artefato de Projeto em uma branch isolada e pull request para revisão antes da incorporação ao repositório.
+_Evitar_: Push na branch principal, merge automático
+
+**Análise Estática da Base**:
+Inspeção de arquivos, manifests e dependências sem executar o código fornecido pelo Usuário.
+_Evitar_: Build, teste do projeto, execução remota
+
 **Implantação Assistida**:
-Capacidade futura e separada da Recomendação na qual o Usuário revisa e autoriza mudanças antes que a infraestrutura seja criada ou alterada em sua conta de nuvem.
-_Evitar_: Recomendação automática, deploy automático
+Capacidade futura e separada da geração na qual o Usuário revisa e autoriza a aplicação do Pacote Terraform em sua conta de nuvem.
+_Evitar_: Geração Terraform, deploy automático

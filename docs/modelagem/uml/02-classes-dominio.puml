@@ -11,6 +11,18 @@ enum StatusRecomendacao {
   FALHOU
 }
 
+enum OrigemProjeto {
+  GREENFIELD
+  EXISTING_CODEBASE
+}
+
+enum StatusGeracaoArtefato {
+  PENDENTE
+  PROCESSANDO
+  CONCLUIDA
+  FALHOU
+}
+
 enum CategoriaServico {
   COMPUTACAO
   BANCO_DE_DADOS
@@ -31,8 +43,18 @@ class Projeto {
   +id: UUID
   +nome: string
   +descricao: text
+  +origem: OrigemProjeto
   +criadoEm: datetime
   +atualizadoEm: datetime
+}
+
+class SnapshotCodigoFonte {
+  +id: UUID
+  +nomeArquivo: string
+  +hashConteudo: string
+  +tamanhoBytes: bigint
+  +stackDetectada: json
+  +criadoEm: datetime
 }
 
 class PerfilDemanda {
@@ -107,10 +129,69 @@ class Compartilhamento {
   +revogadoEm: datetime?
 }
 
+class PlanoInfraestrutura {
+  +id: UUID
+  +versaoSchema: string
+  +documento: json
+  +criadoEm: datetime
+}
+
+class GeracaoArtefato {
+  +id: UUID
+  +status: StatusGeracaoArtefato
+  +versaoGerador: string
+  +relatorioValidacao: json
+  +iniciadaEm: datetime
+  +concluidaEm: datetime?
+}
+
+class ArtefatoGerado {
+  +id: UUID
+  +nomeArquivo: string
+  +hashSha256: string
+  +tamanhoBytes: bigint
+  +expiraEm: datetime
+}
+
+class InstalacaoGitHub {
+  +id: UUID
+  +githubInstallationId: bigint
+  +conta: string
+  +status: string
+  +permissoes: json
+}
+
+class ConexaoRepositorio {
+  +id: UUID
+  +githubRepositoryId: bigint
+  +nomeCompleto: string
+  +branchPadrao: string
+}
+
+class PropostaMudanca {
+  +id: UUID
+  +branchBase: string
+  +commitBase: string
+  +branchEntrega: string
+  +pullRequestUrl: string?
+  +status: string
+}
+
 Usuario "1" -- "0..*" Projeto : possui >
 Projeto "1" *-- "0..*" PerfilDemanda : registra >
+Projeto "1" *-- "0..*" SnapshotCodigoFonte : recebe >
 PerfilDemanda "1" -- "0..*" Recomendacao : origina >
 Recomendacao "1" *-- "1..*" AlternativaArquitetura
+AlternativaArquitetura "1" *-- "0..1" PlanoInfraestrutura
+PlanoInfraestrutura "1" *-- "0..*" GeracaoArtefato
+GeracaoArtefato "0..*" --> "0..1" SnapshotCodigoFonte : usa >
+GeracaoArtefato "1" *-- "0..1" ArtefatoGerado
+Usuario "1" -- "0..*" InstalacaoGitHub
+InstalacaoGitHub "1" -- "0..*" ConexaoRepositorio
+Projeto "1" -- "0..1" ConexaoRepositorio
+ConexaoRepositorio "1" -- "0..*" SnapshotCodigoFonte
+GeracaoArtefato "1" *-- "0..1" PropostaMudanca
+PropostaMudanca "*" --> "1" ConexaoRepositorio
 AlternativaArquitetura "1" *-- "1..*" ItemInfraestrutura
 ItemInfraestrutura "*" --> "1" ServicoNuvem
 ServicoNuvem "*" --> "1" ProvedorNuvem

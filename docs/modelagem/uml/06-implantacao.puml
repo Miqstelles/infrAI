@@ -8,8 +8,14 @@ node "Dispositivo do usuário" {
 
 cloud "Vercel" {
   node "Edge / CDN" as CDN
-  node "Runtime Next.js" as Runtime {
+  node "Runtime Next.js" as WebRuntime {
     artifact "Frontend estático/SSR" as Frontend
+  }
+}
+
+
+cloud "Plataforma da API" {
+  node "Runtime Node.js / NestJS" as ApiRuntime {
     artifact "API e engines" as Backend
   }
 }
@@ -37,6 +43,7 @@ Backend --> DB : TLS
 Backend --> Storage : HTTPS
 Backend --> LLM : HTTPS
 Repo --> CI : push / pull request
-CI --> Runtime : deploy após gates
+CI --> WebRuntime : deploy frontend após gates
+CI --> ApiRuntime : deploy API após gates
 CI --> DB : migrations versionadas
 @enduml

@@ -1,0 +1,96 @@
+enum ProjectOrigin {
+  GREENFIELD
+  EXISTING_CODEBASE
+
+  @@map("project_origin")
+  @@schema("public")
+}
+
+enum SourceInspectionStatus {
+  PENDENTE
+  PROCESSANDO
+  CONCLUIDA
+  FALHOU
+
+  @@map("source_inspection_status")
+  @@schema("public")
+}
+
+enum SourceSnapshotKind {
+  ZIP_UPLOAD
+  GITHUB_REPOSITORY
+
+  @@map("source_snapshot_kind")
+  @@schema("public")
+}
+
+model Project {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId     String        @map("owner_id") @db.Uuid
+  name        String        @db.VarChar(120)
+  description String        @db.Text
+  origin      ProjectOrigin @default(GREENFIELD)
+  archivedAt  DateTime?     @map("archived_at") @db.Timestamptz(6)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner                Profile               @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  demandProfiles       DemandProfile[]
+  sourceSnapshots      SourceSnapshot[]
+  repositoryConnection RepositoryConnection?
+
+  @@index([ownerId, archivedAt])
+  @@map("projects")
+  @@schema("public")
+}
+
+/// Cópia imutável dos metadados e da inspeção estática de uma base enviada.
+model SourceSnapshot {
+  id                     String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId              String                 @map("project_id") @db.Uuid
+  repositoryConnectionId String?                @map("repository_connection_id") @db.Uuid
+  kind                   SourceSnapshotKind     @default(ZIP_UPLOAD)
+  originalFileName       String                 @map("original_file_name") @db.VarChar(255)
+  storageKey             String                 @unique @map("storage_key") @db.VarChar(500)
+  contentSha256          String                 @map("content_sha256") @db.Char(64)
+  sizeBytes              BigInt                 @map("size_bytes")
+  inspectionStatus       SourceInspectionStatus @default(PENDENTE) @map("inspection_status")
+  detectedStack          Json?                  @map("detected_stack") @db.JsonB
+  inspectionReport       Json?                  @map("inspection_report") @db.JsonB
+  sanitizedError         Json?                  @map("sanitized_error") @db.JsonB
+  gitRef                 String?                @map("git_ref") @db.VarChar(255)
+  commitSha              String?                @map("commit_sha") @db.Char(40)
+  createdAt              DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  inspectedAt            DateTime?              @map("inspected_at") @db.Timestamptz(6)
+  expiresAt              DateTime               @map("expires_at") @db.Timestamptz(6)
+
+  project              Project               @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  repositoryConnection RepositoryConnection? @relation(fields: [repositoryConnectionId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  artifactGenerations  ArtifactGeneration[]
+
+  @@unique([projectId, contentSha256])
+  @@index([projectId, createdAt])
+  @@index([repositoryConnectionId, createdAt])
+  @@index([expiresAt])
+  @@map("source_snapshots")
+  @@schema("public")
+}
+
+/// Snapshot imutável dos dados submetidos para uma análise.
+model DemandProfile {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  productType    String   @map("product_type") @db.VarChar(80)
+  stack          Json     @db.JsonB
+  estimatedUsers Int      @map("estimated_users")
+  monthlyBudget  Decimal  @map("monthly_budget") @db.Decimal(19, 4)
+  requirements   Json     @db.JsonB
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  project         Project          @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  recommendations Recommendation[]
+
+  @@index([projectId, createdAt])
+  @@map("demand_profiles")
+  @@schema("public")
+}

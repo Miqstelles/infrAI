@@ -1,0 +1,158 @@
+enum GitHubAccountType {
+  USER
+  ORGANIZATION
+
+  @@map("github_account_type")
+  @@schema("public")
+}
+
+enum GitHubInstallationStatus {
+  ACTIVE
+  SUSPENDED
+  REMOVED
+
+  @@map("github_installation_status")
+  @@schema("public")
+}
+
+enum GitHubRepositorySelection {
+  ALL
+  SELECTED
+
+  @@map("github_repository_selection")
+  @@schema("public")
+}
+
+enum RepositoryDeliveryStatus {
+  PENDENTE
+  PROCESSANDO
+  PULL_REQUEST_ABERTO
+  CONCLUIDA
+  FALHOU
+
+  @@map("repository_delivery_status")
+  @@schema("public")
+}
+
+enum GitHubWebhookDeliveryStatus {
+  PROCESSANDO
+  PROCESSADO
+  IGNORADO
+  FALHOU
+
+  @@map("github_webhook_delivery_status")
+  @@schema("public")
+}
+
+/// Estado opaco, expirável e de uso único que vincula o início do OAuth ao Usuário.
+model GitHubOAuthState {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId    String    @map("owner_id") @db.Uuid
+  stateHash  String    @unique @map("state_hash") @db.Char(64)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  owner Profile @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([ownerId, expiresAt])
+  @@index([expiresAt, consumedAt])
+  @@map("github_oauth_states")
+  @@schema("public")
+}
+
+/// Registro técnico para deduplicar e auditar entregas recebidas do webhook.
+model GitHubWebhookDelivery {
+  deliveryId     String                      @id @map("delivery_id") @db.VarChar(64)
+  eventName      String                      @map("event_name") @db.VarChar(80)
+  action         String?                     @db.VarChar(80)
+  status         GitHubWebhookDeliveryStatus @default(PROCESSANDO)
+  sanitizedError Json?                       @map("sanitized_error") @db.JsonB
+  receivedAt     DateTime                    @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt    DateTime?                   @map("processed_at") @db.Timestamptz(6)
+
+  @@index([status, receivedAt])
+  @@index([receivedAt])
+  @@map("github_webhook_deliveries")
+  @@schema("public")
+}
+
+/// Instalação autorizada do GitHub App; tokens de acesso não são persistidos.
+model GitHubInstallation {
+  id                   String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId              String                    @map("owner_id") @db.Uuid
+  githubInstallationId BigInt                    @unique @map("github_installation_id")
+  accountId            BigInt                    @map("account_id")
+  accountLogin         String                    @map("account_login") @db.VarChar(255)
+  accountType          GitHubAccountType         @map("account_type")
+  repositorySelection  GitHubRepositorySelection @map("repository_selection")
+  status               GitHubInstallationStatus  @default(ACTIVE)
+  permissions          Json                      @db.JsonB
+  installedAt          DateTime                  @map("installed_at") @db.Timestamptz(6)
+  suspendedAt          DateTime?                 @map("suspended_at") @db.Timestamptz(6)
+  removedAt            DateTime?                 @map("removed_at") @db.Timestamptz(6)
+  createdAt            DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner        Profile                @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  repositories RepositoryConnection[]
+
+  @@index([ownerId, status])
+  @@index([accountLogin])
+  @@map("github_installations")
+  @@schema("public")
+}
+
+/// Vínculo entre um Projeto e um repositório autorizado pela instalação.
+model RepositoryConnection {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId          String    @unique @map("project_id") @db.Uuid
+  installationId     String    @map("installation_id") @db.Uuid
+  githubRepositoryId BigInt    @map("github_repository_id")
+  ownerLogin         String    @map("owner_login") @db.VarChar(255)
+  name               String    @db.VarChar(255)
+  fullName           String    @map("full_name") @db.VarChar(512)
+  defaultBranch      String    @map("default_branch") @db.VarChar(255)
+  private            Boolean
+  archived           Boolean   @default(false)
+  connectedAt        DateTime  @default(now()) @map("connected_at") @db.Timestamptz(6)
+  disconnectedAt     DateTime? @map("disconnected_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  project      Project              @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  installation GitHubInstallation   @relation(fields: [installationId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  snapshots    SourceSnapshot[]
+  deliveries   RepositoryDelivery[]
+
+  @@unique([installationId, githubRepositoryId])
+  @@index([installationId, disconnectedAt])
+  @@map("repository_connections")
+  @@schema("public")
+}
+
+/// Publicação controlada do artefato em uma branch e pull request.
+model RepositoryDelivery {
+  id                     String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  generationId           String                   @unique @map("generation_id") @db.Uuid
+  repositoryConnectionId String                   @map("repository_connection_id") @db.Uuid
+  status                 RepositoryDeliveryStatus @default(PENDENTE)
+  baseBranch             String                   @map("base_branch") @db.VarChar(255)
+  baseCommitSha          String                   @map("base_commit_sha") @db.Char(40)
+  headBranch             String                   @map("head_branch") @db.VarChar(255)
+  headCommitSha          String?                  @map("head_commit_sha") @db.Char(40)
+  pullRequestNumber      Int?                     @map("pull_request_number")
+  pullRequestUrl         String?                  @map("pull_request_url") @db.Text
+  sanitizedError         Json?                    @map("sanitized_error") @db.JsonB
+  createdAt              DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  startedAt              DateTime?                @map("started_at") @db.Timestamptz(6)
+  completedAt            DateTime?                @map("completed_at") @db.Timestamptz(6)
+
+  generation           ArtifactGeneration   @relation(fields: [generationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  repositoryConnection RepositoryConnection @relation(fields: [repositoryConnectionId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([repositoryConnectionId, pullRequestNumber])
+  @@index([repositoryConnectionId, createdAt])
+  @@index([status, createdAt])
+  @@map("repository_deliveries")
+  @@schema("public")
+}

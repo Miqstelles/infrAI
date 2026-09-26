@@ -7,7 +7,7 @@
 
 ## 1. Objetivo do documento
 
-Este documento apresenta a especificação técnica do **infrAI**, sistema web que recomenda infraestrutura em nuvem antes do provisionamento. A modelagem adota notação UML para representar a estrutura e o comportamento do sistema e cobre:
+Este documento apresenta a especificação técnica do **infrAI**, sistema web que recomenda infraestrutura em nuvem e entrega código Terraform revisável antes do provisionamento. A modelagem adota notação UML para representar a estrutura e o comportamento do sistema e cobre:
 
 - requisitos funcionais e não funcionais;
 - casos de uso e histórias de usuário;
@@ -22,7 +22,7 @@ O vocabulário canônico do domínio está definido em [CONTEXT.md](../../CONTEX
 
 ## 2. Escopo e premissas
 
-O infrAI recebe a descrição de um projeto, sua stack, carga estimada, orçamento e restrições. O sistema combina uma base curada de serviços de nuvem com uma API de modelo de linguagem para gerar alternativas arquiteturais justificadas. O custo mensal é calculado por regras determinísticas a partir de preços de referência datados.
+O infrAI recebe a descrição de uma ideia sem código ou uma cópia de uma base existente, além de carga estimada, orçamento e restrições. O sistema combina uma base curada de serviços de nuvem com uma API de modelo de linguagem para gerar alternativas arquiteturais justificadas. O custo mensal é calculado por regras determinísticas e a alternativa escolhida é convertida em um pacote Terraform validado.
 
 ### 2.1 Dentro do escopo do MVP
 
@@ -34,22 +34,31 @@ O infrAI recebe a descrição de um projeto, sua stack, carga estimada, orçamen
 - histórico versionado de recomendações;
 - exportação em PDF ou compartilhamento por link;
 - manutenção administrativa do catálogo de serviços e preços.
+- geração de scaffold compatível via Better-T-Stack para ideias sem código;
+- análise estática de uma base existente sem executar o código recebido;
+- geração, formatação, validação e download de pacote Terraform;
+- empacotamento da aplicação, manifesto e relatório de geração em arquivo ZIP.
+- conexão seletiva de repositórios por GitHub App;
+- snapshot de uma branch em commit SHA e entrega do Terraform por pull request.
 
 ### 2.2 Fora do escopo do MVP
 
-- provisionamento automático de infraestrutura no MVP, ainda que previsto como evolução futura assistida por Terraform;
+- execução conectada de `terraform plan`, `terraform apply` ou `terraform destroy`;
+- armazenamento de credenciais de provedores ou de arquivos de estado Terraform;
+- alteração automática do repositório remoto do usuário;
+- commit direto ou merge automático na branch principal;
 - monitoramento de ambientes já implantados;
 - garantia contratual do preço estimado;
 - consulta em tempo real a APIs de faturamento dos provedores;
 - decisão arquitetural inteiramente autônoma, sem premissas e limitações visíveis.
 
-### 2.3 Better-T-Stack como ferramenta complementar
+### 2.3 Better-T-Stack e gerador Terraform
 
-O **Better-T-Stack** ([better-t-stack.dev](https://www.better-t-stack.dev/)) será utilizado como ferramenta complementar para gerar modelos iniciais de projetos TypeScript quando a stack recomendada for compatível. Seu Stack Builder e sua CLI permitem selecionar frontend, backend, runtime, banco de dados, ORM, camada de API, autenticação e addons, produzindo o comando e o scaffold inicial do projeto.
+O **Better-T-Stack** ([better-t-stack.dev](https://www.better-t-stack.dev/)) será chamado por sua API programática na jornada de ideia sem código. O infrAI construirá um payload estruturado apenas com combinações compatíveis, fará `dry-run` e gerará o scaffold em workspace isolado.
 
-Essa integração não transforma o Better-T-Stack em componente de runtime do infrAI. Ele não participa do cálculo de custos, da geração da recomendação nem do provisionamento de infraestrutura. A recomendação poderá indicar a ferramenta e uma combinação compatível para acelerar o início do projeto, mas o usuário continuará responsável por revisar e executar o scaffold.
+O Better-T-Stack não participa da recomendação, do cálculo de custos nem da geração do Terraform. Após o scaffold, um gerador próprio do infrAI converte o Plano de Infraestrutura validado em módulos conhecidos, executa `terraform fmt`, `terraform init -backend=false` e `terraform validate`, e então empacota o resultado. O sistema não conecta em uma conta de nuvem e não executa `apply`.
 
-Entre as opções documentadas pela ferramenta estão Next.js, PostgreSQL e Supabase como configuração de banco PostgreSQL. NestJS não consta atualmente na lista de backends gerados pelo Better-T-Stack. Assim, uma combinação como **Next.js + Supabase/PostgreSQL + NestJS** exigirá criação ou integração manual do backend NestJS; a documentação e a interface não devem afirmar que essa combinação completa é gerada automaticamente.
+Entre as opções documentadas pela ferramenta estão Next.js, PostgreSQL, Prisma, Supabase e monorepos com Turborepo ou Nx. NestJS não consta atualmente na lista de backends gerados. Assim, a interface deve exibir somente combinações confirmadas pelo schema da versão utilizada, sem prometer NestJS na jornada automatizada.
 
 ### 2.4 Regras centrais do domínio
 
@@ -62,7 +71,12 @@ Entre as opções documentadas pela ferramenta estão Next.js, PostgreSQL e Supa
 7. Toda Estimativa de Custo informa moeda, data e origem dos Preços de Referência.
 8. Uma nova análise cria nova versão; recomendações concluídas não são sobrescritas.
 9. O usuário só acessa projetos e recomendações de sua própria conta, exceto por link compartilhável válido.
-10. O sistema recomenda recursos, mas não os provisiona.
+10. O sistema gera Terraform, mas não provisiona recursos.
+11. Recomendação, estimativa e Pacote Terraform derivam do mesmo Plano de Infraestrutura validado.
+12. Uma Base de Código Existente é analisada estaticamente e nunca executada durante a geração.
+13. A LLM não escreve diretamente no artefato final; sua saída estruturada passa por validação e geração determinística.
+14. Uma análise originada do GitHub referencia um commit SHA imutável, mesmo que a branch avance depois.
+15. Toda entrega no GitHub usa branch isolada e pull request; o infrAI não executa merge automático.
 
 ## 3. Levantamento e especificação de requisitos
 
@@ -95,6 +109,14 @@ Entre as opções documentadas pela ferramenta estão Next.js, PostgreSQL e Supa
 | RF-13 | Permitir ao administrador manter catálogo, vigência, fonte e região dos preços. | Must |
 | RF-14 | Registrar falhas de processamento com identificador de correlação e permitir nova tentativa. | Must |
 | RF-15 | Exibir a data-base, a moeda e um aviso de que valores são estimativas. | Must |
+| RF-16 | Permitir escolher entre uma ideia sem código e uma base de código existente. | Must |
+| RF-17 | Gerar scaffold de aplicação compatível via Better-T-Stack para uma ideia sem código. | Must |
+| RF-18 | Inspecionar estaticamente manifests, dependências e estrutura de uma base existente sem executar seus scripts. | Must |
+| RF-19 | Gerar e validar um pacote Terraform coerente com a recomendação e o custo calculado. | Must |
+| RF-20 | Disponibilizar um Artefato de Projeto contendo aplicação, Terraform, manifesto e relatório. | Must |
+| RF-21 | Permitir instalar o GitHub App apenas nos repositórios selecionados pelo usuário ou organização. | Must |
+| RF-22 | Criar Snapshot da Base a partir de repositório, branch e commit SHA selecionados. | Must |
+| RF-23 | Entregar as mudanças em branch própria e pull request, mantendo ZIP como fallback. | Must |
 
 ### 3.3 Requisitos não funcionais
 
@@ -114,6 +136,11 @@ Entre as opções documentadas pela ferramenta estão Next.js, PostgreSQL e Supa
 | RNF-12 | Portabilidade | Integrações externas devem ficar atrás de adaptadores, permitindo substituir o provedor de LLM sem alterar casos de uso. |
 | RNF-13 | Rastreabilidade | Cada estimativa deve apontar os preços de referência usados e cada mudança de schema deve possuir migration versionada. |
 | RNF-14 | Recuperação | Deve existir procedimento testado de restauração do banco e rollback da aplicação para a última versão estável. |
+| RNF-15 | Isolamento | Arquivos recebidos e gerados devem permanecer em workspace temporário isolado, com limites de tamanho, tempo e caminhos. |
+| RNF-16 | Código não confiável | O pipeline não deve instalar dependências nem executar scripts da Base de Código Existente. |
+| RNF-17 | Terraform | O pacote só pode ser liberado após formatação e validação estática bem-sucedidas, sem backend conectado. |
+| RNF-18 | Credenciais GitHub | Installation tokens não devem ser persistidos e devem ser limitados por repositório, permissão e duração. |
+| RNF-19 | Webhooks | Toda entrega deve validar `X-Hub-Signature-256`, deduplicar `X-GitHub-Delivery` e ignorar eventos fora do escopo. |
 
 ## 4. Casos de uso
 
@@ -134,6 +161,10 @@ Fonte: [01-casos-de-uso.puml](uml/01-casos-de-uso.puml).
 | UC-07 | Consultar histórico | Usuário | Recomendações anteriores do projeto exibidas sem alteração. |
 | UC-08 | Exportar ou compartilhar relatório | Usuário | PDF gerado ou link revogável criado. |
 | UC-09 | Manter catálogo de nuvem | Administrador | Serviços e preços atualizados com fonte e vigência. |
+| UC-10 | Gerar projeto novo | Usuário | Scaffold e Terraform compatíveis disponibilizados para download. |
+| UC-11 | Adicionar infraestrutura a código existente | Usuário | Cópia da base devolvida com Terraform e relatório de mudanças. |
+| UC-12 | Conectar repositório GitHub | Usuário | Repositório autorizado e vinculado ao projeto. |
+| UC-13 | Abrir proposta de mudança | Usuário | Branch isolada e pull request criados para revisão. |
 
 ### 4.2 Especificação detalhada — UC-05 Gerar recomendação
 
@@ -279,16 +310,16 @@ Os estados impedem que um resultado incompleto seja confundido com uma recomenda
 
 ### 9.1 Estilo arquitetural
 
-O MVP adotará um **monólito modular** em Next.js com TypeScript. A escolha reduz complexidade operacional e mantém limites claros entre interface, aplicação, domínio e infraestrutura. A separação em módulos permite extrair componentes no futuro sem introduzir microserviços prematuramente.
+O MVP adotará um frontend Next.js e uma API NestJS no mesmo workspace pnpm. A API permanece um **monólito modular**: separar os runtimes permite hospedar OAuth, webhooks e processamentos assíncronos em um backend persistente sem introduzir microserviços prematuramente. A decisão está registrada no [ADR 0003](../adr/0003-api-nestjs-separada-do-frontend.md).
 
 ### 9.2 Camadas e responsabilidades
 
 | Camada | Responsabilidade | Exemplos |
 |---|---|---|
 | Apresentação | Coletar dados, apresentar estados e resultados, aplicar validação de interação. | Páginas Next.js, componentes React. |
-| Aplicação | Orquestrar casos de uso, autorização, transações e idempotência. | `CreateProject`, `GenerateRecommendation`. |
+| Aplicação | Orquestrar casos de uso, autorização, transações e idempotência. | Módulos NestJS, `CreateProject`, `GenerateRecommendation`. |
 | Domínio | Expressar entidades, valores, invariantes e cálculos determinísticos. | `DemandProfile`, `Recommendation`, `CostEngine`. |
-| Infraestrutura | Implementar acesso a banco, autenticação, LLM, storage e logs. | Repositórios Supabase, adaptador do LLM. |
+| Infraestrutura | Implementar acesso a banco, autenticação, GitHub, LLM, storage e logs. | Prisma, Supabase JWT, GitHub App e adaptador do LLM. |
 
 ### 9.3 Módulos lógicos
 
@@ -301,6 +332,7 @@ O MVP adotará um **monólito modular** em Next.js com TypeScript. A escolha red
 | Costs | Fórmulas, unidades, arredondamento e totais. |
 | Reports | Consulta, comparação, PDF e links compartilháveis. |
 | Observability | Logs, métricas, correlação e auditoria técnica. |
+| GitHub Integration | OAuth, instalações, repositórios, webhooks e entrega por pull request. |
 
 ### 9.4 Decisões arquiteturais
 
@@ -328,12 +360,32 @@ O MVP adotará um **monólito modular** em Next.js com TypeScript. A escolha red
 | Preço de Referência | `service_prices` | PK `id`; FK `cloud_service_id`; vigência, região, moeda, unidade, fonte e valor. |
 | Compartilhamento | `recommendation_shares` | PK `id`; FK `recommendation_id`; somente hash do token, expiração e revogação. |
 | Tentativa técnica | `recommendation_attempts` | PK `id`; FK `recommendation_id`; duração, modelo, status e erro sanitizado. |
+| Snapshot da Base | `source_snapshots` | PK `id`; FK `project_id`; hash, tamanho, storage temporário e resultado da análise estática. |
+| Plano de Infraestrutura | `infrastructure_plans` | PK `id`; FK única `alternative_id`; documento e versões imutáveis usados pelo gerador. |
+| Geração de Artefato | `artifact_generations` | PK `id`; FKs para plano e snapshot opcional; tipo, status e relatório de validação. |
+| Artefato de Projeto | `generated_artifacts` | PK `id`; FK única `generation_id`; hash, tamanho, chave de storage e expiração. |
+| Instalação GitHub | `github_installations` | PK `id`; FK `owner_id`; identificador externo, conta, permissões e estado, sem tokens persistidos. |
+| Conexão de Repositório | `repository_connections` | PK `id`; FKs para projeto e instalação; repositório, branch padrão e estado da conexão. |
+| Proposta de Mudança | `repository_deliveries` | PK `id`; FKs para geração e conexão; SHAs, branch, pull request e estado da entrega. |
+| Estado OAuth GitHub | `github_oauth_states` | Hash do estado, proprietário, expiração e consumo único; acesso exclusivo da API. |
+| Entrega de Webhook GitHub | `github_webhook_deliveries` | ID externo único, evento, estado técnico e erro sanitizado para deduplicação. |
 
 ### 10.2 Modelo relacional resumido
 
 ```text
 auth.users 1 ── 1 profiles
 profiles 1 ── N projects
+projects 1 ── N source_snapshots
+architecture_alternatives 1 ── 0..1 infrastructure_plans
+infrastructure_plans 1 ── N artifact_generations
+source_snapshots 0..1 ── N artifact_generations
+artifact_generations 1 ── 0..1 generated_artifacts
+profiles 1 ── N github_installations
+profiles 1 ── N github_oauth_states
+github_installations 1 ── N repository_connections
+projects 1 ── 0..1 repository_connections
+repository_connections 1 ── N source_snapshots
+artifact_generations 1 ── 0..1 repository_deliveries
 projects 1 ── N demand_profiles
 demand_profiles 1 ── N recommendations
 recommendations 1 ── N architecture_alternatives
@@ -360,7 +412,7 @@ recommendations 1 ── N recommendation_attempts
 
 ### 10.4 Camada de persistência
 
-Os casos de uso dependem destas portas, independentemente do SDK adotado:
+Os casos de uso dependem destas portas, independentemente do ORM adotado:
 
 ```ts
 interface ProjectRepository {
@@ -380,7 +432,7 @@ interface RecommendationRepository {
 }
 ```
 
-O adaptador Supabase/PostgreSQL converte linhas `snake_case` em objetos do domínio, controla transações por função SQL/RPC quando uma única transação atravessar várias tabelas e traduz erros de constraint para erros da aplicação. Consultas da interface não devem acessar tabelas sensíveis diretamente sem políticas RLS equivalentes às regras dos casos de uso.
+O adaptador de persistência utiliza Prisma ORM sobre o PostgreSQL do Supabase. Os modelos Prisma mapeiam as tabelas `snake_case`, enquanto os repositórios convertem os registros para objetos do domínio, controlam as transações e traduzem erros de constraint para erros da aplicação. A configuração, os comandos e as garantias adicionais da migration estão documentados em [Prisma no infrAI](prisma.md). Consultas da interface não devem acessar tabelas sensíveis diretamente sem políticas RLS equivalentes às regras dos casos de uso.
 
 ## 11. Planejamento de integração
 
@@ -392,6 +444,7 @@ O adaptador Supabase/PostgreSQL converte linhas `snake_case` em objetos do domí
 | PostgreSQL/Supabase | SQL sobre TLS e migrations versionadas. | Transação, constraints, índices, backup e menor privilégio. |
 | API de LLM | HTTPS com JSON estruturado. | Timeout, limite de tokens, schema, allowlist de serviços, redaction e métricas de custo. |
 | Storage | Upload e URL assinada para relatório, se adotado. | MIME/type, expiração, tamanho e autorização. |
+| GitHub App | OAuth, REST API e webhooks. | Estado de uso único, tokens transitórios, permissões mínimas, assinatura e deduplicação. |
 
 ### 11.2 Ordem de integração incremental
 
@@ -588,95 +641,73 @@ O texto do LLM é não determinístico; portanto, os testes não devem exigir fr
 | Gravação parcial | Transação atômica e teste de falha intermediária. |
 | Deploy incompatível com o banco | Migrations expand/contract e rollback do artefato. |
 
-## 16. Evolução futura — implantação assistida com Terraform
+## 16. Geração de código e Terraform
 
-### 16.1 Limite desta evolução
+### 16.1 Limite do MVP
 
-Terraform faz parte do roadmap do produto, mas **não integra os requisitos, casos de uso, diagramas, cronograma, testes ou critérios de aceite do MVP atual**. Nesta entrega, o infrAI termina na Recomendação e na Estimativa de Custo. Ele não solicita credenciais cloud, não mantém estado Terraform e não executa `plan`, `apply` ou `destroy`.
+Terraform integra o MVP como **artefato gerado e validado**, não como executor de infraestrutura. O infrAI não solicita credenciais cloud, não mantém state e não executa `terraform plan` conectado, `apply` ou `destroy`.
 
-A evolução futura acrescentará uma capacidade separada denominada **Implantação Assistida**. Uma recomendação concluída poderá originar uma implantação, mas não será implantada automaticamente nem mudará de significado.
+As duas jornadas — ideia sem código e base existente — convergem para um Plano de Infraestrutura estruturado. A recomendação, a estimativa e os arquivos Terraform devem sempre derivar desse mesmo plano versionado.
 
-### 16.2 Fluxo futuro proposto
+### 16.2 Fluxo de geração
 
 ```text
-Recomendação aprovada pelo usuário
-  → seleção de módulos Terraform revisados
-  → geração de configuração e variáveis
-  → terraform fmt e terraform validate
-  → análise estática e de segurança
-  → terraform plan
-  → apresentação de inclusões, alterações, exclusões e custos
-  → aprovação explícita do usuário
-  → terraform apply do plano aprovado
-  → registro de estado, outputs, recursos e auditoria
+Ideia sem código ──→ Better-T-Stack ───────┐
+                                            ├─→ Plano de Infraestrutura
+Base existente ────→ análise estática ─────┘
+                                                → gerador Terraform
+                                                → fmt + init sem backend + validate
+                                                → pull request ou ZIP + manifesto + relatório
 ```
 
-O LLM poderá sugerir parâmetros estruturados, mas não produzirá código arbitrário para execução. A geração será baseada em módulos internos aprovados, providers com versões fixadas e uma lista permitida de recursos.
+O LLM sugere uma saída estruturada com identificadores permitidos, mas não escreve arquivos no workspace final. A geração usa adaptadores e templates versionados, providers com restrições de versão e uma lista permitida de recursos.
 
-### 16.3 Arquitetura futura
-
-A aplicação web continuará responsável por autenticação, seleção da recomendação e aprovação. A execução do Terraform ocorrerá em um runner isolado ou serviço especializado, e não dentro do processo Next.js. A arquitetura futura deverá adicionar:
+### 16.3 Componentes
 
 | Componente | Responsabilidade |
 |---|---|
-| Cloud Connection | Representar o vínculo autorizado com uma conta, assinatura ou projeto cloud. |
+| Source Inspector | Validar e resumir a Base de Código Existente sem executar scripts. |
+| Better-T-Stack Adapter | Planejar e gerar scaffolds compatíveis por contrato estruturado. |
+| Infrastructure Plan Validator | Garantir que serviços, parâmetros e relações pertencem ao catálogo permitido. |
 | Terraform Module Catalog | Manter módulos aprovados e versionados por provedor e padrão arquitetural. |
-| Terraform Generator | Converter a alternativa e seus parâmetros em configuração conhecida. |
-| Deployment Orchestrator | Criar e acompanhar execuções assíncronas de `plan` e `apply`. |
-| Plan Analyzer | Transformar o plano em resumo seguro de criações, alterações e exclusões. |
-| Approval Service | Registrar usuário, instante e hash do plano explicitamente autorizado. |
-| Remote State Backend | Proteger o estado, controlar acesso e bloquear execuções concorrentes. |
-| Deployment Audit | Registrar eventos, resultados e identificadores externos sem armazenar secrets. |
+| Terraform Generator | Converter o Plano de Infraestrutura em configuração conhecida. |
+| Terraform Validator | Executar `fmt`, inicialização sem backend e `validate` com saída estruturada. |
+| Artifact Packager | Produzir ZIP, manifesto de versões e relatório das decisões. |
+| GitHub Adapter | Resolver refs em SHAs, baixar archives temporários e publicar branch e pull request. |
 
-### 16.4 Integração futura com provedores
+### 16.4 Segurança da geração
 
-A conexão com AWS, Azure e Google Cloud utilizará identidade federada e credenciais temporárias de menor privilégio. Um procedimento de bootstrap executado pelo proprietário da conta criará a relação de confiança e os papéis necessários. O infrAI armazenará somente identificadores externos, como conta, assinatura, projeto e role; chaves permanentes não deverão ser armazenadas.
+- arquivos compactados terão limites de tamanho, quantidade, extensão e profundidade;
+- caminhos absolutos, travessia de diretórios e links simbólicos inseguros serão rejeitados;
+- dependências e scripts da base enviada não serão instalados nem executados;
+- secrets conhecidos serão filtrados antes da composição do contexto da LLM;
+- cada geração usará workspace temporário e isolado;
+- nenhum state, credencial ou variável secreta será incluído no artefato;
+- falha de validação impedirá o artefato de alcançar status concluído.
+- installation tokens do GitHub serão emitidos sob demanda e nunca persistidos;
+- a branch de entrega sempre partirá do SHA analisado e nunca será atualizada com force push;
+- webhooks terão assinatura e identificador de entrega validados antes do processamento.
 
-Papéis de `plan` e `apply` deverão ser separados sempre que o provedor permitir. Permissões serão limitadas por ambiente e projeto, evitando acesso administrativo global. Cada combinação de projeto, ambiente e provedor terá workspace e estado independentes.
+### 16.5 Modelo necessário
 
-### 16.5 Segurança e operação
-
-- nenhuma configuração sugerida pelo LLM será executada diretamente;
-- toda execução utilizará runner descartável e isolado;
-- o state permanecerá em backend remoto criptografado e nunca será versionado no Git;
-- o plano aprovado será o mesmo aplicado, identificado por hash e execução;
-- arquivos de plano e outputs sensíveis não serão gravados nos logs da aplicação;
-- somente uma execução poderá alterar determinado workspace por vez;
-- `terraform destroy` permanecerá desabilitado na primeira versão;
-- planos com exclusões exigirão aprovação reforçada;
-- limites de custo e quantidade de recursos deverão ser verificados antes do `apply`;
-- falha parcial não causará rollback destrutivo automático: será gerado um plano corretivo.
-
-### 16.6 Modelo futuro
-
-As entidades abaixo ficam reservadas para a fase posterior e não devem ser adicionadas ao banco do MVP antes que os requisitos de implantação sejam aprovados:
+O modelo persistente deve evoluir para representar a origem e os artefatos sem confundir geração com implantação:
 
 ```text
-CloudConnection
-TerraformWorkspace
-TerraformConfiguration
-Deployment
+Project.origin: GREENFIELD | EXISTING_CODEBASE
+SourceSnapshot
 InfrastructurePlan
-DeploymentApproval
-TerraformRun
-ProvisionedResource
+ArtifactGeneration
+GeneratedArtifact
 ```
 
-Os estados iniciais previstos para `Deployment` são `DRAFT`, `PLANNING`, `PLAN_FAILED`, `AWAITING_APPROVAL`, `APPLYING`, `SUCCEEDED` e `APPLY_FAILED`. Terraform não fornece rollback universal; por isso, falhas após criação parcial devem manter o state e gerar nova execução corretiva.
+`SourceSnapshot` guarda metadados e referência temporária ao arquivo recebido; `InfrastructurePlan` preserva a entrada estruturada do gerador; `ArtifactGeneration` registra versões e validações; `GeneratedArtifact` representa o download e sua expiração. Entidades de credencial, state e deployment continuam fora do MVP.
 
-### 16.7 Critérios para iniciar essa fase
+### 16.6 Evolução futura — implantação assistida
 
-A implantação assistida somente deverá entrar no escopo quando:
+Depois que a geração estiver estável, uma capacidade separada poderá conectar uma conta cloud, executar `terraform plan`, exibir alterações e exigir aprovação explícita antes de `apply`. Essa fase exigirá identidade federada, credenciais temporárias, runner isolado, estado remoto, bloqueio de concorrência, auditoria e controles reforçados para operações destrutivas.
 
-1. o MVP de recomendação estiver validado com usuários;
-2. o catálogo e o Cost Engine apresentarem resultados estáveis;
-3. existir ao menos um conjunto de módulos Terraform revisados para um único provedor;
-4. autenticação federada e credenciais temporárias estiverem definidas;
-5. estado remoto, auditoria e isolamento do runner estiverem disponíveis;
-6. os riscos financeiros e destrutivos possuírem controles e testes próprios.
-
-A primeira implementação deverá atender apenas um provedor e um conjunto reduzido de arquiteturas. Suporte a múltiplas clouds será incremental após a validação do fluxo completo.
+A primeira geração do MVP deve atender somente um provedor e um conjunto reduzido de arquiteturas. Suporte a múltiplas clouds e implantação será incremental após a validação do fluxo completo.
 
 ## 17. Conclusão
 
-A modelagem proposta mantém o MVP tecnicamente simples, mas estabelece limites verificáveis. UML documenta atores, estrutura, fluxo, interação, componentes, estados e implantação. Requisitos e histórias são rastreados até testes. A persistência preserva snapshots e preços aplicados, enquanto a arquitetura isola o comportamento probabilístico do LLM das regras determinísticas de custo, autorização e integridade. O plano de integração, implantação e configuração completa o ciclo necessário para evoluir o infrAI de especificação acadêmica para sistema implantável e testável. Terraform fica registrado como evolução futura de Implantação Assistida, sem ampliar nem comprometer a entrega do MVP de recomendação.
+A modelagem proposta mantém limites verificáveis entre recomendação, geração e provisionamento. A persistência preserva snapshots, preços e planos aplicados, enquanto a arquitetura isola o comportamento probabilístico do LLM das regras determinísticas de custo, autorização e geração. Terraform é um artefato central do MVP; qualquer execução conectada permanece como evolução futura de Implantação Assistida.

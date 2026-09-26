@@ -1,0 +1,26 @@
+/// Tabela externa, criada e mantida pelo Supabase Auth.
+/// Apenas a chave primária é declarada porque é tudo que o domínio referencia.
+model AuthUser {
+  id      String   @id @db.Uuid
+  profile Profile?
+
+  @@map("users")
+  @@schema("auth")
+}
+
+model Profile {
+  /// O identificador é recebido do Supabase Auth e não possui valor default.
+  id        String   @id @db.Uuid
+  email     String   @unique @db.VarChar(320)
+  name      String   @db.VarChar(120)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  authUser            AuthUser             @relation(fields: [id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  projects            Project[]
+  githubInstallations GitHubInstallation[]
+  githubOAuthStates   GitHubOAuthState[]
+
+  @@map("profiles")
+  @@schema("public")
+}

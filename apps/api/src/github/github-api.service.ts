@@ -1,0 +1,141 @@
+import {
+  BadGatewayException,
+  Injectable,
+  UnauthorizedException,
+} from "@nestjs/common";
+import { createPrivateKey } from "node:crypto";
+import { SignJWT } from "jose";
+import { GitHubConfig } from "./github.config.js";
+import type {
+  GitHubInstallation,
+  GitHubOAuthToken,
+  GitHubRepository,
+} from "./github.types.js";
+
+@Injectable()
+export class GitHubApiService {
+  constructor(private readonly config: GitHubConfig) {}
+
+  buildInstallationUrl(state: string): string {
+    const slug = this.config.require("GITHUB_APP_SLUG");
+    const url = new URL(`https://github.com/apps/${slug}/installations/new`);
+    url.searchParams.set("state", state);
+    return url.toString();
+  }
+
+  async exchangeOAuthCode(code: string): Promise<GitHubOAuthToken> {
+    const response = await fetch("https://github.com/login/oauth/access_token", {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        client_id: this.config.require("GITHUB_CLIENT_ID"),
+        client_secret: this.config.require("GITHUB_CLIENT_SECRET"),
+        code,
+      }),
+    });
+
+    if (!response.ok) {
+      throw new BadGatewayException("GitHub rejected the OAuth code exchange");
+    }
+
+    const token = (await response.json()) as Partial<GitHubOAuthToken> & {
+      error?: string;
+    };
+
+    if (token.error || !token.access_token) {
+      throw new UnauthorizedException("GitHub OAuth code is invalid or expired");
+    }
+
+    return token as GitHubOAuthToken;
+  }
+
+  async assertUserCanAccessInstallation(
+    userAccessToken: string,
+    installationId: number,
+  ): Promise<void> {
+    await this.githubRequest(
+      `/user/installations/${installationId}/repositories?per_page=1`,
+      userAccessToken,
+    );
+  }
+
+  async getInstallation(installationId: number): Promise<GitHubInstallation> {
+    return this.githubRequest<GitHubInstallation>(
+      `/app/installations/${installationId}`,
+      await this.createAppJwt(),
+    );
+  }
+
+  async listRepositories(installationId: number): Promise<GitHubRepository[]> {
+    const accessToken = await this.createInstallationToken(installationId);
+    const repositories: GitHubRepository[] = [];
+
+    for (let page = 1; page <= 10; page += 1) {
+      const result = await this.githubRequest<{
+        repositories: GitHubRepository[];
+      }>(`/installation/repositories?per_page=100&page=${page}`, accessToken);
+      repositories.push(...result.repositories);
+      if (result.repositories.length < 100) break;
+    }
+
+    return repositories;
+  }
+
+  private async createInstallationToken(installationId: number): Promise<string> {
+    const result = await this.githubRequest<{ token: string }>(
+      `/app/installations/${installationId}/access_tokens`,
+      await this.createAppJwt(),
+      { method: "POST" },
+    );
+    return result.token;
+  }
+
+  private async createAppJwt(): Promise<string> {
+    const appId = this.config.require("GITHUB_APP_ID");
+    const encodedPrivateKey = this.config.require("GITHUB_APP_PRIVATE_KEY_BASE64");
+    const privateKeyPem = Buffer.from(encodedPrivateKey, "base64").toString("utf8");
+
+    let privateKey: ReturnType<typeof createPrivateKey>;
+    try {
+      privateKey = createPrivateKey(privateKeyPem);
+    } catch {
+      throw new BadGatewayException("GitHub App private key is invalid");
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    return new SignJWT()
+      .setProtectedHeader({ alg: "RS256" })
+      .setIssuedAt(now - 30)
+      .setExpirationTime(now + 9 * 60)
+      .setIssuer(appId)
+      .sign(privateKey);
+  }
+
+  private async githubRequest<T>(
+    path: string,
+    token: string,
+    init: RequestInit = {},
+  ): Promise<T> {
+    const response = await fetch(`https://api.github.com${path}`, {
+      ...init,
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${token}`,
+        "X-GitHub-Api-Version": this.config.apiVersion,
+        "User-Agent": "infrai-api",
+        ...init.headers,
+      },
+    });
+
+    if (!response.ok) {
+      throw new BadGatewayException(
+        `GitHub API request failed with status ${response.status}`,
+      );
+    }
+
+    return (await response.json()) as T;
+  }
+}

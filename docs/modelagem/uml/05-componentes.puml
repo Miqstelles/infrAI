@@ -5,14 +5,18 @@ skinparam shadowing false
 
 actor Usuario
 
-package "Aplicação Next.js" {
+package "Frontend Next.js" {
   [Interface Web] as Web
+}
+
+package "API NestJS" {
   [API / Camada de Aplicação] as API
   [Recommendation Engine] as Rec
   [Cost Engine] as Cost
   [Exportador de Relatórios] as Export
   [Adaptador de Persistência] as Persistence
   [Adaptador de LLM] as LlmAdapter
+  [Integração GitHub App] as GitHubAdapter
 }
 
 cloud "Supabase" {
@@ -23,6 +27,10 @@ cloud "Supabase" {
 
 cloud "Provedor de IA" {
   [API de LLM] as LLM
+}
+
+cloud "GitHub" {
+  [OAuth / REST / Webhooks] as GitHub
 }
 
 Usuario --> Web
@@ -38,4 +46,6 @@ Export --> Persistence
 Export --> Storage : arquivo opcional
 Persistence --> DB : SQL/TLS
 LlmAdapter --> LLM : HTTPS/JSON estruturado
+API --> GitHubAdapter
+GitHubAdapter --> GitHub : HTTPS/JSON + webhook
 @enduml

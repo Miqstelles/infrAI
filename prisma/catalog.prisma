@@ -1,0 +1,70 @@
+enum ServiceCategory {
+  COMPUTACAO
+  BANCO_DE_DADOS
+  ARMAZENAMENTO
+  REDE
+  OBSERVABILIDADE
+  HOSPEDAGEM
+
+  @@map("service_category")
+  @@schema("public")
+}
+
+model CloudProvider {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String   @db.VarChar(120)
+  slug      String   @unique @db.VarChar(80)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  services CloudService[]
+
+  @@map("cloud_providers")
+  @@schema("public")
+}
+
+model CloudService {
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  providerId  String          @map("provider_id") @db.Uuid
+  name        String          @db.VarChar(160)
+  slug        String          @db.VarChar(100)
+  category    ServiceCategory
+  description String          @db.Text
+  useCases    Json            @map("use_cases") @db.JsonB
+  limitations Json            @db.JsonB
+  active      Boolean         @default(true)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  provider            CloudProvider        @relation(fields: [providerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  prices              ServicePrice[]
+  infrastructureItems InfrastructureItem[]
+
+  @@unique([providerId, slug])
+  @@index([category, active])
+  @@map("cloud_services")
+  @@schema("public")
+}
+
+model ServicePrice {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  cloudServiceId String    @map("cloud_service_id") @db.Uuid
+  region         String    @db.VarChar(80)
+  currency       String    @db.Char(3)
+  billingUnit    String    @map("billing_unit") @db.VarChar(80)
+  unitPrice      Decimal   @map("unit_price") @db.Decimal(19, 8)
+  validFrom      DateTime  @map("valid_from") @db.Date
+  validTo        DateTime? @map("valid_to") @db.Date
+  collectedAt    DateTime  @map("collected_at") @db.Timestamptz(6)
+  sourceUrl      String    @map("source_url") @db.Text
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  cloudService        CloudService         @relation(fields: [cloudServiceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  infrastructureItems InfrastructureItem[]
+
+  @@unique([cloudServiceId, region, currency, billingUnit, validFrom])
+  @@index([cloudServiceId, region, validFrom, validTo])
+  @@map("service_prices")
+  @@schema("public")
+}

@@ -95,7 +95,7 @@ Ferramentas candidatas nesta fase incluem GitHub Spec Kit, Kiro, ChatGPT, Claude
 
 ## **5. Fase de arquitetura de software** 
 
-Para o escopo atual do projeto, será utilizada uma arquitetura modular com Next.js e Supabase. Não há justificativa técnica para introduzir microserviços no MVP, pois isso aumentaria a complexidade operacional sem benefício proporcional ao problema acadêmico. A aplicação será organizada de forma que a camada de recomendação, o cálculo de custos e a persistência permaneçam claramente separados. 
+Para o escopo atual do projeto, será utilizado um frontend Next.js e uma API NestJS no mesmo workspace pnpm, apoiados por Supabase/PostgreSQL. A API continuará como monólito modular; não há justificativa técnica para introduzir microserviços ou Nx no MVP, pois isso aumentaria a complexidade operacional sem benefício proporcional ao problema acadêmico. A aplicação será organizada de forma que integração GitHub, recomendação, cálculo de custos e persistência permaneçam claramente separados.
 
 
 

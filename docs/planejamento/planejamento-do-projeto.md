@@ -32,7 +32,7 @@ Hortolândia – SP 2026
 
 ## **1.4 Resumo do Projeto:** 
 
-Escolher a infraestrutura de nuvem adequada tornou-se um problema real para desenvolvedores e pequenas equipes: apenas a AWS oferece mais de 200 serviços, e a combinação incorreta de recursos resulta em custos inesperados, baixo desempenho e retrabalho. Segundo o relatório Flexera 2026 State of the Cloud, cerca de 29% dos gastos em nuvem são desperdiçados, e 85% das organizações apontam o gerenciamento de custos como seu principal desafio. O infrAI propõe uma aplicação web na qual o usuário descreve o produto que deseja desenvolver e a stack tecnológica que pretende utilizar; a partir dessas informações, coletadas por meio de um formulário guiado, o sistema gera uma recomendação de infraestrutura personalizada, indicando serviços, provedores, arquitetura sugerida e estimativa de custos, ajudando o usuário a tomar decisões de infraestrutura de forma consciente antes de provisionar qualquer recurso. 
+Escolher e codificar a infraestrutura de nuvem adequada tornou-se um problema real para desenvolvedores e pequenas equipes: apenas a AWS oferece mais de 200 serviços, e a combinação incorreta de recursos resulta em custos inesperados, baixo desempenho e retrabalho. Segundo o relatório Flexera 2026 State of the Cloud, cerca de 29% dos gastos em nuvem são desperdiçados, e 85% das organizações apontam o gerenciamento de custos como seu principal desafio. O infrAI atende dois pontos de partida: o usuário pode descrever uma ideia sem código para receber um novo projeto gerado com Better-T-Stack, ou fornecer uma base existente para análise estática. Nos dois casos, o sistema recomenda a arquitetura, estima custos e entrega um pacote com código Terraform validado, sem provisionar recursos automaticamente.
 
 # **2. Tema, Problema e Pesquisa** 
 
@@ -56,7 +56,7 @@ Do ponto de vista acadêmico, o projeto integra conceitos centrais do curso de A
 
 # **4. Objetivos** 
 
-**4.1 Objetivo Geral:** desenvolver uma aplicação web que, a partir da descrição do produto e da stack tecnológica informadas pelo usuário, gere uma recomendação personalizada de infraestrutura em nuvem, contemplando serviços sugeridos, arquitetura e estimativa de custos. 
+**4.1 Objetivo Geral:** desenvolver uma aplicação web que transforme a descrição de um produto ou uma base de código existente em uma recomendação personalizada de infraestrutura, uma estimativa de custos e um artefato baixável com código Terraform validado.
 
 ## **4.2 Objetivos Específicos:** 
 
@@ -67,6 +67,12 @@ Do ponto de vista acadêmico, o projeto integra conceitos centrais do curso de A
 - Desenvolver a interface web com formulário guiado de entrada e painel de visualização da infraestrutura recomendada. 
 
 - Integrar um modelo de inteligência artificial generativa para interpretar as respostas do usuário e compor a recomendação de infraestrutura com justificativas. 
+
+- Gerar projetos TypeScript compatíveis por meio da API programática do Better-T-Stack e incorporar a infraestrutura recomendada.
+
+- Analisar estaticamente bases existentes, sem executar código enviado, e devolvê-las com uma pasta Terraform e relatório das alterações.
+
+- Formatar e validar a configuração Terraform antes de disponibilizar o artefato, sem executar `terraform apply`.
 
 - Realizar testes funcionais e de usabilidade, validando as recomendações geradas em cenários reais de uso. 
 
@@ -84,9 +90,19 @@ Do ponto de vista acadêmico, o projeto integra conceitos centrais do curso de A
 
 - Exportação da recomendação em formato legível (PDF ou link compartilhável). 
 
+- Geração de uma nova base de aplicação com Better-T-Stack para usuários que começam sem código.
+
+- Recebimento de uma cópia compactada de base existente para análise estática.
+
+- Integração por GitHub App para selecionar repositório e branch sem envio manual de ZIP.
+
+- Entrega do Terraform em branch isolada e pull request para revisão, mantendo ZIP como alternativa.
+
+- Geração e download de pacote Terraform coerente com a recomendação e a estimativa.
+
 ## **Exclui:** 
 
-- Provisionamento automático da infraestrutura recomendada (a ferramenta recomenda, mas não cria recursos nos provedores). 
+- Provisionamento automático da infraestrutura recomendada: o sistema gera o código, mas não executa `terraform apply` nem solicita credenciais cloud.
 
 - Monitoramento de recursos em produção e otimização de infraestruturas já existentes. 
 
@@ -96,9 +112,7 @@ Do ponto de vista acadêmico, o projeto integra conceitos centrais do curso de A
 
 ## **Evolução futura planejada:** 
 
-Após a validação do MVP, o infrAI poderá incorporar implantação assistida com Terraform. Nessa evolução, uma alternativa recomendada poderá ser convertida em módulos de infraestrutura como código previamente revisados. O fluxo deverá executar validação e `terraform plan`, apresentar ao usuário os recursos que serão criados, alterados ou removidos e exigir aprovação explícita antes de qualquer `terraform apply`. 
-
-Essa capacidade não integra o escopo nem os critérios de aceite do MVP atual. A fase futura deverá tratar separadamente autenticação federada com os provedores de nuvem, credenciais temporárias, isolamento da execução, estado remoto, bloqueio de concorrência, auditoria e proteção especial para operações destrutivas. 
+O código Terraform integra o MVP como artefato baixável. Após essa geração ser validada, o infrAI poderá incorporar **implantação assistida**: conexão federada com provedores, `terraform plan` conectado, apresentação das mudanças, aprovação explícita e aplicação em runner isolado. Essa evolução deverá tratar separadamente credenciais temporárias, estado remoto, bloqueio de concorrência, auditoria e proteção especial para operações destrutivas.
 
 # **6. Cronograma de Execução** 
 
@@ -160,11 +174,11 @@ O cronograma inicial considera o período entre a entrega parcial (agosto/2026) 
 
 **Hardware:** notebooks/computadores pessoais dos integrantes para desenvolvimento e testes. 
 
-**Software e ferramentas:** Visual Studio Code (editor de código); Git e GitHub (versionamento e colaboração); Figma (prototipação de telas); Next.js com TypeScript (framework web para frontend e backend); Tailwind CSS (estilização); Supabase (banco de dados PostgreSQL, autenticação e APIs); API de modelo de linguagem (ex.: Anthropic Claude) para geração das recomendações; Better-T-Stack (Stack Builder e CLI para geração de modelos iniciais de projetos TypeScript compatíveis com a stack recomendada); Vercel (hospedagem da aplicação).
+**Software e ferramentas:** Visual Studio Code (editor de código); Git e GitHub (versionamento e colaboração); GitHub App (acesso seletivo a repositórios e entrega por pull request); Figma (prototipação de telas); Next.js com TypeScript (frontend); NestJS com TypeScript (API); workspace pnpm; Prisma ORM; Supabase (PostgreSQL e autenticação); API de modelo de linguagem para geração das recomendações estruturadas; API programática do Better-T-Stack para scaffolds TypeScript; Terraform CLI para formatação e validação; Vercel para o frontend e plataforma Node.js ainda a selecionar para a API.
 
-O Better-T-Stack será uma ferramenta complementar, e não um componente obrigatório de execução do infrAI. Quando houver compatibilidade, a recomendação poderá indicar uma configuração ou comando de scaffold para tecnologias como Next.js, PostgreSQL e Supabase. Como NestJS não é atualmente uma opção de backend oferecida pela ferramenta, projetos que utilizem NestJS dependerão de criação ou integração manual dessa camada.
+O Better-T-Stack será o gerador de aplicação da jornada sem código, chamado por contrato estruturado e somente para combinações compatíveis. Ele não gera o Terraform: após o scaffold, o infrAI acrescenta seu próprio pacote de infraestrutura. Como NestJS não consta atualmente entre os backends suportados, essa combinação não será prometida pela jornada automatizada enquanto não houver um adaptador próprio.
 
-**Ambientes:** ambiente de desenvolvimento local, ambiente de homologação/produção na Vercel e ambiente acadêmico (Moodle IFSP) para entregas. 
+**Ambientes:** ambiente de desenvolvimento local, frontend de homologação/produção na Vercel, API NestJS em plataforma Node.js com HTTPS, Supabase gerenciado e ambiente acadêmico (Moodle IFSP) para entregas.
 
 **Recursos financeiros:** o projeto utilizará prioritariamente camadas gratuitas (Supabase Free, Vercel Hobby, créditos de API); eventual custo com API de IA será rateado entre os integrantes. 
 

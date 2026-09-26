@@ -9,6 +9,8 @@ actor "Usuário" as User
 actor "Administrador\ndo catálogo" as Admin
 actor "Provedor de identidade\n(Supabase Auth)" as Auth
 actor "API de LLM" as LLM
+actor "Better-T-Stack" as BTS
+actor "GitHub" as GitHub
 
 rectangle "infrAI" {
   usecase "UC01\nCadastrar-se" as UC01
@@ -20,9 +22,16 @@ rectangle "infrAI" {
   usecase "UC07\nConsultar histórico" as UC07
   usecase "UC08\nExportar ou compartilhar\nrelatório" as UC08
   usecase "UC09\nManter catálogo\nde nuvem" as UC09
+  usecase "UC10\nGerar projeto\nnovo" as UC10
+  usecase "UC11\nAdicionar infra a\ncódigo existente" as UC11
+  usecase "UC12\nConectar repositório\nGitHub" as UC12
+  usecase "UC13\nAbrir proposta\nde mudança" as UC13
   usecase "Validar dados" as Validate
   usecase "Consultar catálogo" as Catalog
   usecase "Calcular estimativa\nde custo" as Cost
+  usecase "Analisar base\nsem executar código" as Inspect
+  usecase "Gerar e validar\nTerraform" as Terraform
+  usecase "Empacotar artefato" as Package
 }
 
 Visitor --> UC01
@@ -33,6 +42,10 @@ User --> UC05
 User --> UC06
 User --> UC07
 User --> UC08
+User --> UC10
+User --> UC11
+User --> UC12
+User --> UC13
 Admin --> UC09
 
 UC01 --> Auth
@@ -43,4 +56,16 @@ UC05 .> Catalog : <<include>>
 UC05 .> Cost : <<include>>
 UC06 .> UC05 : <<extend>>
 UC08 .> UC07 : <<extend>>
+UC10 --> BTS
+UC10 .> UC05 : <<include>>
+UC10 .> Terraform : <<include>>
+UC10 .> Package : <<include>>
+UC11 .> Inspect : <<include>>
+UC11 .> UC05 : <<include>>
+UC11 .> Terraform : <<include>>
+UC11 .> Package : <<include>>
+UC11 .> UC12 : <<include>>
+UC12 --> GitHub
+UC13 --> GitHub
+UC13 .> Terraform : <<include>>
 @enduml

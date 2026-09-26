@@ -10,6 +10,13 @@ Este diretório reúne os documentos acadêmicos e técnicos do projeto.
 ## Modelagem e arquitetura
 
 - [Modelagem, arquitetura, integração e testes](modelagem/modelagem-e-arquitetura.md)
+- [Prisma: configuração, migrations e regras de integridade](modelagem/prisma.md)
+- [Arquitetura de geração de projetos e Terraform](terraform/arquitetura-de-geracao.md)
+- [ADR 0001: Terraform como artefato central](adr/0001-terraform-como-artefato-central.md)
+- [ADR 0002: GitHub App e entrega por pull request](adr/0002-github-app-e-entrega-por-pull-request.md)
+- [ADR 0003: API NestJS separada do frontend](adr/0003-api-nestjs-separada-do-frontend.md)
+- [Configuração do GitHub App](github/configuracao-do-github-app.md)
+- [Deploy da API NestJS no Railway](deploy/railway-api.md)
 - [PDF consolidado dos diagramas UML](modelagem/diagramas-uml.pdf)
 - [Fontes PlantUML e SVGs](modelagem/uml)
 

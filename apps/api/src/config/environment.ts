@@ -1,0 +1,59 @@
+const DEFAULT_API_PORT = 3001;
+
+function assertUrl(value: string, name: string): void {
+  try {
+    new URL(value);
+  } catch {
+    throw new Error(`${name} must be a valid absolute URL`);
+  }
+}
+
+export function validateEnvironment(
+  environment: Record<string, unknown>,
+): Record<string, unknown> {
+  const port = Number(
+    environment.PORT ?? environment.API_PORT ?? DEFAULT_API_PORT,
+  );
+
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw new Error("PORT or API_PORT must be an integer between 1 and 65535");
+  }
+
+  const railwayPublicDomain =
+    typeof environment.RAILWAY_PUBLIC_DOMAIN === "string"
+      ? environment.RAILWAY_PUBLIC_DOMAIN.trim()
+      : "";
+  const apiPublicUrl =
+    typeof environment.API_PUBLIC_URL === "string" &&
+    environment.API_PUBLIC_URL.trim()
+      ? environment.API_PUBLIC_URL
+      : railwayPublicDomain
+        ? `https://${railwayPublicDomain}`
+        : `http://localhost:${port}`;
+
+  const urlNames = ["API_PUBLIC_URL", "WEB_APP_URL", "SUPABASE_URL"] as const;
+  for (const name of urlNames) {
+    const value = environment[name];
+    if (typeof value === "string" && value.trim()) {
+      assertUrl(value, name);
+    }
+  }
+
+  return {
+    ...environment,
+    API_PORT: port,
+    API_PUBLIC_URL: apiPublicUrl,
+    WEB_APP_URL:
+      typeof environment.WEB_APP_URL === "string"
+        ? environment.WEB_APP_URL
+        : "http://localhost:3000",
+    SUPABASE_JWT_AUDIENCE:
+      typeof environment.SUPABASE_JWT_AUDIENCE === "string"
+        ? environment.SUPABASE_JWT_AUDIENCE
+        : "authenticated",
+    GITHUB_API_VERSION:
+      typeof environment.GITHUB_API_VERSION === "string"
+        ? environment.GITHUB_API_VERSION
+        : "2026-03-10",
+  };
+}

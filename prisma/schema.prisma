@@ -1,0 +1,22 @@
+generator seedClient {
+  provider            = "prisma-client"
+  output              = "./generated/client"
+  importFileExtension = "ts"
+}
+
+generator webClient {
+  provider            = "prisma-client"
+  output              = "../apps/web/src/generated/prisma"
+  importFileExtension = "ts"
+}
+
+generator apiClient {
+  provider            = "prisma-client"
+  output              = "../apps/api/src/generated/prisma"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+  schemas  = ["auth", "public"]
+}

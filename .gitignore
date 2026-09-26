@@ -1,0 +1,21 @@
+node_modules/
+.env
+.env.local
+.env.*.local
+
+# Prisma Clients are generated from the versioned schema.
+prisma/generated/
+apps/web/src/generated/prisma/
+apps/api/src/generated/prisma/
+
+# Test and build output
+coverage/
+.next/
+apps/web/next-env.d.ts
+dist/
+*.tsbuildinfo
+
+# Local editor and OS files
+.DS_Store
+.idea/
+.vscode/
