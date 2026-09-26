@@ -2,6 +2,8 @@ import "reflect-metadata";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
+import { ValidationPipe } from "@nestjs/common";
+import { GitHubCallbackQueryDto } from "../dist/github/dto/github-callback-query.dto.js";
 import { GitHubApiService, GitHubRequestError } from "../dist/github/github-api.service.js";
 import { GitHubIntegrationService } from "../dist/github/github-integration.service.js";
 import { GitHubController } from "../dist/github/github.controller.js";
@@ -18,6 +20,48 @@ const config = {
   require: (name) => ({ GITHUB_APP_ID: "123", GITHUB_CLIENT_ID: "test-client", GITHUB_APP_PRIVATE_KEY_BASE64: Buffer.from(privateKey).toString("base64") })[name],
   apiVersion: "2026-03-10",
 };
+
+function validateCallback(query) {
+  const pipe = new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true });
+  return pipe.transform(query, { type: "query", metatype: GitHubCallbackQueryDto });
+}
+
+test("strict callback validation accepts GitHub's OAuth issuer", async () => {
+  const query = await validateCallback({ code: "oauth-code", state: "state", iss: "https://github.com/login/oauth", installation_id: "202", setup_action: "install" });
+  assert.equal(query.iss, "https://github.com/login/oauth");
+  assert.equal(query.installation_id, 202);
+});
+
+test("callback without issuer or installation ID remains compatible with reconnection", async () => {
+  const query = await validateCallback({ code: "oauth-code", state: "state" });
+  assert.equal(query.code, "oauth-code");
+  assert.equal(query.iss, undefined);
+  assert.equal(query.installation_id, undefined);
+});
+
+test("callback rejects another issuer and repeated issuer parameters", async () => {
+  for (const iss of ["https://example.com", "https://github.com/login/oauth.attacker.test", ["https://github.com/login/oauth"]]) {
+    await assert.rejects(validateCallback({ code: "oauth-code", state: "state", iss }), (error) => {
+      assert.equal(error.getStatus(), 400);
+      assert.ok(error.getResponse().message.some((message) => message.startsWith("iss ")));
+      return true;
+    });
+  }
+});
+
+test("callback still rejects unknown properties", async () => {
+  await assert.rejects(validateCallback({ code: "oauth-code", state: "state", unexpected: "value" }), (error) => {
+    assert.deepEqual(error.getResponse().message, ["property unexpected should not exist"]);
+    return true;
+  });
+});
+
+test("callback still requires the OAuth state", async () => {
+  await assert.rejects(validateCallback({ code: "oauth-code", iss: "https://github.com/login/oauth" }), (error) => {
+    assert.ok(error.getResponse().message.includes("state must be a string"));
+    return true;
+  });
+});
 
 test("missing installation token returns a reconnection error, not an empty repository list", async (t) => {
   t.mock.method(globalThis, "fetch", async () => new Response("{}", { status: 404 }));

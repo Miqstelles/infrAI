@@ -8,6 +8,11 @@ export class GitHubCallbackQueryDto {
   @IsString()
   state!: string;
 
+  // OAuth issuer supplied by GitHub (RFC 9207). Older callbacks may omit it.
+  @IsOptional()
+  @IsIn(["https://github.com/login/oauth"])
+  iss?: string;
+
   @Transform(({ value }: { value: unknown }) => Number(value))
   @IsOptional()
   @IsInt()
