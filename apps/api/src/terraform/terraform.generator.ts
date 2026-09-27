@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { createHash } from "node:crypto";
 import { GlmProvider, type LlmMessage } from "../agent/glm.provider.js";
 import { redact } from "../agent/agent.contracts.js";
 import { sourcePriority } from "../source/source-policy.js";
@@ -9,7 +10,10 @@ import {
   parseGenerationResponse,
 } from "./generation-response.js";
 import type { DynamicArchitecture } from "./architecture.contracts.js";
-import { ALLOWED_HCL_FUNCTIONS } from "./function-policy.js";
+import {
+  ALLOWED_HCL_FUNCTIONS,
+  blockedFunctionNames,
+} from "./function-policy.js";
 import { errorFields, logEvent } from "../observability/logging.js";
 
 @Injectable()
@@ -70,6 +74,7 @@ Use referências entre os recursos aprovados. Para infraestrutura externa, IDs/A
 Blocos de topo permitidos: resource, variable, locals, output. Proibidos: terraform, provider, module, data, import, removed, check, ephemeral, provisioner, connection, dynamic.
 Proibidos: user_data/scripts, credenciais, senhas literais, secret_string, arquivos locais, funções file/templatefile/pathexpand/fileset e funções de provider. Use jsonencode para políticas IAM e container_definitions. Nunca inclua segredos em variáveis default ou outputs.
 Funções permitidas pela política HCL (lista completa): ${ALLOWED_HCL_FUNCTIONS.join(", ")}. Toda função fora desta lista será rejeitada, mesmo que exista no Terraform. Reescreva com funções permitidas ou use uma variável de entrada obrigatória, sem default sensível, preservando os recursos aprovados.
+Prefira nomes estáveis derivados das entradas; evite timestamp/plantimestamp/uuid em nomes de recursos. Não use templatestring: templates dinâmicos podem ocultar acesso ao filesystem. Os aliases core:: dos built-ins permitidos são aceitos.
 Priorize buckets e bancos privados, criptografia, TLS e menor privilégio IAM. Exposição pública apenas se necessária e aprovada no propósito do recurso.
 Consulte o schema fornecido, respeitando required/optional e blocos aninhados. Não declare atributos computed-only.
 Não invente preços nem declare que tudo foi lido ou auditado. Se faltar configuração operacional, declare variáveis descritivas obrigatórias.
@@ -94,14 +99,10 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
         },
       ];
       let usage = 0;
-      for (let attempt = 1; attempt <= 3; attempt++) {
+      const rejectedOutputs = new Set<string>();
+      for (let attempt = 1; ; attempt++) {
         logEvent("info", "terraform.attempt_started", { attempt });
         signal.throwIfAborted();
-        if (
-          Buffer.byteLength(JSON.stringify(messages)) + usage + 16000 >
-          220000
-        )
-          throw new GenerationError("GENERATION_BUDGET_EXHAUSTED");
         await progress(attempt === 1 ? "GENERATING" : "REPAIRING");
         const result = await this.provider.complete(messages, signal, [], {
           maxOutput: 16000,
@@ -139,27 +140,41 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
             },
           };
         } catch (error) {
-          logEvent("warn", "terraform.attempt_failed", {
+          // No attempt/token quota: continue meaningful repairs. An identical
+          // rejected artifact is not a correction and must not loop indefinitely.
+          const fingerprint = createHash("sha256")
+            .update(result.message.content ?? "")
+            .update(error instanceof GenerationError ? error.code : "runtime")
+            .digest("hex");
+          const repeated = rejectedOutputs.has(fingerprint);
+          rejectedOutputs.add(fingerprint);
+          const retryable =
+            error instanceof GenerationError &&
+            canRepairGeneration(error) &&
+            !repeated &&
+            !signal.aborted;
+          logEvent(retryable ? "warn" : "error", "terraform.attempt_failed", {
             ...errorFields(error),
             attempt,
             functionName:
               error instanceof GenerationError
-                ? error.repairHint?.match(
-                    /^Função bloqueada: ([a-zA-Z0-9_:]{1,160})\./,
-                  )?.[1]
+                ? blockedFunctionNames(error.repairHint)[0]
                 : undefined,
-            retryable:
-              error instanceof GenerationError &&
-              canRepairGeneration(error) &&
-              attempt < 3 &&
-              !signal.aborted,
+            retryable,
           });
+          if (error instanceof GenerationError) {
+            for (const functionName of blockedFunctionNames(error.repairHint))
+              logEvent(
+                retryable ? "warn" : "error",
+                "terraform.function_rejected",
+                { code: error.code, attempt, functionName, retryable },
+              );
+          }
           if (signal.aborted) throw error;
           if (!(error instanceof GenerationError))
             throw new GenerationError("VALIDATION_RUNTIME_FAILED");
           const code = error.code.split(":")[0]!;
-          if (attempt === 3 || !canRepairGeneration(error))
-            throw new GenerationError(code);
+          if (!retryable) throw new GenerationError(code);
           // Replace the previous output instead of growing conversation without bound.
           messages.splice(
             2,
@@ -172,7 +187,6 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
           );
         }
       }
-      throw new GenerationError("GENERATION_FAILED");
     });
   }
 }

@@ -37,6 +37,10 @@ Exemplo ilustrativo de rejeição recuperável:
 
 Um erro intermediário não significa necessariamente falha final: consulte o evento final do job. `terraform.publish_started/completed/failed` cobre a publicação solicitada pelo usuário; registrar um log nunca cria PR ou provisiona recursos.
 
+Na geração Terraform, `terraform.attempt_failed` é `warn` enquanto há reparo e `error` na falha final. `terraform.function_rejected` registra cada função bloqueada separadamente, com `jobId`, `attempt`, `functionName` e `retryable`, também em `error` quando terminal. Assim `LOG_LEVEL=error` não esconde a função da falha final. Nunca são registrados seus argumentos ou código HCL.
+
+Se não aparecerem logs novos, confirme que clicou **Gerar infra**. Reabrir a tela ou **Atualizar estado** apenas consulta `/latest` e pode mostrar uma falha anterior, sem iniciar processamento. Após redeploy da API, é necessário gerar novamente: logs novos não reconstroem diagnósticos de jobs antigos. Filtre por `terraform.function_rejected` ou `job.failed` nos Deploy Logs do serviço da API; `LOG_LEVEL=info` permite acompanhar também as tentativas recuperáveis.
+
 Para rejeições de argumentos do consultor, procure `agent.tool_input_invalid`: registra `tool`, `field`, `validationRule`, `attempt` e `retryable`. Por exemplo, `resources.0.dependsOn.0` com `unknown_dependency` identifica uma referência a recurso não declarado, sem registrar o nome recebido. O evento final do turno informa se a correção funcionou. `TOOL_UNAVAILABLE` distingue falhas internas de erros corrigíveis na entrada da ferramenta.
 
 ## Cobertura e limites

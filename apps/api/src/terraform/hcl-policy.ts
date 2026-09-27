@@ -4,7 +4,10 @@ import type { ArtifactFile } from "./aws-template.js";
 import type { DynamicArchitecture } from "./architecture.contracts.js";
 import { GenerationError } from "./dynamic-files.js";
 import { dependencyRepairHint } from "./dependency-diagnostic.js";
-import { functionRepairHint, isAllowedHclFunction } from "./function-policy.js";
+import {
+  functionsRepairHint,
+  isAllowedHclFunction,
+} from "./function-policy.js";
 
 const require = createRequire(import.meta.url);
 let language: Promise<Language> | undefined;
@@ -66,9 +69,14 @@ export async function checkHclPolicy(
     architecture.resources.map((r) => [`${r.type}.${r.name}`, r]),
   );
   const actual = new Map<string, number>();
+  // Collect distinct failures across the whole artifact, not one per paid retry.
+  const blockedFunctions = new Map<
+    string,
+    { name: string; fileIndex: number; line: number }
+  >();
   try {
     parser.setLanguage(await loadLanguage());
-    for (const file of files) {
+    for (const [fileIndex, file] of files.entries()) {
       if (knownSecret.test(file.content)) fail("KNOWN_SECRET_NOT_ALLOWED");
       let tree: Tree | null;
       try {
@@ -87,13 +95,12 @@ export async function checkHclPolicy(
           if (node.isMissing || node.isError) fail("HCL_PARSE_ERROR");
           if (node.type === "function_call") {
             const name = child(node, "identifier")?.text ?? "";
-            if (!isAllowedHclFunction(name))
-              throw new GenerationError(
-                name.includes("::")
-                  ? "PROVIDER_FUNCTION_NOT_ALLOWED"
-                  : "FUNCTION_NOT_ALLOWED",
-                functionRepairHint(name),
-              );
+            if (!isAllowedHclFunction(name) && !blockedFunctions.has(name))
+              blockedFunctions.set(name, {
+                name,
+                fileIndex,
+                line: node.startPosition.row + 1,
+              });
           }
           if (
             node.type === "block" &&
@@ -217,6 +224,15 @@ export async function checkHclPolicy(
       } finally {
         tree.delete();
       }
+    }
+    if (blockedFunctions.size) {
+      const failures = [...blockedFunctions.values()];
+      throw new GenerationError(
+        failures.some(({ name }) => name.startsWith("provider::"))
+          ? "PROVIDER_FUNCTION_NOT_ALLOWED"
+          : "FUNCTION_NOT_ALLOWED",
+        functionsRepairHint(failures),
+      );
     }
     if (actual.size !== approved.size) fail("APPROVED_RESOURCE_MISSING");
     return { valid: true as const, resources: Object.fromEntries(actual) };

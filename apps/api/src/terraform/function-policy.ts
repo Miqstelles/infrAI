@@ -1,22 +1,80 @@
 // Single source for the prompt and the AST gate. Changes require a security review.
-// Preserve the existing allowlist; an unknown function is never implicitly permitted.
+// Permit documented built-ins without filesystem access or dynamic template evaluation.
+// Unknown/provider functions remain denied. Terraform validates arity/types.
 export const ALLOWED_HCL_FUNCTIONS: readonly string[] = Object.freeze(
-  `abs ceil floor min max pow log signum parseint chomp format formatlist indent join lower upper replace split strrev substr title trim trimprefix trimsuffix trimspace coalesce coalescelist compact concat contains distinct element flatten index keys length lookup matchkeys merge one range reverse setintersection setproduct setsubtract setunion slice sort sum tolist tomap toset transpose values zipmap alltrue anytrue jsonencode jsondecode base64encode base64decode urlencode cidrhost cidrnetmask cidrsubnet cidrsubnets can try tostring tonumber tobool nonsensitive sensitive regex regexall list set map object tuple optional`.split(
-    " ",
-  ),
+  [
+    // Numeric, strings, collections.
+    "abs ceil floor min max pow log signum parseint",
+    "chomp endswith format formatlist indent join lower upper replace split startswith strcontains strrev substr title trim trimprefix trimsuffix trimspace regex regexall",
+    "alltrue anytrue chunklist coalesce coalescelist compact concat contains distinct element flatten index keys length lookup matchkeys merge one range reverse setintersection setproduct setsubtract setunion slice sort sum transpose values zipmap",
+    // Encoding, deterministic hashes/UUIDs, dates and networks. No file* variants.
+    "jsonencode jsondecode yamlencode yamldecode csvdecode base64encode base64decode base64gzip textencodebase64 textdecodebase64 urlencode",
+    "md5 sha1 sha256 sha512 base64sha256 base64sha512 uuidv5",
+    "formatdate timeadd timecmp",
+    // Valid built-ins with unstable results: avoid these for stable resource names.
+    "uuid timestamp plantimestamp",
+    "cidrhost cidrnetmask cidrsubnet cidrsubnets",
+    "can try tostring tonumber tobool tolist tomap toset nonsensitive sensitive issensitive ephemeralasnull",
+    // These two operate on path strings without accessing the filesystem.
+    "basename dirname",
+    // HCL parses variable type constraints as function calls too.
+    "list set map object tuple optional",
+  ].flatMap((group) => group.split(" ")),
 );
 const allowed = new Set(ALLOWED_HCL_FUNCTIONS);
+const typeConstructors = new Set([
+  "list",
+  "set",
+  "map",
+  "object",
+  "tuple",
+  "optional",
+]);
 
 export function isAllowedHclFunction(name: string) {
+  // Terraform 1.14 also exposes built-ins under core::. Never normalize other
+  // namespaces or HCL's type-constraint constructors into executable functions.
+  if (name.startsWith("core::")) {
+    const builtin = name.slice("core::".length);
+    return allowed.has(builtin) && !typeConstructors.has(builtin);
+  }
   return allowed.has(name);
 }
 
-export function functionRepairHint(name: string) {
+function safeFunctionName(name: string) {
   // The identifier only, never its arguments, source expression or file path.
-  const safeName =
-    name.length <= 160 &&
+  return name.length <= 160 &&
     /^[a-zA-Z_][a-zA-Z0-9_]*(?:::[a-zA-Z_][a-zA-Z0-9_]*){0,2}$/.test(name)
-      ? name
-      : "[identificador omitido]";
-  return `Função bloqueada: ${safeName}. Use apenas estas funções: ${ALLOWED_HCL_FUNCTIONS.join(", ")}. Reescreva a expressão usando funções permitidas ou uma variável de entrada obrigatória, sem default sensível. Não leia arquivos locais, não use funções de provider e não adicione recursos fora da proposta aprovada. Retorne o conjunto completo de arquivos corrigidos. Argumentos da função omitidos por segurança.`;
+    ? name
+    : "[identificador omitido]";
+}
+function repairInstructions() {
+  return `Use apenas estas funções: ${ALLOWED_HCL_FUNCTIONS.join(", ")}. Reescreva a expressão usando funções permitidas ou uma variável de entrada obrigatória, sem default sensível. Não leia arquivos locais, não use funções de provider e não adicione recursos fora da proposta aprovada. Retorne o conjunto completo de arquivos corrigidos. Argumentos da função omitidos por segurança.`;
+}
+export function functionRepairHint(name: string) {
+  return `Função bloqueada: ${safeFunctionName(name)}. ${repairInstructions()}`;
+}
+
+export function functionsRepairHint(
+  failures: readonly { name: string; fileIndex: number; line: number }[],
+) {
+  // Bound diagnostics without ever copying expressions, arguments or paths.
+  const selected = failures.slice(0, 32);
+  const details = selected.map(({ name, fileIndex, line }) => {
+    return `Função bloqueada: ${safeFunctionName(name)}. Localização: files[${fileIndex}], linha ${line}.`;
+  });
+  const omitted = failures.length - selected.length;
+  return `${details.join("\n")}\n${omitted ? `${omitted} outros identificadores omitidos; revise todas as chamadas.\n` : ""}Corrija todas as funções listadas nesta resposta, não apenas a primeira. ${repairInstructions()}`;
+}
+
+/** Only identifiers generated by our diagnostic formatter, never source values. */
+export function blockedFunctionNames(hint: string | undefined) {
+  return [
+    ...(hint ?? "").matchAll(
+      /^Função bloqueada: ([a-zA-Z_][a-zA-Z0-9_]*(?:::[a-zA-Z_][a-zA-Z0-9_]*){0,2})\./gm,
+    ),
+  ]
+    .map((match) => match[1]!)
+    .filter((name) => name.length <= 160)
+    .slice(0, 32);
 }

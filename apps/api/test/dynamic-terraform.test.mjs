@@ -15,6 +15,8 @@ import {
 import {
   ALLOWED_HCL_FUNCTIONS,
   functionRepairHint,
+  functionsRepairHint,
+  blockedFunctionNames,
 } from "../dist/terraform/function-policy.js";
 import {
   GenerationError,
@@ -53,6 +55,102 @@ const generationInput = {
   files: [],
 };
 
+test("should report all blocked functions across files in one repair with safe locations", async () => {
+  // Arrange: more distinct failures than the former three-attempt ceiling.
+  const target = new DynamicValidator();
+  const blocked = ["file", "filebase64", "fileset", "templatefile"];
+  const input = [
+    ...files,
+    ...blocked.map((name, index) => ({
+      path: `infra/terraform/extra_${index}.tf`,
+      content: `locals {\n value_${index} = ${name}("secret-argument-never-copy")\n}`,
+    })),
+  ];
+  // Act / Assert
+  await assert.rejects(
+    target.policy(input, architecture, new AbortController().signal),
+    (error) => {
+      assert.equal(error.code, "FUNCTION_NOT_ALLOWED");
+      assert.deepEqual(blockedFunctionNames(error.repairHint), blocked);
+      assert.match(error.repairHint, /files\[2\], linha 2/);
+      assert.match(error.repairHint, /files\[5\], linha 2/);
+      assert.doesNotMatch(
+        error.repairHint,
+        /secret-argument-never-copy|extra_0/,
+      );
+      assert.ok(Buffer.byteLength(error.repairHint) <= MAX_POLICY_HINT_BYTES);
+      return true;
+    },
+  );
+});
+
+test("should bound aggregate function diagnostics below the subprocess output limit", () => {
+  // Arrange
+  const target = functionsRepairHint;
+  const failures = Array.from({ length: 100 }, (_, index) => ({
+    name: `unknown_${String(index).padStart(3, "0")}_${"x".repeat(148)}`,
+    fileIndex: 23,
+    line: 60000,
+  }));
+  // Act
+  const hint = target(failures);
+  // Assert
+  assert.equal(blockedFunctionNames(hint).length, 32);
+  assert.match(hint, /68 outros identificadores omitidos/);
+  assert.ok(Buffer.byteLength(hint) <= MAX_POLICY_HINT_BYTES);
+});
+
+test("should continue distinct repairs beyond three attempts without a cumulative token quota", async (t) => {
+  // Arrange
+  let attempt = 0;
+  const target = new TerraformGenerator(
+    {
+      complete: t.mock.fn(async () => {
+        attempt++;
+        return {
+          usage: { prompt_tokens: 200000, completion_tokens: 20000 },
+          message: {
+            role: "assistant",
+            content: JSON.stringify({
+              files:
+                attempt < 6
+                  ? [
+                      files[0],
+                      {
+                        ...files[1],
+                        content: `resource "aws_lb" "app" { name = file("invalid-${attempt}") }`,
+                      },
+                    ]
+                  : files,
+            }),
+          },
+        };
+      }),
+    },
+    {
+      workspace: (_signal, work) =>
+        work({
+          schemas: async () => ({}),
+          validate: async (generated, approved) => {
+            await checkHclPolicy(generated, approved);
+            return { files: generated, validation: { valid: true } };
+          },
+        }),
+    },
+  );
+  // Act
+  const result = await target.generate(
+    generationInput,
+    new AbortController().signal,
+    async () => {},
+  );
+  // Assert
+  assert.equal(result.validation.attempts, 6);
+  assert.equal(result.validation.modelUsageTokens, 1320000);
+  assert.equal(result.validation.valid, true);
+  assert.equal(attempt, 6);
+});
+
 test("should accept the shared function allowlist in the AST gate without evaluation", async () => {
   // Arrange: empty arguments intentionally test syntax/policy only, not Terraform semantics.
   const target = new DynamicValidator();
@@ -74,7 +172,7 @@ for (const [name, code] of [
   ["pathexpand", "FUNCTION_NOT_ALLOWED"],
   ["filebase64", "FUNCTION_NOT_ALLOWED"],
   ["fileexists", "FUNCTION_NOT_ALLOWED"],
-  ["yamlencode", "FUNCTION_NOT_ALLOWED"],
+  ["templatestring", "FUNCTION_NOT_ALLOWED"],
   ["not_a_function", "FUNCTION_NOT_ALLOWED"],
   ["provider::aws::arn_parse", "PROVIDER_FUNCTION_NOT_ALLOWED"],
 ]) {
@@ -203,7 +301,7 @@ test("should send the shared allowlist before generation and function diagnostic
   assert.deepEqual(mockValidate.mock.calls[1].arguments[1], architecture);
 });
 
-test("should stop after three function rejections without publishing or exposing hints", async (t) => {
+test("should stop an identical rejected function artifact without publishing or exposing hints", async (t) => {
   // Arrange
   const { target, requests, mockProvider } = functionGenerationFixture(
     t,
@@ -222,9 +320,9 @@ test("should stop after three function rejections without publishing or exposing
       return true;
     },
   );
-  assert.equal(mockProvider.complete.mock.callCount(), 3);
-  assert.equal(requests[2].length, 4);
-  assert.match(requests[2][3].content, /Função bloqueada: file\./);
+  assert.equal(mockProvider.complete.mock.callCount(), 2);
+  assert.equal(requests[1].length, 4);
+  assert.match(requests[1][3].content, /Função bloqueada: file\./);
 });
 
 const dependencyArchitecture = {
@@ -378,7 +476,7 @@ for (const [repaired, assertOutcome] of [
     },
   ],
 ]) {
-  test(`should ${repaired ? "repair dependencies using parser diagnostics" : "stop dependency repairs after three attempts without persisting hints"}`, async (t) => {
+  test(`should ${repaired ? "repair dependencies using parser diagnostics" : "stop identical dependency repairs without persisting hints"}`, async (t) => {
     // Arrange
     const requests = [];
     const mockProvider = {
@@ -415,8 +513,8 @@ for (const [repaired, assertOutcome] of [
       async () => {},
     );
     await assertOutcome(promise);
-    assert.equal(mockProvider.complete.mock.callCount(), repaired ? 2 : 3);
-    assert.equal(mockValidate.mock.callCount(), repaired ? 2 : 3);
+    assert.equal(mockProvider.complete.mock.callCount(), 2);
+    assert.equal(mockValidate.mock.callCount(), 2);
     assert.match(requests[1][3].content, /Recurso: aws_ecs_cluster\.app\./);
     assert.match(
       requests[1][3].content,
@@ -1105,7 +1203,7 @@ test("should repair rejected model output with bounded calls and preserve approv
     /Custo não estimado/,
   );
 });
-test("should stop after three rejected generations and never publish", async (t) => {
+test("should stop repeated invalid JSON instead of retrying the identical response", async (t) => {
   const mockProvider = {
     complete: t.mock.fn(async () => ({
       usage: { prompt_tokens: 1, completion_tokens: 1 },
@@ -1130,7 +1228,7 @@ test("should stop after three rejected generations and never publish", async (t)
     ),
     { code: "INVALID_GENERATION_JSON" },
   );
-  assert.equal(mockProvider.complete.mock.callCount(), 3);
+  assert.equal(mockProvider.complete.mock.callCount(), 2);
 });
 test("should expose progress without leaking job inputs or unfinished files", async () => {
   const target = new TerraformService({
