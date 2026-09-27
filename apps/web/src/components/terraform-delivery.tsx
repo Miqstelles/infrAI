@@ -335,6 +335,8 @@ function generationError(code?: string | null) {
       "Houve uma falha interna ao verificar os arquivos. Confira os logs e o ambiente da API antes de tentar novamente. Código: VALIDATION_RUNTIME_FAILED.",
     VALIDATION_FAILED:
       "O Terraform encontrou erros nos arquivos que a IA não conseguiu corrigir. Tente gerar novamente; se persistir, peça uma revisão da arquitetura.",
+    DEPENDENCIES_NOT_APPROVED:
+      "As dependências entre os recursos gerados não correspondem à proposta aprovada, mesmo após as tentativas de correção. Tente gerar a infra novamente; se persistir, peça ao consultor para revisar as dependências da proposta. Código: DEPENDENCIES_NOT_APPROVED.",
     SOURCE_CHANGED:
       "A inspeção mudou ou expirou. Atualize a leitura do repositório.",
     CONNECTION_CHANGED: "A conexão com GitHub mudou. Faça uma nova inspeção.",

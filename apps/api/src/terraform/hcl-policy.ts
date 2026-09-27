@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import type { ArtifactFile } from "./aws-template.js";
 import type { DynamicArchitecture } from "./architecture.contracts.js";
 import { GenerationError } from "./dynamic-files.js";
+import { dependencyRepairHint } from "./dependency-diagnostic.js";
 
 const require = createRequire(import.meta.url);
 let language: Promise<Language> | undefined;
@@ -169,13 +170,26 @@ export async function checkHclPolicy(
               fail("RESOURCE_COUNT_NOT_APPROVED");
             const dependencyExpression = attrs.get("depends_on");
             const dependencies: string[] = [];
+            const rejectDependencies: (
+              actualDependencies: string[] | null,
+            ) => never = (actualDependencies) => {
+              throw new GenerationError(
+                "DEPENDENCIES_NOT_APPROVED",
+                dependencyRepairHint(
+                  address,
+                  resource.dependsOn,
+                  actualDependencies,
+                  new Set(approved.keys()),
+                ),
+              );
+            };
             if (dependencyExpression) {
               const parts = children(dependencyExpression);
               const tuple =
                 parts.length === 1 && parts[0]?.type === "collection_value"
                   ? child(parts[0], "tuple")
                   : undefined;
-              if (!tuple) fail("DEPENDENCIES_NOT_APPROVED");
+              if (!tuple) rejectDependencies(null);
               for (const expression of children(tuple).filter(
                 (item) => item.type === "expression",
               )) {
@@ -185,7 +199,7 @@ export async function checkHclPolicy(
                   traversal[0]?.type !== "variable_expr" ||
                   traversal[1]?.type !== "get_attr"
                 )
-                  fail("DEPENDENCIES_NOT_APPROVED");
+                  rejectDependencies(null);
                 dependencies.push(
                   `${child(traversal[0], "identifier")!.text}.${child(traversal[1], "identifier")!.text}`,
                 );
@@ -195,7 +209,7 @@ export async function checkHclPolicy(
               JSON.stringify(dependencies.sort()) !==
               JSON.stringify([...resource.dependsOn].sort())
             )
-              fail("DEPENDENCIES_NOT_APPROVED");
+              rejectDependencies(dependencies);
             actual.set(address, count);
           }
         }

@@ -8,6 +8,10 @@ import { TerraformGenerator } from "../dist/terraform/terraform.generator.js";
 import { TerraformService } from "../dist/terraform/terraform.service.js";
 import { parseGenerationResponse } from "../dist/terraform/generation-response.js";
 import {
+  dependencyRepairHint,
+  MAX_DEPENDENCY_HINT_BYTES,
+} from "../dist/terraform/dependency-diagnostic.js";
+import {
   GenerationError,
   generatedFilesSchema,
 } from "../dist/terraform/dynamic-files.js";
@@ -43,6 +47,210 @@ const generationInput = {
   report: {},
   files: [],
 };
+
+const dependencyArchitecture = {
+  provider: "aws",
+  resources: [
+    architecture.resources[0],
+    {
+      type: "aws_s3_bucket",
+      name: "files",
+      quantity: 1,
+      purpose: "Arquivos",
+      dependsOn: [],
+    },
+    {
+      type: "aws_ecs_cluster",
+      name: "app",
+      quantity: 1,
+      purpose: "Cluster",
+      dependsOn: ["aws_lb.app"],
+    },
+  ],
+};
+const dependencyFiles = (expression) => [
+  ...files,
+  {
+    path: "infra/terraform/s3.tf",
+    content: 'resource "aws_s3_bucket" "files" {}\n',
+  },
+  {
+    path: "infra/terraform/ecs.tf",
+    content: `resource "aws_ecs_cluster" "app" {\n${expression}\n}\n`,
+  },
+];
+
+for (const [name, expression, expectedHint] of [
+  ["missing dependency", "", /Dependências ausentes: aws_lb\.app\./],
+  [
+    "extra known dependency",
+    "depends_on = [aws_lb.app, aws_s3_bucket.files]",
+    /Dependências extras entre recursos conhecidos: aws_s3_bucket\.files\./,
+  ],
+  [
+    "duplicate dependency",
+    "depends_on = [aws_lb.app, aws_lb.app]",
+    /Referências conhecidas repetidas: aws_lb\.app\./,
+  ],
+  [
+    "unapproved address",
+    "depends_on = [aws_lb.app, aws_s3_bucket.sensitive_input]",
+    /Referências fora da proposta: 1/,
+  ],
+  ["string reference", 'depends_on = ["sensitive_input"]', /Formato inválido/],
+  ["attribute reference", "depends_on = [aws_lb.app.id]", /Formato inválido/],
+  ["indexed reference", "depends_on = [aws_lb.app[0]]", /Formato inválido/],
+  [
+    "variable expression",
+    "depends_on = var.sensitive_input",
+    /Formato inválido/,
+  ],
+]) {
+  test(`should transport a safe dependency repair hint for ${name}`, async () => {
+    // Arrange: exercise the real parser subprocess, without Terraform or network.
+    const target = new DynamicValidator();
+    // Act / Assert
+    await assert.rejects(
+      target.policy(
+        dependencyFiles(expression),
+        dependencyArchitecture,
+        new AbortController().signal,
+      ),
+      (error) => {
+        assert.ok(error instanceof GenerationError);
+        assert.equal(error.code, "DEPENDENCIES_NOT_APPROVED");
+        assert.equal(error.message, "DEPENDENCIES_NOT_APPROVED");
+        assert.match(error.repairHint, /Recurso: aws_ecs_cluster\.app\./);
+        assert.match(
+          error.repairHint,
+          /Use exatamente depends_on = \[aws_lb\.app\]/,
+        );
+        assert.match(error.repairHint, expectedHint);
+        assert.doesNotMatch(error.repairHint, /sensitive_input/);
+        assert.ok(
+          Buffer.byteLength(error.repairHint) <= MAX_DEPENDENCY_HINT_BYTES,
+        );
+        return true;
+      },
+    );
+  });
+}
+
+test("should instruct removal of dependencies when none are approved", async () => {
+  // Arrange
+  const target = new DynamicValidator();
+  // Act / Assert
+  await assert.rejects(
+    target.policy(
+      [
+        files[0],
+        {
+          ...files[1],
+          content:
+            'resource "aws_lb" "app" { depends_on = [aws_s3_bucket.sensitive_input] }',
+        },
+      ],
+      architecture,
+      new AbortController().signal,
+    ),
+    (error) => {
+      assert.equal(error.code, "DEPENDENCIES_NOT_APPROVED");
+      assert.match(error.repairHint, /Use exatamente depends_on = \[\]/);
+      assert.match(error.repairHint, /Referências fora da proposta: 1/);
+      assert.doesNotMatch(error.repairHint, /sensitive_input/);
+      return true;
+    },
+  );
+});
+
+test("should keep diagnostics bounded for the largest approved dependency lists", () => {
+  // Arrange
+  const target = dependencyRepairHint;
+  const addresses = Array.from(
+    { length: 60 },
+    (_, index) =>
+      `aws_${"x".repeat(100)}.a${String(index).padStart(2, "0")}${"z".repeat(61)}`,
+  );
+  const expected = addresses.slice(0, 30);
+  const actual = addresses.slice(30).flatMap((address) => [address, address]);
+  // Act
+  const hint = target(addresses[0], expected, actual, new Set(addresses));
+  // Assert
+  assert.ok(Buffer.byteLength(hint) <= MAX_DEPENDENCY_HINT_BYTES);
+  assert.match(hint, /lista resumida/);
+  assert.ok(hint.includes(`depends_on = [${expected.join(", ")}]`));
+});
+
+for (const [repaired, assertOutcome] of [
+  [
+    true,
+    async (promise) => {
+      const result = await promise;
+      assert.equal(result.validation.attempts, 2);
+      assert.equal(result.validation.valid, true);
+    },
+  ],
+  [
+    false,
+    async (promise) => {
+      await assert.rejects(promise, (error) => {
+        assert.equal(error.code, "DEPENDENCIES_NOT_APPROVED");
+        assert.equal(error.repairHint, undefined);
+        return true;
+      });
+    },
+  ],
+]) {
+  test(`should ${repaired ? "repair dependencies using parser diagnostics" : "stop dependency repairs after three attempts without persisting hints"}`, async (t) => {
+    // Arrange
+    const requests = [];
+    const mockProvider = {
+      complete: t.mock.fn(async (messages) => {
+        requests.push(structuredClone(messages));
+        return {
+          usage: { prompt_tokens: 1, completion_tokens: 1 },
+          message: {
+            role: "assistant",
+            content: JSON.stringify({
+              files: dependencyFiles(
+                repaired && requests.length > 1
+                  ? "depends_on = [aws_lb.app]"
+                  : "",
+              ),
+            }),
+          },
+        };
+      }),
+    };
+    const parser = new DynamicValidator();
+    const mockValidate = t.mock.fn(async (generated, approved) => {
+      await parser.policy(generated, approved, new AbortController().signal);
+      return { files: generated, validation: { valid: true } };
+    });
+    const target = new TerraformGenerator(mockProvider, {
+      workspace: (_signal, work) =>
+        work({ schemas: async () => ({}), validate: mockValidate }),
+    });
+    // Act / Assert
+    const promise = target.generate(
+      { ...generationInput, architecture: dependencyArchitecture },
+      new AbortController().signal,
+      async () => {},
+    );
+    await assertOutcome(promise);
+    assert.equal(mockProvider.complete.mock.callCount(), repaired ? 2 : 3);
+    assert.equal(mockValidate.mock.callCount(), repaired ? 2 : 3);
+    assert.match(requests[1][3].content, /Recurso: aws_ecs_cluster\.app\./);
+    assert.match(
+      requests[1][3].content,
+      /Dependências ausentes: aws_lb\.app\./,
+    );
+    assert.deepEqual(
+      mockValidate.mock.calls[1].arguments[1],
+      dependencyArchitecture,
+    );
+  });
+}
 
 test("should parse a JSON envelope without changing native HCL bytes", () => {
   // Arrange
