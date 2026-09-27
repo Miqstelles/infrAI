@@ -8,6 +8,7 @@ import {
 import { calculateQuote } from "./cost-calculator.js";
 import { AgentRepository } from "./agent.repository.js";
 import { ProjectsRepository } from "../projects/projects.repository.js";
+import { SourceRepository } from "../source/source.repository.js";
 export { calculateQuote, type Quote } from "./cost-calculator.js";
 
 @Injectable()
@@ -15,6 +16,7 @@ export class AgentTools {
   constructor(
     private readonly repository: AgentRepository,
     private readonly projects: ProjectsRepository,
+    private readonly sources: SourceRepository,
   ) {}
   project(ownerId: string, projectId: string) {
     return this.projects.context(ownerId, projectId);
@@ -29,6 +31,26 @@ export class AgentTools {
     signal.throwIfAborted();
     if (!Object.hasOwn(toolSchemas, name))
       throw new BadRequestException("Ferramenta não permitida.");
+    if (name === "buscar_codigo") {
+      const input = parseInput(toolSchemas.buscar_codigo, args);
+      return this.sources.search(
+        ownerId,
+        projectId,
+        input.query,
+        input.offset,
+        input.inspectionId,
+      );
+    }
+    if (name === "ler_arquivo") {
+      const input = parseInput(toolSchemas.ler_arquivo, args);
+      return this.sources.read(
+        ownerId,
+        projectId,
+        input.path,
+        input.offset,
+        input.inspectionId,
+      );
+    }
     return this.repository.readContext(async (reader) => {
       const project = await reader.project(ownerId, projectId);
       signal.throwIfAborted();

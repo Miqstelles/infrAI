@@ -4,7 +4,7 @@
 
 No consultor de um projeto de base existente, a seção **Terraform e GitHub** oferece três etapas:
 
-1. Autorizar e clicar **Ler código do GitHub**. A API lê a branch cadastrada, fixa um commit SHA e armazena uma inspeção parcial. O botão prepara uma mensagem para pedir análise AWS ao consultor; o usuário envia a mensagem após conferir os trechos.
+1. Autorizar e clicar **Ler código do GitHub**. A API enfileira uma [inspeção assíncrona](inspecao-assincrona.md), fixa um commit SHA e indexa os arquivos elegíveis. Ao concluir, prepara uma mensagem para pedir análise AWS ao consultor; o usuário envia após conferir cobertura e arquivos.
 2. Conversar com o GLM, revisar e **confirmar perfil e arquitetura**. Depois clicar **Gerar arquivos AWS**. O modelo escolhe serviços do catálogo; o Terraform é gerado por templates controlados, não por execução de código do modelo.
 3. Conferir todos os arquivos, marcar a aprovação e clicar **Aprovar arquivos e abrir PR**. É criado um PR em rascunho na branch `infrai/terraform-<generationId>`. Não há commit na branch principal, merge, apply ou deploy automático.
 
@@ -12,9 +12,9 @@ Suporte inicial escolhido: AWS EC2 (1–10 instâncias), RDS PostgreSQL (uma ins
 
 ## Limites importantes
 
-- Até 12 arquivos elegíveis, 64 KB por arquivo antes da leitura, 900 bytes de trecho filtrado por arquivo. Árvores truncadas ou acima de 20 mil entradas são rejeitadas. Não é uma auditoria integral da codebase.
+- Até 1.000 arquivos elegíveis, 256 KB por arquivo e 20 MB por inspeção, sem o corte antigo de 900 bytes. Árvores truncadas ou acima de 20 mil entradas são rejeitadas. Cobertura e lacunas são exibidas; indexação não equivale a auditoria integral da codebase.
 - Dependências de `package.json` são reduzidas aos nomes; scripts e URLs de registry não são enviados. `.env`, arquivos ocultos, credenciais, binários, symlinks, dependências vendorizadas e fixtures são excluídos. A filtragem é defensiva, não uma garantia de remoção de todo segredo; o usuário deve revisar os trechos.
-- A leitura autorizada fica disponível em `consultar_projeto`, inclusive em mensagens futuras enquanto o snapshot estiver válido. O GLM recebe trechos, não installation tokens nem acesso direto ao GitHub.
+- O resumo fica disponível em `consultar_projeto`; o GLM busca e lê arquivos por `buscar_codigo` e `ler_arquivo` enquanto a inspeção estiver válida. Não recebe installation tokens nem acesso direto ao GitHub.
 - Snapshot e artefato expiram logicamente em sete dias. Os registros não são automaticamente apagados: a rotina de expurgo continua pendente.
 - O Terraform exige variáveis explícitas de região, tamanho, rede e nomes. Não cria rede nem faz build/deploy da aplicação; não migra um banco existente. Serviços auxiliares podem acrescentar custos à estimativa do catálogo.
 - `terraform init -backend=false` e `terraform validate -json` são executados em diretório temporário isolado, somente com templates controlados. Nenhum arquivo do repositório é executado. A API não passa suas credenciais para esse processo; os arquivos temporários são removidos ao final. Uma validação por instância da API de cada vez.

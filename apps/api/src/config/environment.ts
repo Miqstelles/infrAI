@@ -14,6 +14,11 @@ export function validateEnvironment(
   const port = Number(
     environment.PORT ?? environment.API_PORT ?? DEFAULT_API_PORT,
   );
+  if (
+    environment.SOURCE_WORKER_ENABLED !== undefined &&
+    !["true", "false"].includes(String(environment.SOURCE_WORKER_ENABLED))
+  )
+    throw new Error("SOURCE_WORKER_ENABLED must be true or false");
 
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     throw new Error("PORT or API_PORT must be an integer between 1 and 65535");

@@ -161,6 +161,28 @@ export class ProjectsRepository {
           take: 1,
           select: { commitSha: true, inspectionReport: true },
         },
+        sourceInspections: {
+          where: {
+            expiresAt: { gt: new Date() },
+            connection: {
+              disconnectedAt: null,
+              installation: { ownerId, status: "ACTIVE" },
+            },
+          },
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          select: {
+            id: true,
+            status: true,
+            repository: true,
+            branch: true,
+            commitSha: true,
+            processedFiles: true,
+            totalFiles: true,
+            errorCode: true,
+            snapshot: { select: { commitSha: true, inspectionReport: true } },
+          },
+        },
       },
     });
     if (!project) throw new NotFoundException("Projeto não encontrado.");
@@ -170,7 +192,23 @@ export class ProjectsRepository {
       } | null;
       return report?.repository === project.repositoryConnection?.fullName;
     });
-    return project;
+    project.sourceInspections = project.sourceInspections.filter(
+      (inspection) =>
+        inspection.repository === project.repositoryConnection?.fullName &&
+        inspection.branch === project.repositoryConnection?.defaultBranch,
+    );
+    const latestInspection = project.sourceInspections[0];
+    if (latestInspection)
+      project.sourceSnapshots =
+        latestInspection.status === "CONCLUIDA" && latestInspection.snapshot
+          ? [latestInspection.snapshot]
+          : [];
+    return {
+      ...project,
+      sourceInspections: project.sourceInspections.map(
+        ({ snapshot, ...inspection }) => inspection,
+      ),
+    };
   }
 
   findOwned(ownerId: string, id: string) {

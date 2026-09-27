@@ -123,6 +123,7 @@ model RepositoryConnection {
   installation GitHubInstallation   @relation(fields: [installationId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   snapshots    SourceSnapshot[]
   deliveries   RepositoryDelivery[]
+  inspections  SourceInspection[]
 
   @@unique([installationId, githubRepositoryId], map: "repository_connections_active_repository_key", where: raw("(disconnected_at IS NULL)"))
   @@index([installationId, disconnectedAt])

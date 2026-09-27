@@ -174,7 +174,15 @@ test("should call inference endpoint with backend key and preserve tool reasonin
   assert.equal(actual.body.model, "glm-5.3-flash");
   assert.equal(actual.body.tool_choice, "auto");
   assert.equal(actual.body.reasoning_effort, "low");
-  assert.equal(actual.body.tools.length, 5);
+  assert.deepEqual(actual.body.tools.map((tool) => tool.function.name).sort(), [
+    "buscar_catalogo",
+    "buscar_codigo",
+    "consultar_projeto",
+    "encerrar_consulta",
+    "ler_arquivo",
+    "propor_plano",
+    "simular_custo",
+  ]);
   assert.equal(result.message.reasoning_content, "private transient reasoning");
 });
 for (const [status, code] of [

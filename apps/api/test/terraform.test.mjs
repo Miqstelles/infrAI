@@ -51,9 +51,9 @@ for (const path of [
   "secrets/package.json",
   "node_modules/package.json",
   "../package.json",
-  "src/test/app.controller.ts",
+  "fixtures/app.controller.ts",
   "terraform.tfstate",
-  ".github/workflows/deploy.yml",
+  ".github/secrets.json",
 ]) {
   test(`should not read sensitive or excluded source path ${path}`, () => {
     assert.equal(
@@ -77,7 +77,7 @@ test("should ignore symlinks and oversized source files", () => {
       path: "package.json",
       type: "blob",
       mode: "100644",
-      size: 64001,
+      size: 256001,
     }),
     false,
   );
@@ -155,27 +155,50 @@ test("should inspect a pinned commit without reading excluded files", async (t) 
       ),
     };
   });
-  const mockRepository = { save: t.mock.fn(async (data) => data) };
+  const stored = [];
+  const mockRepository = {
+    checkpoint: t.mock.fn(),
+    files: async () => stored,
+    storeFile: async (_id, _lease, file) => stored.push(file),
+    finish: t.mock.fn(async (_id, _lease, data) => data),
+  };
   const target = new SourceService(
     { connectedProject: async () => connection },
     { repositoryClient: async () => mockRequest },
     mockRepository,
   );
   // Act
-  const actual = await target.inspect("user", "project");
+  const actual = await target.process(
+    {
+      id,
+      projectId: "project",
+      project: { ownerId: "user" },
+      repositoryConnectionId: id,
+      repositoryId: 2n,
+      repository: "owner/repo",
+      branch: "main",
+      leaseId: "lease",
+      expiresAt: new Date(Date.now() + 86400000),
+    },
+    new AbortController().signal,
+  );
   // Assert
   assert.equal(actual.commitSha, sha);
-  assert.equal(actual.inspectionReport.files.length, 1);
-  assert.equal(actual.inspectionReport.files[0].path, "package.json");
+  assert.equal(actual.inspectionReport.coverage.indexedFiles, 1);
+  assert.equal(stored[0].path, "package.json");
   assert.equal(mockRequest.mock.callCount(), 4);
-  assert.equal(mockRepository.save.mock.callCount(), 1);
+  assert.equal(mockRepository.finish.mock.callCount(), 1);
 });
 test("should deny inspection before calling GitHub for an unowned project", async (t) => {
   const mockApi = { repositoryClient: t.mock.fn() };
   const target = new SourceService(
     { connectedProject: async () => null },
     mockApi,
-    {},
+    {
+      enqueue: async () => {
+        throw Object.assign(new Error("Not found"), { status: 404 });
+      },
+    },
   );
   await assert.rejects(target.inspect("outsider", "project"), { status: 404 });
   assert.equal(mockApi.repositoryClient.mock.callCount(), 0);

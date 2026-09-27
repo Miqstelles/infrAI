@@ -1,8 +1,4 @@
-import {
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { GitHubRepository } from "../github/github.repository.js";
 import { GitHubApiService } from "../github/github-api.service.js";
@@ -13,8 +9,24 @@ import {
   sourcePriority,
   SOURCE_LIMIT,
   SOURCE_VERSION,
+  SOURCE_TOTAL_BYTES,
+  SOURCE_FILE_BYTES,
   type TreeEntry,
 } from "./source-policy.js";
+
+type Manifest = {
+  entries: TreeEntry[];
+  treeFiles: number;
+  eligibleFiles: number;
+  excludedFiles: number;
+  deferredFiles: number;
+  hasExistingTerraform: boolean;
+};
+export class InspectionError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+  }
+}
 
 @Injectable()
 export class SourceService {
@@ -24,102 +36,233 @@ export class SourceService {
     private readonly repository: SourceRepository,
   ) {}
   async inspect(ownerId: string, projectId: string) {
-    const connection = await this.github.connectedProject(ownerId, projectId);
-    if (!connection)
-      throw new NotFoundException(
-        "Conecte um repositório ativo antes de analisar.",
+    return this.dto(await this.repository.enqueue(ownerId, projectId));
+  }
+  async status(ownerId: string, projectId: string, id?: string) {
+    const job = await this.repository.ownedJob(ownerId, projectId, id);
+    return job ? this.dto(job) : null;
+  }
+  private dto(
+    job: NonNullable<Awaited<ReturnType<SourceRepository["ownedJob"]>>>,
+  ) {
+    return {
+      id: job.id,
+      status: job.status,
+      repository: job.repository,
+      branch: job.branch,
+      commitSha: job.commitSha,
+      totalFiles: job.totalFiles,
+      processedFiles: job.processedFiles,
+      attempts: job.attempts,
+      errorCode: job.errorCode,
+      snapshotId: job.snapshotId,
+      expiresAt: job.expiresAt,
+    };
+  }
+
+  async process(
+    job: NonNullable<Awaited<ReturnType<SourceRepository["claim"]>>>,
+    signal: AbortSignal,
+  ) {
+    const ownerId = job.project.ownerId;
+    const ensureConnection = async () => {
+      const current = await this.github.connectedProject(
+        ownerId,
+        job.projectId,
       );
-    const signal = AbortSignal.timeout(60000);
+      if (
+        !current ||
+        current.id !== job.repositoryConnectionId ||
+        current.githubRepositoryId !== job.repositoryId ||
+        current.fullName !== job.repository ||
+        current.defaultBranch !== job.branch
+      )
+        throw new InspectionError("CONNECTION_CHANGED");
+      return current;
+    };
+    const connection = await ensureConnection();
     const request = await this.api.repositoryClient(
       Number(connection.installation.githubInstallationId),
-      Number(connection.githubRepositoryId),
+      Number(job.repositoryId),
       connection.ownerLogin,
       connection.name,
       false,
       signal,
     );
     const remote = await request<{ id: number }>("");
-    if (String(remote.id) !== String(connection.githubRepositoryId))
-      throw new ConflictException(
-        "O repositório mudou. Reconecte antes de analisar.",
+    if (String(remote.id) !== String(job.repositoryId))
+      throw new InspectionError("CONNECTION_CHANGED");
+    const leaseId = job.leaseId!;
+    let commitSha = job.commitSha;
+    let manifest = job.manifest as Manifest | null;
+    if (!manifest || !commitSha) {
+      const commit = await request<{
+        sha: string;
+        commit: { tree: { sha: string } };
+      }>(`/commits/${encodeURIComponent(job.branch)}`);
+      if (!/^[a-f0-9]{40}$/.test(commit.sha))
+        throw new InspectionError("INVALID_COMMIT");
+      const tree = await request<{ truncated: boolean; tree: TreeEntry[] }>(
+        `/git/trees/${commit.commit.tree.sha}?recursive=1`,
       );
-    const commit = await request<{
-      sha: string;
-      commit: { tree: { sha: string } };
-    }>(`/commits/${encodeURIComponent(connection.defaultBranch)}`);
-    if (!/^[a-f0-9]{40}$/.test(commit.sha))
-      throw new ConflictException("Commit inválido.");
-    const tree = await request<{ truncated: boolean; tree: TreeEntry[] }>(
-      `/git/trees/${commit.commit.tree.sha}?recursive=1`,
-    );
-    if (tree.truncated || tree.tree.length > 20000)
-      throw new ConflictException(
-        "Repositório grande demais para a inspeção limitada desta versão.",
+      if (tree.truncated || tree.tree.length > 20000)
+        throw new InspectionError("TREE_TOO_LARGE");
+      const candidates = tree.tree
+        .filter(eligibleSource)
+        .sort(
+          (a, b) =>
+            sourcePriority(a.path) - sourcePriority(b.path) ||
+            a.path.localeCompare(b.path),
+        );
+      let bytes = 0;
+      const entries: TreeEntry[] = [];
+      for (const entry of candidates) {
+        if (
+          entries.length >= SOURCE_LIMIT ||
+          bytes + entry.size! > SOURCE_TOTAL_BYTES
+        )
+          continue;
+        entries.push(entry);
+        bytes += entry.size!;
+      }
+      if (!entries.length) throw new InspectionError("NO_ELIGIBLE_FILES");
+      manifest = {
+        entries,
+        treeFiles: tree.tree.filter((entry) => entry.type === "blob").length,
+        eligibleFiles: candidates.length,
+        excludedFiles:
+          tree.tree.filter((entry) => entry.type === "blob").length -
+          candidates.length,
+        deferredFiles: candidates.length - entries.length,
+        hasExistingTerraform: tree.tree.some((entry) =>
+          /\.tf(?:\.json)?$/.test(entry.path),
+        ),
+      };
+      commitSha = commit.sha;
+      await this.repository.checkpoint(
+        job.id,
+        leaseId,
+        commitSha,
+        JSON.parse(JSON.stringify(manifest)),
+        entries.length,
       );
-    const candidates = tree.tree
-      .filter(eligibleSource)
-      .sort(
-        (a, b) =>
-          sourcePriority(a.path) - sourcePriority(b.path) ||
-          a.path.localeCompare(b.path),
-      );
-    const files: Array<{ path: string; content: string; truncated: boolean }> =
-      [];
-    for (const entry of candidates.slice(0, SOURCE_LIMIT)) {
+    }
+    const files = await this.repository.files(job.id);
+    const done = new Set(files.map((file) => file.path));
+    for (const entry of manifest.entries) {
       signal.throwIfAborted();
+      if (done.has(entry.path)) continue;
+      await ensureConnection();
       const blob = await request<{
         encoding: string;
         content: string;
         size: number;
       }>(`/git/blobs/${entry.sha}`);
-      if (blob.encoding !== "base64" || blob.size > 64000) continue;
-      const raw = Buffer.from(blob.content, "base64");
-      if (raw.length > 64000 || raw.includes(0)) continue;
-      const content = sanitizeSource(entry.path, raw.toString("utf8"));
-      files.push({
+      const raw =
+        blob.encoding === "base64" ? Buffer.from(blob.content, "base64") : null;
+      const skipped =
+        !raw ||
+        raw.length > SOURCE_FILE_BYTES ||
+        raw.includes(0) ||
+        raw.length > entry.size!;
+      const content = skipped
+        ? null
+        : sanitizeSource(entry.path, raw!.toString("utf8"));
+      await this.repository.storeFile(job.id, leaseId, {
         path: entry.path,
-        content: Buffer.from(content).subarray(0, 900).toString("utf8"),
-        truncated: Buffer.byteLength(content) > 900,
+        sha: entry.sha,
+        content,
+        sizeBytes: raw?.length ?? entry.size!,
+        skipped: !!skipped,
+        reason: skipped ? "BINARY_OR_SIZE" : null,
       });
     }
-    if (!files.length)
-      throw new ConflictException(
-        "Não encontrei arquivos compatíveis com a inspeção segura. Informe a stack no consultor.",
-      );
+    await ensureConnection();
+    const completed = await this.repository.files(job.id);
+    const readable = completed.filter(
+      (file) => !file.skipped && file.content !== null,
+    );
+    if (!readable.length) throw new InspectionError("NO_ELIGIBLE_FILES");
+    const signals: Record<string, { count: number; paths: string[] }> = {};
+    const patterns: Record<string, RegExp> = {
+      nextjs: /(?:from\s+["']next(?:\/|["'])|"next")/i,
+      firebase: /firebase|firestore/i,
+      postgres: /postgres|prisma|\bpg\b/i,
+      storage: /\bs3\b|storage|upload|multer/i,
+      queue: /bullmq|bull\b|rabbitmq|sqs|kafka/i,
+      cache: /redis|ioredis/i,
+      payments: /stripe|mercadopago|abacatepay|payment/i,
+      scheduledJobs: /cron|schedule|setInterval/i,
+      authentication: /auth|jwt|session/i,
+    };
+    const modules: Record<string, number> = Object.create(null);
+    for (const file of readable) {
+      const module =
+        file.path.split("/").slice(0, -1).slice(0, 2).join("/") || "raiz";
+      if (module.length <= 160) modules[module] = (modules[module] ?? 0) + 1;
+      for (const [name, pattern] of Object.entries(patterns))
+        if (pattern.test(file.content!)) {
+          const item = (signals[name] ??= { count: 0, paths: [] });
+          item.count++;
+          if (item.paths.length < 2 && file.path.length <= 200)
+            item.paths.push(file.path);
+        }
+    }
     const report = {
       version: SOURCE_VERSION,
-      repository: connection.fullName,
-      branch: connection.defaultBranch,
-      commitSha: commit.sha,
-      files,
-      candidateCount: candidates.length,
-      hasExistingTerraform: tree.tree.some((entry) =>
-        /\.tf(?:\.json)?$/.test(entry.path),
-      ),
+      repository: job.repository,
+      branch: job.branch,
+      commitSha,
+      coverage: {
+        treeFiles: manifest.treeFiles,
+        eligibleFiles: manifest.eligibleFiles,
+        indexedFiles: readable.length,
+        excludedFiles: manifest.excludedFiles,
+        deferredFiles: manifest.deferredFiles,
+        unreadableFiles: completed.length - readable.length,
+        completeEligible:
+          manifest.deferredFiles === 0 &&
+          readable.length === manifest.eligibleFiles,
+      },
+      modules: Object.entries(modules)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10),
+      signals,
+      files: [],
+      hasExistingTerraform: manifest.hasExistingTerraform,
       warnings: [
-        "Inspeção parcial e estática, não executa código. Segredos conhecidos são filtrados, mas a revisão humana continua necessária.",
-        "Carga, orçamento e requisitos operacionais não podem ser inferidos com certeza apenas do código.",
+        "Indexação estática, sem executar código. Sinais são hipóteses; use buscar_codigo e ler_arquivo para conferir as evidências e seguir imports.",
+        "Dependências vendorizadas, binários, arquivos sensíveis e extensões não suportadas são excluídos. Filtragem não garante remover todo segredo.",
+        "Indexação não significa que a IA leu todos os arquivos. Carga, custos e requisitos operacionais exigem confirmação.",
+        ...(manifest.deferredFiles
+          ? [
+              "Cobertura incompleta: limite de 1.000 arquivos ou 20 MB atingido.",
+            ]
+          : []),
       ],
     };
     const hash = createHash("sha256")
       .update(
-        `${SOURCE_VERSION}:${connection.id}:${connection.githubRepositoryId}:${commit.sha}`,
+        `${SOURCE_VERSION}:${connection.id}:${job.repositoryId}:${job.branch}:${commitSha}`,
       )
       .digest("hex");
-    return this.repository.save({
-      projectId,
+    return this.repository.finish(job.id, leaseId, {
+      projectId: job.projectId,
       repositoryConnectionId: connection.id,
       kind: "GITHUB_REPOSITORY",
-      originalFileName: connection.fullName.slice(0, 255),
-      storageKey: `inspection/${projectId}/${hash}`,
+      originalFileName: job.repository.slice(0, 255),
+      storageKey: `inspection/${job.projectId}/${hash}`,
       contentSha256: hash,
-      sizeBytes: Buffer.byteLength(JSON.stringify(files)),
+      sizeBytes: readable.reduce(
+        (n, f) => n + Buffer.byteLength(f.content!),
+        0,
+      ),
       inspectionStatus: "CONCLUIDA",
       inspectionReport: report,
-      gitRef: connection.defaultBranch,
-      commitSha: commit.sha,
+      gitRef: job.branch,
+      commitSha,
       inspectedAt: new Date(),
-      expiresAt: new Date(Date.now() + 7 * 86400000),
+      expiresAt: job.expiresAt,
     });
   }
 }

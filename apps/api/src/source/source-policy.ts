@@ -7,34 +7,43 @@ export type TreeEntry = {
   sha: string;
   size?: number;
 };
-export const SOURCE_VERSION = "source@1";
-export const SOURCE_LIMIT = 12;
+export const SOURCE_VERSION = "source@2";
+export const SOURCE_LIMIT = 1000;
+export const SOURCE_FILE_BYTES = 256_000;
+export const SOURCE_TOTAL_BYTES = 20_000_000;
 export function eligibleSource(entry: TreeEntry) {
   const path = entry.path;
   if (
     entry.type !== "blob" ||
     !["100644", "100755"].includes(entry.mode) ||
     !entry.size ||
-    entry.size > 64000
+    entry.size > SOURCE_FILE_BYTES
   )
     return false;
   if (
-    !/^[\w./@+-]+$/.test(path) ||
-    path.split("/").some((part) => part === ".." || part.startsWith("."))
+    path.length > 1024 ||
+    /[\\\x00-\x1f]/.test(path) ||
+    path.startsWith("/") ||
+    path
+      .split("/")
+      .some(
+        (part) => part === ".." || (part.startsWith(".") && part !== ".github"),
+      )
   )
     return false;
   if (
-    /(^|\/)(node_modules|vendor|dist|build|coverage|fixtures|test|tests|generated|secrets?|credentials?|uploads|logs)(\/|$)|(?:secret|credential|service.account)|(?:lock|\.min\.js)$/i.test(
+    /(^|\/)(node_modules|vendor|dist|build|coverage|fixtures|generated|secrets?|credentials?|uploads|logs)(\/|$)|(?:secret|credential|service.account)|(?:lock|lock\.json|lock\.ya?ml|\.min\.js|\.tfstate(?:\..*)?|\.tfvars(?:\.json)?)$/i.test(
       path,
     )
   )
     return false;
   return (
-    /(^|\/)(package\.json|Dockerfile|requirements\.txt|pyproject\.toml|go\.mod|pom\.xml|schema\.prisma|next\.config\.[cm]?[jt]s|nest-cli\.json)$/.test(
+    /(^|\/)(Dockerfile(?:\.[\w-]+)?|requirements\.txt|go\.mod|go\.sum|Gemfile|Procfile)$/.test(
       path,
     ) ||
-    /(^|src\/)(main|app|server)\.[jt]s$/.test(path) ||
-    /\.(module|controller)\.ts$/.test(path)
+    /\.(?:[cm]?[jt]sx?|vue|svelte|py|go|java|kt|rb|php|rs|cs|prisma|sql|graphql|gql|json|ya?ml|toml|xml|tf|md|sh)$/i.test(
+      path,
+    )
   );
 }
 export function sourcePriority(path: string) {
@@ -44,7 +53,11 @@ export function sourcePriority(path: string) {
       ? 1
       : /Dockerfile$/.test(path)
         ? 2
-        : 3;
+        : /(?:config|service|repository|route|middleware|worker|queue|auth|firebase|supabase|storage)/i.test(
+              path,
+            )
+          ? 3
+          : 4;
 }
 export function sanitizeSource(path: string, source: string) {
   // Manifests expose dependency names only, never scripts, registry URLs or config values.

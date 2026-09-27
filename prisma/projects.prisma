@@ -39,6 +39,7 @@ model Project {
   sourceSnapshots      SourceSnapshot[]
   repositoryConnection RepositoryConnection?
   agentSessions        AgentSession[]
+  sourceInspections    SourceInspection[]
 
   @@index([ownerId, archivedAt])
   @@map("projects")
@@ -68,12 +69,64 @@ model SourceSnapshot {
   project              Project               @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   repositoryConnection RepositoryConnection? @relation(fields: [repositoryConnectionId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   artifactGenerations  ArtifactGeneration[]
+  inspections          SourceInspection[]
 
   @@unique([projectId, contentSha256])
   @@index([projectId, createdAt])
   @@index([repositoryConnectionId, createdAt])
   @@index([expiresAt])
   @@map("source_snapshots")
+  @@schema("public")
+}
+
+/// Durable queue and checkpoint for authorized, commit-pinned source indexing.
+model SourceInspection {
+  id                     String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId              String                 @map("project_id") @db.Uuid
+  repositoryConnectionId String                 @map("repository_connection_id") @db.Uuid
+  snapshotId             String?                @map("snapshot_id") @db.Uuid
+  repositoryId           BigInt                 @map("repository_id")
+  repository             String                 @db.VarChar(512)
+  branch                 String                 @db.VarChar(255)
+  commitSha              String?                @map("commit_sha") @db.Char(40)
+  status                 SourceInspectionStatus @default(PENDENTE)
+  manifest               Json?                  @db.JsonB
+  totalFiles             Int                    @default(0) @map("total_files")
+  processedFiles         Int                    @default(0) @map("processed_files")
+  attempts               Int                    @default(0)
+  leaseId                String?                @map("lease_id") @db.Uuid
+  lockedUntil            DateTime?              @map("locked_until") @db.Timestamptz(6)
+  availableAt            DateTime               @default(now()) @map("available_at") @db.Timestamptz(6)
+  errorCode              String?                @map("error_code") @db.VarChar(80)
+  createdAt              DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  expiresAt              DateTime               @map("expires_at") @db.Timestamptz(6)
+  project                Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  connection             RepositoryConnection   @relation(fields: [repositoryConnectionId], references: [id], onDelete: Restrict)
+  snapshot               SourceSnapshot?        @relation(fields: [snapshotId], references: [id], onDelete: SetNull)
+  files                  SourceInspectionFile[]
+
+  @@unique([projectId], map: "source_inspections_active_project_key", where: raw("(status IN ('PENDENTE'::public.source_inspection_status, 'PROCESSANDO'::public.source_inspection_status))"))
+  @@index([status, availableAt, lockedUntil])
+  @@index([projectId, createdAt])
+  @@index([expiresAt])
+  @@map("source_inspections")
+  @@schema("public")
+}
+
+model SourceInspectionFile {
+  id           String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  inspectionId String           @map("inspection_id") @db.Uuid
+  path         String           @db.VarChar(1024)
+  sha          String           @db.Char(40)
+  content      String?          @db.Text
+  skipped      Boolean          @default(false)
+  reason       String?          @db.VarChar(80)
+  sizeBytes    Int              @map("size_bytes")
+  inspection   SourceInspection @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+
+  @@unique([inspectionId, path])
+  @@map("source_inspection_files")
   @@schema("public")
 }
 

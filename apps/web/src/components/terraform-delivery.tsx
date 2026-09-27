@@ -2,18 +2,11 @@
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../infrastructure/agent/api-client";
 import { getSupabaseBrowserClient } from "../infrastructure/auth/supabase-browser";
+import {
+  SourceInspectionPanel,
+  type Inspection,
+} from "./source-inspection-panel";
 
-type Inspection = {
-  id: string;
-  report: {
-    repository: string;
-    branch: string;
-    commitSha: string;
-    files: Array<{ path: string; content: string; truncated: boolean }>;
-    warnings: string[];
-    hasExistingTerraform: boolean;
-  };
-};
 type Preview = {
   id: string;
   contentHash: string;
@@ -37,7 +30,6 @@ export function TerraformDelivery({
 }) {
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [consent, setConsent] = useState(false);
   const [approved, setApproved] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -49,15 +41,10 @@ export function TerraformDelivery({
     setInspection(null);
     setPreview(null);
     setApproved(false);
-    setConsent(false);
     setError("");
-    void Promise.all([
-      apiRequest<Inspection | null>(`${base}/inspection`),
-      apiRequest<Preview | null>(`${base}/latest`),
-    ])
-      .then(([source, artifact]) => {
+    void apiRequest<Preview | null>(`${base}/latest`)
+      .then((artifact) => {
         if (current !== epoch.current) return;
-        setInspection(source);
         setPreview(artifact);
       })
       .catch((cause) => {
@@ -73,7 +60,6 @@ export function TerraformDelivery({
         epoch.current++;
         setInspection(null);
         setPreview(null);
-        setConsent(false);
         setApproved(false);
       }
     });
@@ -82,27 +68,14 @@ export function TerraformDelivery({
       auth?.data.subscription.unsubscribe();
     };
   }, [base]);
-  async function action(kind: "inspect" | "prepare" | "publish" | "refresh") {
+  async function action(kind: "prepare" | "publish" | "refresh") {
     if (inFlight.current) return;
     inFlight.current = true;
     const current = epoch.current;
     setBusy(kind);
     setError("");
     try {
-      if (kind === "inspect") {
-        const next = await apiRequest<Inspection>(
-          `${base}/inspect`,
-          {
-            method: "POST",
-            body: JSON.stringify({ consentToAnalyzeCode: consent }),
-          },
-          75000,
-        );
-        if (current !== epoch.current) return;
-        setInspection(next);
-        setApproved(false);
-        onInspected();
-      } else {
+      {
         const next =
           kind === "refresh"
             ? await apiRequest<Preview | null>(`${base}/latest`)
@@ -154,54 +127,12 @@ export function TerraformDelivery({
       )}
       <ol className="terraform-steps">
         <li>
-          <h3>1. Ler código do GitHub</h3>
-          <label className="terraform-consent">
-            <input
-              type="checkbox"
-              checked={consent}
-              onChange={(event) => setConsent(event.target.checked)}
-              disabled={!!busy}
-            />{" "}
-            Autorizo a leitura limitada de arquivos e o envio dos trechos
-            filtrados à Z.ai/GLM na conversa. O filtro não garante remover todos
-            os segredos.
-          </label>
-          <button
-            className="secondary-action"
-            disabled={!consent || !!busy}
-            onClick={() => void action("inspect")}
-          >
-            {busy === "inspect"
-              ? "Lendo arquivos…"
-              : inspection
-                ? "Atualizar leitura do código"
-                : "Ler código do GitHub"}
-          </button>
-          {inspection && (
-            <details>
-              <summary>
-                {inspection.report.files.length} arquivos lidos · commit{" "}
-                {inspection.report.commitSha.slice(0, 8)}
-              </summary>
-              <p>
-                {inspection.report.repository} · {inspection.report.branch}.
-                Leitura parcial; confira os trechos antes de enviar uma mensagem
-                ao consultor.
-              </p>
-              {inspection.report.files.map((file) => (
-                <details key={file.path}>
-                  <summary>
-                    {file.path}
-                    {file.truncated ? " (trecho)" : ""}
-                  </summary>
-                  <pre>{file.content}</pre>
-                </details>
-              ))}
-              {inspection.report.warnings.map((warning) => (
-                <p key={warning}>{warning}</p>
-              ))}
-            </details>
-          )}
+          <SourceInspectionPanel
+            key={projectId}
+            projectId={projectId}
+            onReady={setInspection}
+            onInspected={onInspected}
+          />
         </li>
         <li>
           <h3>2. Gerar e validar Terraform</h3>

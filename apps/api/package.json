@@ -13,6 +13,8 @@
     "test:terraform": "pnpm build && node --test test/terraform.test.mjs",
     "test:terraform:db": "pnpm build && node --test test/terraform-persistence.test.mjs",
     "test:projects:db": "pnpm build && node --test test/project-deletion.test.mjs",
+    "test:source": "pnpm build && node --test test/source-inspection.test.mjs",
+    "test:source:db": "pnpm build && node --test test/source-persistence.test.mjs",
     "test:agent:db": "pnpm build && node --test test/agent-persistence.test.mjs"
   },
   "dependencies": {

@@ -223,7 +223,9 @@ export class GitHubApiService {
     const response = await fetch(`https://api.github.com${path}`, {
       ...init,
       redirect: "error",
-      signal: init.signal ?? AbortSignal.timeout(15000),
+      signal: init.signal
+        ? AbortSignal.any([init.signal, AbortSignal.timeout(15000)])
+        : AbortSignal.timeout(15000),
       headers: {
         Accept: "application/vnd.github+json",
         Authorization: `Bearer ${token}`,
