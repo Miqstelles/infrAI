@@ -1,9 +1,11 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { apiRequest } from "./api-client";
 import { getSupabaseBrowserClient } from "../auth/supabase-browser";
 
 export function useApiResource<T>(path: string) {
+  const [revision, setRevision] = useState(0);
+  const reload = useCallback(() => setRevision((value) => value + 1), []);
   const [state, setState] = useState<{
     path: string;
     data: T | null;
@@ -51,6 +53,9 @@ export function useApiResource<T>(path: string) {
       request?.abort();
       subscription?.data.subscription.unsubscribe();
     };
-  }, [path]);
-  return state.path === path ? state : { path, data: null, error: "" };
+  }, [path, revision]);
+  return {
+    ...(state.path === path ? state : { path, data: null, error: "" }),
+    reload,
+  };
 }

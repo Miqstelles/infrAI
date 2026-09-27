@@ -22,6 +22,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { AppShell } from "../../../components/app-shell";
+import { DeleteProjectButton } from "../../../components/delete-project-button";
 import { StatusLabel } from "../../../components/status-label";
 import { useApiResource } from "../../../infrastructure/agent/use-api-resource";
 import type { ProjectDetail } from "../../../infrastructure/agent/api-client";
@@ -70,9 +71,12 @@ export default function ProjectPage({ params }: ProjectPageProps) {
           <p className="eyebrow">Contexto recebido</p>
           <h1>{project.name}</h1>
           <p>{project.description}</p>
-          <Link className="primary-action" href={`/projetos/${id}/consultor`}>
-            Conversar com o consultor <Sparkles size={18} />
-          </Link>
+          <div className="header-actions">
+            <Link className="primary-action" href={`/projetos/${id}/consultor`}>
+              Conversar com o consultor <Sparkles size={18} />
+            </Link>
+            <DeleteProjectButton project={project} />
+          </div>
         </div>
       </AppShell>
     );
@@ -109,6 +113,7 @@ export default function ProjectPage({ params }: ProjectPageProps) {
             <p className="project-description">{project.description}</p>
           </div>
           <div className="header-actions">
+            <DeleteProjectButton project={project} />
             <Link
               className="secondary-action"
               href={`/projetos/${id}/consultor`}

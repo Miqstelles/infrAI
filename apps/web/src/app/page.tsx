@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { AppShell } from "../components/app-shell";
+import { DeleteProjectButton } from "../components/delete-project-button";
 import { StatusLabel } from "../components/status-label";
 import { useApiResource } from "../infrastructure/agent/use-api-resource";
 import type { ProjectDetail } from "../infrastructure/agent/api-client";
@@ -19,7 +20,7 @@ import { formatCompactNumber, formatCurrency, formatDate } from "../lib/format";
 export const dynamic = "force-dynamic";
 
 export default function DashboardPage() {
-  const { data, error } = useApiResource<{
+  const { data, error, reload } = useApiResource<{
     projects: ProjectDetail[];
     catalogSize: number;
   }>("/projects");
@@ -112,57 +113,59 @@ export default function DashboardPage() {
                 }, null);
 
                 return (
-                  <Link
-                    className="project-row"
-                    href={`/projetos/${project.id}`}
-                    key={project.id}
-                  >
-                    <span className="project-number">
-                      {String(index + 1).padStart(2, "0")}
-                    </span>
-                    <div className="project-identity">
-                      <div className="project-icon" aria-hidden="true">
-                        {index === 0 ? (
-                          <CloudCog />
-                        ) : index === 1 ? (
-                          <Braces />
-                        ) : (
-                          <Layers3 />
-                        )}
+                  <div className="project-list-item" key={project.id}>
+                    <Link
+                      className="project-row"
+                      href={`/projetos/${project.id}`}
+                    >
+                      <span className="project-number">
+                        {String(index + 1).padStart(2, "0")}
+                      </span>
+                      <div className="project-identity">
+                        <div className="project-icon" aria-hidden="true">
+                          {index === 0 ? (
+                            <CloudCog />
+                          ) : index === 1 ? (
+                            <Braces />
+                          ) : (
+                            <Layers3 />
+                          )}
+                        </div>
+                        <div>
+                          <h3>{project.name}</h3>
+                          <p>
+                            {profile?.productType ??
+                              "Perfil ainda não preenchido"}
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <h3>{project.name}</h3>
-                        <p>
-                          {profile?.productType ??
-                            "Perfil ainda não preenchido"}
-                        </p>
+                      <div className="project-load">
+                        <span>Escala estimada</span>
+                        <strong>
+                          {profile
+                            ? formatCompactNumber(profile.estimatedUsers)
+                            : "—"}
+                          <small> usuários/mês</small>
+                        </strong>
                       </div>
-                    </div>
-                    <div className="project-load">
-                      <span>Escala estimada</span>
-                      <strong>
-                        {profile
-                          ? formatCompactNumber(profile.estimatedUsers)
-                          : "—"}
-                        <small> usuários/mês</small>
-                      </strong>
-                    </div>
-                    <div className="project-result">
-                      {recommendation ? (
-                        <StatusLabel status={recommendation.status} />
-                      ) : null}
-                      <strong>
-                        {lowestCost === null || lowestCost === undefined
-                          ? "—"
-                          : `a partir de ${formatCurrency(lowestCost)}`}
-                      </strong>
-                    </div>
-                    <ArrowUpRight
-                      className="project-arrow"
-                      size={22}
-                      aria-hidden="true"
-                    />
-                  </Link>
+                      <div className="project-result">
+                        {recommendation ? (
+                          <StatusLabel status={recommendation.status} />
+                        ) : null}
+                        <strong>
+                          {lowestCost === null || lowestCost === undefined
+                            ? "—"
+                            : `a partir de ${formatCurrency(lowestCost)}`}
+                        </strong>
+                      </div>
+                      <ArrowUpRight
+                        className="project-arrow"
+                        size={22}
+                        aria-hidden="true"
+                      />
+                    </Link>
+                    <DeleteProjectButton project={project} onDeleted={reload} />
+                  </div>
                 );
               })}
             </div>

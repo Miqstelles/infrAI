@@ -124,7 +124,7 @@ model RepositoryConnection {
   snapshots    SourceSnapshot[]
   deliveries   RepositoryDelivery[]
 
-  @@unique([installationId, githubRepositoryId])
+  @@unique([installationId, githubRepositoryId], map: "repository_connections_active_repository_key", where: raw("(disconnected_at IS NULL)"))
   @@index([installationId, disconnectedAt])
   @@map("repository_connections")
   @@schema("public")

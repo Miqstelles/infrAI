@@ -38,6 +38,26 @@ export class ProjectsRepository {
       },
     });
   }
+  async remove(ownerId: string, id: string) {
+    await this.db.$transaction(async (tx) => {
+      // Lock the project before disconnecting, also serializing with GitHub connect.
+      const result = await tx.project.updateMany({
+        where: { id, ownerId, archivedAt: null },
+        data: { archivedAt: new Date() },
+      });
+      if (result.count !== 1)
+        throw new NotFoundException("Projeto não encontrado.");
+      await tx.repositoryConnection.updateMany({
+        where: { projectId: id, disconnectedAt: null },
+        data: { disconnectedAt: new Date() },
+      });
+      await tx.agentSession.updateMany({
+        where: { projectId: id, ownerId, status: "ACTIVE" },
+        data: { status: "CLOSED" },
+      });
+    });
+    return { id, deleted: true };
+  }
   async get(ownerId: string, id: string) {
     const project = await this.db.project.findFirst({
       where: { id, ownerId, archivedAt: null },

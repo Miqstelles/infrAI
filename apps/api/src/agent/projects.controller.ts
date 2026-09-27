@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
@@ -44,5 +45,11 @@ export class ProjectsController {
     @Param("id", ParseUUIDPipe) id: string,
   ) {
     return this.repository.get(user.id, id);
+  }
+  @Delete(":id") remove(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return this.repository.remove(user.id, id);
   }
 }

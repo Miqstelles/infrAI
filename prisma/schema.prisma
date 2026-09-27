@@ -1,16 +1,19 @@
 generator seedClient {
+  previewFeatures     = ["partialIndexes"]
   provider            = "prisma-client"
   output              = "./generated/client"
   importFileExtension = "ts"
 }
 
 generator webClient {
+  previewFeatures     = ["partialIndexes"]
   provider            = "prisma-client"
   output              = "../apps/web/src/generated/prisma"
   importFileExtension = "ts"
 }
 
 generator apiClient {
+  previewFeatures     = ["partialIndexes"]
   provider            = "prisma-client"
   output              = "../apps/api/src/generated/prisma"
   importFileExtension = "js"

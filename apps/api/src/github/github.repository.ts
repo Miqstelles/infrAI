@@ -111,31 +111,42 @@ export class GitHubRepository {
     repository: GitHubRepositoryData,
   ) {
     try {
-      return await this.prisma.repositoryConnection.upsert({
-        where: { projectId },
-        update: {
-          installationId,
-          githubRepositoryId: BigInt(repositoryId),
-          ownerLogin: repository.owner.login,
-          name: repository.name,
-          fullName: repository.full_name,
-          defaultBranch: repository.default_branch,
-          private: repository.private,
-          archived: repository.archived,
-          disconnectedAt: null,
-        },
-        create: {
-          projectId,
-          installationId,
-          githubRepositoryId: BigInt(repositoryId),
-          ownerLogin: repository.owner.login,
-          name: repository.name,
-          fullName: repository.full_name,
-          defaultBranch: repository.default_branch,
-          private: repository.private,
-          archived: repository.archived,
-        },
-        select: { id: true, fullName: true, defaultBranch: true },
+      return await this.prisma.$transaction(async (tx) => {
+        const projects = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM public.projects
+          WHERE id = ${projectId}::uuid AND archived_at IS NULL
+          FOR UPDATE
+        `;
+        if (!projects.length)
+          throw new ConflictException(
+            "O projeto foi excluído. Crie outro projeto para conectar o repositório.",
+          );
+        return tx.repositoryConnection.upsert({
+          where: { projectId },
+          update: {
+            installationId,
+            githubRepositoryId: BigInt(repositoryId),
+            ownerLogin: repository.owner.login,
+            name: repository.name,
+            fullName: repository.full_name,
+            defaultBranch: repository.default_branch,
+            private: repository.private,
+            archived: repository.archived,
+            disconnectedAt: null,
+          },
+          create: {
+            projectId,
+            installationId,
+            githubRepositoryId: BigInt(repositoryId),
+            ownerLogin: repository.owner.login,
+            name: repository.name,
+            fullName: repository.full_name,
+            defaultBranch: repository.default_branch,
+            private: repository.private,
+            archived: repository.archived,
+          },
+          select: { id: true, fullName: true, defaultBranch: true },
+        });
       });
     } catch (error) {
       if (
@@ -145,7 +156,7 @@ export class GitHubRepository {
         error.code === "P2002"
       ) {
         throw new ConflictException(
-          "Repository is already connected to another project",
+          "Este repositório já está conectado a outro projeto. Exclua o projeto anterior no workspace para liberar a conexão.",
         );
       }
       throw error;
