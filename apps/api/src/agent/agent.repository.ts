@@ -1,6 +1,5 @@
 import {
   ConflictException,
-  HttpException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -21,9 +20,6 @@ import { RecommendationsRepository } from "../recommendations/recommendations.re
 import type { RunResult } from "./agent.runner.js";
 
 type TurnLimits = {
-  sessionBudget: number;
-  turnBudget: number;
-  dailyBudget: number;
   timeoutMs: number;
   model: string;
 };
@@ -62,13 +58,6 @@ export class AgentRepository {
     );
   }
   async createSession(ownerId: string, projectId: string) {
-    if (
-      (await this.db.agentSession.count({
-        where: { ownerId, createdAt: { gte: new Date(Date.now() - 86400000) } },
-      })) >= 30
-    ) {
-      throw new HttpException("Limite diário de conversas atingido.", 429);
-    }
     return this.db.agentSession.create({
       data: { ownerId, projectId },
       select: { id: true },
@@ -130,7 +119,6 @@ export class AgentRepository {
     limits: TurnLimits,
   ) {
     const now = new Date();
-    const day = new Date(now.toISOString().slice(0, 10));
     return this.db.$transaction(
       async (tx) => {
         await tx.$executeRaw`SET LOCAL statement_timeout = '3000ms'`;
@@ -155,42 +143,18 @@ export class AgentRepository {
             id,
             ownerId,
             status: "ACTIVE",
-            reservedTokens: {
-              lte: limits.sessionBudget - limits.turnBudget,
-            },
             OR: [{ lockedUntil: null }, { lockedUntil: { lt: now } }],
           },
           data: {
             leaseId,
             lockedUntil: new Date(now.getTime() + limits.timeoutMs + 15000),
-            reservedTokens: { increment: limits.turnBudget },
             draft: Prisma.DbNull,
             draftId: null,
           },
         });
         if (lock.count !== 1)
           throw new ConflictException(
-            "Conversa ocupada, encerrada ou com orçamento esgotado. Aguarde ou abra uma nova conversa.",
-          );
-        await tx.agentDailyUsage.upsert({
-          where: { ownerId_day: { ownerId, day } },
-          create: { ownerId, day },
-          update: {},
-        });
-        const quota = await tx.agentDailyUsage.updateMany({
-          where: {
-            ownerId,
-            day,
-            reservedTokens: {
-              lte: limits.dailyBudget - limits.turnBudget,
-            },
-          },
-          data: { reservedTokens: { increment: limits.turnBudget } },
-        });
-        if (quota.count !== 1)
-          throw new HttpException(
-            "Cota diária do consultor atingida. Use o formulário guiado.",
-            429,
+            "Conversa ocupada ou encerrada. Aguarde ou abra uma nova conversa.",
           );
         await tx.agentTurn.updateMany({
           where: { sessionId: id, status: "PROCESSING" },

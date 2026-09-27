@@ -61,7 +61,7 @@ for (const bad of [
   { AGENT_MAX_OUTPUT_TOKENS: "NaN" },
   { AGENT_ENABLED: "yes" },
   { GLM_MODEL: "../../bad" },
-  { AGENT_SESSION_TOKEN_BUDGET: "1" },
+  { AGENT_TURN_TOKEN_BUDGET: "1" },
   { AGENT_TIMEOUT_MS: "120001" },
   { AGENT_TIMEOUT_MS: "59999" },
   { GLM_REASONING_EFFORT: "none" },
@@ -70,6 +70,19 @@ for (const bad of [
     assert.throws(() => new AgentConfig(new ConfigService(bad)));
   });
 }
+test("should ignore retired daily and session quota settings", () => {
+  // Arrange / Act: stale deployment variables must not restore usage caps.
+  const target = new AgentConfig(
+    new ConfigService({
+      AGENT_DAILY_TOKEN_BUDGET: "1",
+      AGENT_SESSION_TOKEN_BUDGET: "1",
+    }),
+  );
+  // Assert: only the per-execution budget remains.
+  assert.equal(target.turnBudget, 60000);
+  assert.equal(Object.hasOwn(target, "dailyBudget"), false);
+  assert.equal(Object.hasOwn(target, "sessionBudget"), false);
+});
 test("should redact nested secrets without breaking JSON", () => {
   const target = {
     text: 'api_key="secret-value"',

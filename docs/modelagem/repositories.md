@@ -10,7 +10,7 @@ coordenam operações sem importar clientes Prisma ou executar queries.
 | Catálogo      | `catalog/catalog.repository.ts`                 | Provedores, serviços e preços                                                         |
 | Recomendações | `recommendations/recommendations.repository.ts` | Recomendações, alternativas, itens, tentativas, compartilhamentos, planos e artefatos |
 | GitHub        | `github/github.repository.ts`                   | Instalações, OAuth, webhooks, conexões e entregas de repositórios                     |
-| Agente        | `agent/agent.repository.ts`                     | Sessões, turnos, chamadas de ferramentas, quotas e leases                             |
+| Agente        | `agent/agent.repository.ts`                     | Sessões, turnos, chamadas de ferramentas e leases                                     |
 
 Os caminhos são relativos a `apps/api/src`. O `RepositoriesModule` registra e
 exporta os seis providers para os módulos consumidores.

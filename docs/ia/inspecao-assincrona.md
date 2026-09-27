@@ -6,7 +6,7 @@
 
 A fila fica em `source_inspections` no PostgreSQL. `source_inspection_files` guarda conteúdo filtrado, sem o corte antigo de 900 bytes. Um worker embutido na API processa um trabalho por instância; réplicas coordenam a posse com `FOR UPDATE SKIP LOCKED` e lease de 120 segundos. Cada arquivo salvo renova o lease e funciona como checkpoint. Após crash, outra tentativa retoma o commit fixado, sem baixar novamente os arquivos já persistidos. Existem até três tentativas, com 60 segundos entre falhas recuperáveis e 15 minutos por tentativa. Erros não incluem mensagens brutas ou tokens do GitHub.
 
-Requisições repetidas reutilizam o trabalho ativo do projeto. Há limite independente de **10 novas inspeções por usuário em 24 horas**, incluindo canceladas/falhas, para conter tráfego e armazenamento. Isso não altera a cota de mensagens do consultor.
+Requisições repetidas reutilizam o trabalho ativo do projeto. Há limite independente de **10 novas inspeções por usuário em 24 horas**, incluindo canceladas/falhas, para conter tráfego e armazenamento. Esse limite é da indexação; o consultor não aplica cotas diárias de mensagens ou tokens.
 
 ## Indexação não é análise semântica integral
 

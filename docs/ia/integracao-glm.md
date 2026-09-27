@@ -16,11 +16,11 @@ Um agente por sessão e projeto, autenticado via Supabase, na API NestJS. O mode
 
 Ferramentas v1: `consultar_projeto` (contexto do projeto vinculado), `buscar_catalogo` (serviços ativos com preços USD vigentes e cobrança mensal suportada), `simular_custo` (Decimal), `propor_plano` (rascunho validado, não grava perfil/recomendação), `encerrar_consulta` (retorna ao formulário). Nenhuma ferramenta aceita identidade ou projeto arbitrário. Escritas de trajetória são técnicas; confirmação é necessária para escritas de domínio.
 
-Limites: 8 execuções de ferramentas, até 2 buscas de catálogo e 5 chamadas ao modelo (incluindo a finalização), com 120 segundos por turno por padrão. O navegador espera 150 segundos somente no envio da mensagem; outras requisições mantêm 60 segundos. Antes de chamar o provedor, reservar um orçamento de tokens por turno, sessão e dia UTC no PostgreSQL. A reserva é conservadora e não é reembolsada, inclusive em falhas, evitando buracos após crashes. Tokens efetivamente reportados são registrados separadamente. Um lease por sessão impede concorrência; requests repetidos não cobram nova execução. O deadline cancela fetch; consultas SQL possuem timeout local nas transações do agente.
+Limites técnicos por execução: 8 execuções de ferramentas, até 2 buscas de catálogo e 5 chamadas ao modelo (incluindo a finalização), com 120 segundos por turno por padrão. O navegador espera 150 segundos somente no envio da mensagem; outras requisições mantêm 60 segundos. Não há cota diária de tokens, limite diário de conversas ou orçamento acumulado por sessão. Tokens efetivamente reportados são registrados em cada turno. Um lease por sessão impede concorrência; requests repetidos não provocam nova execução. O deadline cancela fetch; consultas SQL possuem timeout local nas transações do agente.
 
 O agente reutiliza resultados de chamadas idênticas e remove ferramentas de consulta já esgotadas. Ao atingir o limite de passos, detectar repetição, validar uma proposta ou entrar nos últimos 30 segundos, tenta uma resposta final sem oferecer ferramentas. Essa finalização continua sujeita ao prazo e ao orçamento: não há retry ilimitado nem garantia de resposta se o provedor estiver indisponível. A busca inicial deve ser ampla; o filtro `query` atual pesquisa apenas o nome do serviço.
 
-Dentro do turno, chamadas concluídas são contabilizadas pelo `usage.prompt_tokens + usage.completion_tokens` reportado pelo provedor. A estimativa conservadora em bytes do contexto mais o máximo de saída é reservada apenas para a próxima chamada; ela não se acumula como se fosse consumo real. As quotas reservadas por turno/sessão/dia no banco continuam inalteradas. Se uma proposta já validada não deixa espaço para a chamada final de redação, a API retorna uma mensagem determinística e preserva o rascunho para revisão, sem nova chamada, confirmação automática ou provisionamento. Sem proposta validada, o limite continua encerrando o turno com `budget_exhausted` e uma explicação específica. Erros de ferramenta, timeout e limite de passos são condições separadas.
+Dentro do turno, chamadas concluídas são contabilizadas pelo `usage.prompt_tokens + usage.completion_tokens` reportado pelo provedor. A estimativa conservadora em bytes do contexto mais o máximo de saída é reservada apenas para a próxima chamada; ela não se acumula como se fosse consumo real. O orçamento reinicia em cada turno, sem reserva de cota no banco. Se uma proposta já validada não deixa espaço para a chamada final de redação, a API retorna uma mensagem determinística e preserva o rascunho para revisão, sem nova chamada, confirmação automática ou provisionamento. Sem proposta validada, o limite continua encerrando o turno com `budget_exhausted` e uma explicação específica. Erros de ferramenta, timeout e limite de passos são condições separadas.
 
 GLM-5.3 usa raciocínio obrigatório; o adapter envia `reasoning_effort=low` por padrão para os modelos 5.2/5.3, preservando o raciocínio transitório entre ferramentas. Omitir esse parâmetro usava o padrão `max` do provedor. A profundidade pode ser ajustada, sem desativar o raciocínio. [Contrato oficial](https://docs.z.ai/api-reference/llm/chat-completion).
 
@@ -36,11 +36,11 @@ AGENT_MAX_OUTPUT_TOKENS=2048
 AGENT_TIMEOUT_MS=120000
 GLM_REASONING_EFFORT=low
 AGENT_TURN_TOKEN_BUDGET=60000
-AGENT_SESSION_TOKEN_BUDGET=240000
-AGENT_DAILY_TOKEN_BUDGET=600000
 ```
 
 Endpoint fixo de inferência: `https://api.z.ai/api/paas/v4/chat/completions`. Não usar endpoint Coding Plan. Sem flag/chave, o agente fica indisponível sem impedir a inicialização da API. Nunca usar `NEXT_PUBLIC_` para a chave.
+
+`AGENT_SESSION_TOKEN_BUDGET` e `AGENT_DAILY_TOKEN_BUDGET` foram removidas e são ignoradas se ainda estiverem configuradas. Basta publicar a API atualizada; não é necessário zerar contadores, esperar o dia seguinte ou aplicar migration para remover as cotas. A tabela `agent_daily_usage` e o campo legado `reservedTokens` foram preservados para compatibilidade e histórico, mas não são incrementados nem usados como condição de acesso. Limites e saldo do próprio provedor GLM continuam externos à aplicação.
 
 `AGENT_TIMEOUT_MS` aceita 60000–120000; `GLM_REASONING_EFFORT` aceita `low`, `high` ou `max`. Os novos padrões não exigem variáveis adicionais. Para aplicar a correção de limites, publicar a API no Railway e atualizar o frontend; não há migration nova. Os prazos acima substituem o limite inicial de 45 segundos do documento de planejamento.
 
@@ -67,12 +67,12 @@ AGENT_TEST_DATABASE_URL=postgresql://postgres:local_test_only@127.0.0.1:55439/in
 docker stop infrai-agent-test
 ```
 
-Esperar `pg_isready` indicar disponibilidade antes das migrations. O container não tem volume de dados persistente e é removido ao parar. A suíte usa usuários/projetos únicos por teste, mantém triggers e constraints reais e testa double-click, idempotência, isolamento e quotas; somente a LLM é simulada.
+Esperar `pg_isready` indicar disponibilidade antes das migrations. O container não tem volume de dados persistente e é removido ao parar. A suíte usa usuários/projetos únicos por teste, mantém triggers e constraints reais e testa double-click, idempotência, isolamento e ausência de cotas acumuladas; somente a LLM é simulada.
 
 ### Diferenças explícitas em relação à proposta acadêmica
 
 - `agent_turns` guarda o par de mensagens e metadados do turno; `agent_tool_calls` guarda as chamadas. Isso substitui a tabela genérica de mensagens da proposta nesta primeira implementação.
 - Há cinco ferramentas de conversa implementadas, não todas as nove enumeradas no PDF. O contexto inclui dados declarados e, após autorização explícita, trechos da inspeção GitHub. A geração Terraform/PR é um fluxo separado com confirmação humana; não há execução em background nem comparação automática de múltiplas arquiteturas.
-- Quotas são conservadoras em tokens reservados, não um teto monetário garantido. Validar tarifas e uso faturado na conta do provedor.
+- As cotas diárias e por sessão propostas no planejamento não são aplicadas. Os limites técnicos de cada turno não representam um teto monetário garantido. Validar tarifas e uso faturado na conta do provedor.
 - Não há rotina automática de expurgo nesta versão. Definir retenção e implementar limpeza auditada antes de abrir o serviço ao público.
 - Os testes automatizados não substituem a avaliação dos 25 cenários, revisão humana e homologação com o GLM real.

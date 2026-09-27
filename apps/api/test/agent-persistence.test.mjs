@@ -156,7 +156,7 @@ test("should persist trajectory and draft without writing domain records", async
   assert.equal(result.turns[0].calls.length, 3);
   assert.equal(result.turns[0].inputTokens, 200);
   assert.equal(result.draft.quote.monthlyCost, "21.0000");
-  assert.equal(result.reservedTokens, f.config.turnBudget);
+  assert.equal(result.reservedTokens, 0);
   assert.equal(
     await repositories.projects.countDemandProfiles({
       where: { projectId: f.project.id },
@@ -197,7 +197,7 @@ test("should deny another user on sessions, tools and projects", async () => {
   assert.deepEqual((await projects.list({ id: f.outsiderId })).projects, []);
   assert.equal(f.requests(), 0);
 });
-test("should replay identical request without additional model calls or quota", async () => {
+test("should replay identical request without additional model calls", async () => {
   const f = await fixture();
   const input = {
     requestId: randomUUID(),
@@ -207,7 +207,7 @@ test("should replay identical request without additional model calls or quota", 
   const result = await f.target.message(f.ownerId, f.session.id, input);
   assert.equal(f.requests(), 4);
   assert.equal(result.turns.length, 1);
-  assert.equal(result.reservedTokens, f.config.turnBudget);
+  assert.equal(result.reservedTokens, 0);
 });
 test("should reject reused request ID with different input", async () => {
   const f = await fixture();
@@ -298,24 +298,59 @@ test("should reject confirmation when a catalog service is deactivated", async (
     0,
   );
 });
-test("should enforce daily quota across sessions and roll back failed reservation", async () => {
+test("should allow messages across sessions regardless of retired daily quota", async () => {
+  // GIVEN: an existing deployment still configured with the old daily budget.
   const f = await fixture({ AGENT_DAILY_TOKEN_BUDGET: "60000" });
   await f.target.message(f.ownerId, f.session.id, {
     requestId: randomUUID(),
     message: "Primeiro turno",
   });
   const second = await f.target.createSession(f.ownerId, f.project.id);
-  await assert.rejects(
-    f.target.message(f.ownerId, second.id, {
-      requestId: randomUUID(),
-      message: "Segundo turno",
-    }),
-    { status: 429 },
-  );
+  // WHEN: another session requests a turn on the same day.
+  const result = await f.target.message(f.ownerId, second.id, {
+    requestId: randomUUID(),
+    message: "Segundo turno",
+  });
+  // THEN: the turn completes without reserving a cumulative quota.
+  assert.equal(result.turns[0].stopReason, "final_answer");
+  assert.equal(result.lockedUntil, null);
   assert.equal(
     (await f.target.getSession(f.ownerId, second.id)).reservedTokens,
     0,
   );
+  assert.equal(f.requests(), 8);
+});
+test("should create more than thirty conversations on the same day", async () => {
+  // GIVEN: thirty conversations already created today, including the fixture session.
+  const f = await fixture();
+  for (let i = 1; i < 30; i++) {
+    await f.target.createSession(f.ownerId, f.project.id);
+  }
+  // WHEN: creating the thirty-first conversation.
+  const result = await f.target.createSession(f.ownerId, f.project.id);
+  // THEN: it is available to its owner without calling the model.
+  const session = await f.target.getSession(f.ownerId, result.id);
+  assert.equal(session.id, result.id);
+  assert.equal(session.projectId, f.project.id);
+  assert.equal(session.status, "ACTIVE");
+  assert.equal(f.requests(), 0);
+});
+test("should allow a turn with exhausted historical session reservations", async () => {
+  // GIVEN: a session already beyond the former cumulative token budget.
+  const f = await fixture();
+  await repositories.agent.updateSessionForMaintenance({
+    where: { id: f.session.id },
+    data: { reservedTokens: 2000000000 },
+  });
+  // WHEN: asking for another turn without resetting historical counters.
+  const result = await f.target.message(f.ownerId, f.session.id, {
+    requestId: randomUUID(),
+    message: "Continuar",
+  });
+  // THEN: historical usage neither blocks nor gets incremented.
+  assert.equal(result.turns[0].stopReason, "final_answer");
+  assert.equal(result.reservedTokens, 2000000000);
+  assert.equal(result.lockedUntil, null);
   assert.equal(f.requests(), 4);
 });
 test("should reject concurrent session execution before calling model", async () => {
@@ -333,7 +368,7 @@ test("should reject concurrent session execution before calling model", async ()
   );
   assert.equal(f.requests(), 0);
 });
-test("should recover expired lease while preserving the conservative reservation", async () => {
+test("should recover expired lease without changing historical reservations", async () => {
   const f = await fixture();
   await repositories.agent.updateSessionForMaintenance({
     where: { id: f.session.id },
@@ -359,7 +394,7 @@ test("should recover expired lease while preserving the conservative reservation
   });
   assert.equal(result.turns[0].status, "FAILED");
   assert.equal(result.turns[0].stopReason, "interrupted");
-  assert.equal(result.reservedTokens, 120000);
+  assert.equal(result.reservedTokens, 60000);
   assert.equal(result.lockedUntil, null);
 });
 test("should deny browser roles direct writes to the agent tables", async () => {

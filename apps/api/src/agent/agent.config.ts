@@ -6,8 +6,6 @@ export class AgentConfig {
   readonly model: string;
   readonly maxOutput: number;
   readonly turnBudget: number;
-  readonly sessionBudget: number;
-  readonly dailyBudget: number;
   readonly timeoutMs: number;
   readonly reasoningEffort: "low" | "high" | "max";
   readonly maxTools = 8;
@@ -29,18 +27,6 @@ export class AgentConfig {
       60000,
       10000,
       200000,
-    );
-    this.sessionBudget = this.integer(
-      "AGENT_SESSION_TOKEN_BUDGET",
-      240000,
-      this.turnBudget,
-      2000000,
-    );
-    this.dailyBudget = this.integer(
-      "AGENT_DAILY_TOKEN_BUDGET",
-      600000,
-      this.turnBudget,
-      10000000,
     );
     const enabled = config.get<string>("AGENT_ENABLED");
     if (enabled && !["true", "false"].includes(enabled))
