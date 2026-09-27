@@ -64,7 +64,8 @@ model ArchitectureAlternative {
   recommendationId     String   @map("recommendation_id") @db.Uuid
   name                 String   @db.VarChar(120)
   description          String   @db.Text
-  estimatedMonthlyCost Decimal  @map("estimated_monthly_cost") @db.Decimal(19, 4)
+  estimatedMonthlyCost Decimal? @map("estimated_monthly_cost") @db.Decimal(19, 4)
+  architectureSpec     Json?    @map("architecture_spec") @db.JsonB
   currency             String   @db.Char(3)
   createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 

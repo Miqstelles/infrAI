@@ -302,6 +302,21 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
               }}
             >
               <label htmlFor="consultant-message">Sua mensagem</label>
+              {project.origin === "EXISTING_CODEBASE" &&
+                !session?.confirmedRecommendationId && (
+                  <button
+                    type="button"
+                    className="button-link"
+                    disabled={busy || locked}
+                    onClick={() =>
+                      setText(
+                        "Proponha uma arquitetura AWS para revisão usando o contexto e as evidências já disponíveis. Se faltarem preços no catálogo, use propor_arquitetura_sem_custo. Explicite o custo não estimado e mantenha integrações externas existentes nas premissas. Não gere PR nem provisione recursos.",
+                      )
+                    }
+                  >
+                    Preparar pedido de arquitetura sem cotação
+                  </button>
+                )}
               <textarea
                 id="consultant-message"
                 value={text}
@@ -362,8 +377,9 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
             <h2>Proposta revisável.</h2>
             {!draft ? (
               <p>
-                Quando houver informações suficientes, o perfil e os custos
-                calculados aparecerão aqui. Nada será confirmado pela conversa.
+                Quando houver informações suficientes, a arquitetura aparecerá
+                aqui, com cotação quando disponível. Nada será confirmado pela
+                conversa.
               </p>
             ) : (
               <>
@@ -382,42 +398,71 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
                     <dd>{formatCurrency(draft.plan.monthlyBudget)}/mês</dd>
                   </div>
                 </dl>
-                <h3>
-                  {formatCurrency(draft.quote.monthlyCost)}
-                  <small> / mês estimado</small>
-                </h3>
-                <p>
-                  Valores calculados pelo sistema · data-base {draft.quote.asOf}
-                </p>
-                <ul>
-                  {draft.quote.items.map((item) => (
-                    <li key={item.priceId}>
-                      <strong>{item.service}</strong>
-                      <span>
-                        {item.quantity} × {item.billingUnit} · {item.region}
-                      </span>
-                      <b>{formatCurrency(item.monthlyCost)}</b>
-                      <p>{item.justification}</p>
-                      <small>
-                        Preço coletado em{" "}
-                        {new Date(item.collectedAt).toLocaleDateString("pt-BR")}
-                      </small>
-                    </li>
-                  ))}
-                </ul>
+                {draft.quote ? (
+                  <>
+                    <h3>
+                      {formatCurrency(draft.quote.monthlyCost)}
+                      <small> / mês estimado</small>
+                    </h3>
+                    <p>
+                      Valores calculados pelo sistema · data-base{" "}
+                      {draft.quote.asOf}
+                    </p>
+                    <ul>
+                      {draft.quote.items.map((item) => (
+                        <li key={item.priceId}>
+                          <strong>{item.service}</strong>
+                          <span>
+                            {item.quantity} × {item.billingUnit} · {item.region}
+                          </span>
+                          <b>{formatCurrency(item.monthlyCost)}</b>
+                          <p>{item.justification}</p>
+                          <small>
+                            Preço coletado em{" "}
+                            {new Date(item.collectedAt).toLocaleDateString(
+                              "pt-BR",
+                            )}
+                          </small>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <>
+                    <h3>Custo não estimado</h3>
+                    <p className="consultant-caveat">
+                      Você está aprovando apenas a arquitetura AWS. Não há
+                      cotação nem garantia de adequação ao orçamento. Confira
+                      custos antes de provisionar.
+                    </p>
+                    <ul>
+                      {draft.plan.services?.map((item) => (
+                        <li key={item.slug}>
+                          <strong>{item.slug}</strong>
+                          <span>{item.quantity} recurso(s) · AWS</span>
+                          <p>{item.justification}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
                 <h4>Premissas</h4>
                 <ul>
                   {draft.plan.assumptions.map((item, i) => (
                     <li key={i}>{item}</li>
                   ))}
                 </ul>
-                <p className="consultant-caveat">{draft.quote.limitations}</p>
-                {Number(draft.quote.monthlyCost) > draft.plan.monthlyBudget && (
-                  <p role="status">
-                    A proposta excede seu orçamento. Peça ajustes antes de
-                    confirmar.
-                  </p>
+                {draft.quote && (
+                  <p className="consultant-caveat">{draft.quote.limitations}</p>
                 )}
+                {draft.quote &&
+                  Number(draft.quote.monthlyCost) >
+                    draft.plan.monthlyBudget && (
+                    <p role="status">
+                      A proposta excede seu orçamento. Peça ajustes antes de
+                      confirmar.
+                    </p>
+                  )}
                 {session.confirmedRecommendationId ? (
                   <Link
                     className="primary-action"
@@ -432,7 +477,10 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
                     disabled={busy || locked}
                     onClick={() => void confirm()}
                   >
-                    Confirmar perfil e arquitetura <Check size={16} />
+                    {draft.quote
+                      ? "Confirmar perfil e arquitetura"
+                      : "Aprovar arquitetura sem estimativa de custo"}{" "}
+                    <Check size={16} />
                   </button>
                 )}
               </>

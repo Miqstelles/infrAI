@@ -57,7 +57,15 @@ export type ProjectDetail = {
         name: string;
         description: string;
         currency: string;
-        estimatedMonthlyCost: string;
+        estimatedMonthlyCost: string | null;
+        architectureSpec?: {
+          provider: "aws";
+          services: Array<{
+            slug: string;
+            quantity: number;
+            justification: string;
+          }>;
+        } | null;
         items: Array<{
           id: string;
           justification: string;
@@ -90,8 +98,13 @@ export type AgentSession = {
       summary: string;
       assumptions: string[];
       requirements: string[];
+      services?: Array<{
+        slug: string;
+        quantity: number;
+        justification: string;
+      }>;
     };
-    quote: {
+    quote: null | {
       currency: string;
       monthlyCost: string;
       limitations: string;

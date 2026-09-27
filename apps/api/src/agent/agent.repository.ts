@@ -8,7 +8,12 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { PrismaService } from "../database/prisma.service.js";
 import { Prisma } from "../generated/prisma/client.js";
-import { parseInput, planSchema, redact, sanitize } from "./agent.contracts.js";
+import {
+  parseInput,
+  proposalSchema,
+  redact,
+  sanitize,
+} from "./agent.contracts.js";
 import { calculateQuote } from "./cost-calculator.js";
 import { ProjectsRepository } from "../projects/projects.repository.js";
 import { CatalogRepository } from "../catalog/catalog.repository.js";
@@ -312,18 +317,21 @@ export class AgentRepository {
           plan?: unknown;
           model?: string;
         } | null;
-        const plan = parseInput(planSchema, draft?.plan);
-        const quote = calculateQuote(
-          plan.items,
-          await this.catalog.prices(
-            plan.items.map((item) => item.priceId),
-            tx,
-          ),
-        );
+        const plan = parseInput(proposalSchema, draft?.plan);
+        const quote =
+          "items" in plan
+            ? calculateQuote(
+                plan.items,
+                await this.catalog.prices(
+                  plan.items.map((item) => item.priceId),
+                  tx,
+                ),
+              )
+            : null;
         const previous = session.draft as {
           quote?: { monthlyCost?: string; items?: unknown };
         };
-        if (!isDeepStrictEqual(quote.items, previous.quote?.items))
+        if (quote && !isDeepStrictEqual(quote.items, previous.quote?.items))
           throw new ConflictException(
             "Os preços mudaram. Peça uma nova proposta antes de confirmar.",
           );
@@ -343,15 +351,25 @@ export class AgentRepository {
           },
           tx,
         );
-        await this.recommendations.createConfirmed(
-          profile.id,
-          recommendationId,
-          draftId,
-          plan,
-          quote,
-          draft?.model ?? model,
-          tx,
-        );
+        if ("items" in plan && quote)
+          await this.recommendations.createConfirmed(
+            profile.id,
+            recommendationId,
+            draftId,
+            plan,
+            quote,
+            draft?.model ?? model,
+            tx,
+          );
+        else if ("services" in plan)
+          await this.recommendations.createConfirmedUnpriced(
+            profile.id,
+            recommendationId,
+            draftId,
+            plan,
+            draft?.model ?? model,
+            tx,
+          );
         await tx.agentSession.update({
           where: { id },
           data: {

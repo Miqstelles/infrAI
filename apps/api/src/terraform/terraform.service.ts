@@ -11,6 +11,7 @@ import { TerraformRepository } from "./terraform.repository.js";
 import { awsTemplate, digest } from "./aws-template.js";
 import { TerraformValidator } from "./terraform-validator.js";
 import { GitHubPublisher } from "./github-publisher.js";
+import { approvedArchitectureSchema } from "./architecture.contracts.js";
 
 const reportSchema = z.object({
   valid: z.literal(true),
@@ -71,12 +72,22 @@ export class TerraformService {
       throw new BadRequestException(
         "Selecione uma arquitetura AWS no consultor; outros provedores ainda não têm templates nesta versão.",
       );
-    const services = alternative.items.map((item) => ({
-      slug: item.cloudService.slug,
-      quantity: Number(item.quantity),
-    }));
+    const unpriced = alternative.estimatedMonthlyCost === null;
+    const approved = unpriced
+      ? approvedArchitectureSchema.safeParse(alternative.architectureSpec)
+      : null;
+    if (unpriced && !approved?.success)
+      throw new ConflictException(
+        "Arquitetura sem custo inválida. Peça uma nova proposta e confirme.",
+      );
+    const services = approved?.success
+      ? approved.data.services.map(({ slug, quantity }) => ({ slug, quantity }))
+      : alternative.items.map((item) => ({
+          slug: item.cloudService.slug,
+          quantity: Number(item.quantity),
+        }));
     const validated = await this.validator.validate(
-      awsTemplate(services, snapshot.commitSha),
+      awsTemplate(services, snapshot.commitSha, unpriced),
     );
     const generation = await this.repository.save({
       alternativeId: alternative.id,

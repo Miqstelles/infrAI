@@ -1,7 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import { createHash } from "node:crypto";
 
-export const TEMPLATE_VERSION = "aws@1.0.0";
+export const TEMPLATE_VERSION = "aws@1.1.0";
 export type ArtifactFile = { path: string; content: string };
 export const AWS_SERVICES = [
   "amazon-ec2",
@@ -15,6 +15,7 @@ export function digest(value: unknown) {
 export function awsTemplate(
   services: Array<{ slug: string; quantity: number }>,
   commitSha: string,
+  unpriced = false,
 ): ArtifactFile[] {
   if (
     !services.length ||
@@ -27,7 +28,8 @@ export function awsTemplate(
   const variable: Record<string, object> = {
     aws_region: {
       type: "string",
-      description: "Região AWS: use a região da cotação revisada.",
+      description:
+        "Região AWS aprovada; valide disponibilidade e custos antes de aplicar.",
     },
     project_name: {
       type: "string",
@@ -61,7 +63,7 @@ export function awsTemplate(
         ),
         instance_type: addVar(
           "instance_type",
-          "Tipo da instância correspondente à cotação.",
+          "Tipo da instância aprovado; valide capacidade e custos antes de aplicar.",
         ),
         subnet_id: addVar(
           "app_subnet_id",
@@ -88,7 +90,7 @@ export function awsTemplate(
         engine: "postgres",
         instance_class: addVar(
           "db_instance_class",
-          "Classe RDS correspondente à cotação.",
+          "Classe RDS aprovada; valide capacidade e custos antes de aplicar.",
         ),
         allocated_storage: addVar(
           "db_storage_gb",
@@ -160,7 +162,10 @@ export function awsTemplate(
     variable,
     resource,
   };
-  return [
+  const costNotice = unpriced
+    ? "## Custo não estimado\n\nEsta arquitetura foi aprovada sem cotação. Não há total mensal calculado nem garantia de adequação ao orçamento. Estime os custos na região escolhida antes de qualquer provisionamento.\n\n"
+    : "";
+  const files = [
     {
       path: "infra/terraform/main.tf.json",
       content: JSON.stringify(main, null, 2) + "\n",
@@ -184,4 +189,12 @@ export function awsTemplate(
         )}\n\n## Validação manual\n\nExecute terraform init -backend=false e terraform validate após baixar o PR. Configure o backend seguro e revise terraform plan separadamente, com autorização da sua equipe. Nenhum apply automático foi incluído.\n`,
     },
   ];
+  const readme = files.find((file) => file.path.endsWith("README.md"))!;
+  readme.content = readme.content
+    .replace("## Antes de usar", `${costNotice}## Antes de usar`)
+    .replace(
+      "da sua conta e da cotação revisada",
+      "da sua conta e da arquitetura aprovada; confira a cotação quando disponível",
+    );
+  return files;
 }

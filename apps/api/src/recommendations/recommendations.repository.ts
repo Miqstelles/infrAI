@@ -1,11 +1,48 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service.js";
 import type { Prisma } from "../generated/prisma/client.js";
-import type { Plan } from "../agent/agent.contracts.js";
+import type { Plan, UnpricedPlan } from "../agent/agent.contracts.js";
 import type { Quote } from "../agent/cost-calculator.js";
 @Injectable()
 export class RecommendationsRepository {
   constructor(private readonly db: PrismaService) {}
+  async createConfirmedUnpriced(
+    demandProfileId: string,
+    recommendationId: string,
+    draftId: string,
+    plan: UnpricedPlan,
+    model: string,
+    client: Prisma.TransactionClient,
+  ) {
+    await client.recommendation.create({
+      data: {
+        id: recommendationId,
+        demandProfileId,
+        version: 1,
+        status: "PROCESSANDO",
+        idempotencyKey: draftId,
+        summary: plan.summary,
+        assumptions: plan.assumptions,
+        llmModel: model,
+        alternatives: {
+          create: {
+            name: "Arquitetura AWS · custo não estimado",
+            description: plan.summary,
+            currency: "USD",
+            estimatedMonthlyCost: null,
+            architectureSpec: {
+              provider: plan.provider,
+              services: plan.services,
+            },
+          },
+        },
+      },
+    });
+    return client.recommendation.update({
+      where: { id: recommendationId },
+      data: { status: "CONCLUIDA", completedAt: new Date() },
+    });
+  }
   async createConfirmed(
     demandProfileId: string,
     recommendationId: string,

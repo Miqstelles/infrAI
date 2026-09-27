@@ -5,7 +5,7 @@
 No consultor de um projeto de base existente, a seção **Terraform e GitHub** oferece três etapas:
 
 1. Autorizar e clicar **Ler código do GitHub**. A API enfileira uma [inspeção assíncrona](inspecao-assincrona.md), fixa um commit SHA e indexa os arquivos elegíveis. Ao concluir, prepara uma mensagem para pedir análise AWS ao consultor; o usuário envia após conferir cobertura e arquivos.
-2. Conversar com o GLM, revisar e **confirmar perfil e arquitetura**. Depois clicar **Gerar arquivos AWS**. O modelo escolhe serviços do catálogo; o Terraform é gerado por templates controlados, não por execução de código do modelo.
+2. Conversar com o GLM, revisar e **confirmar perfil e arquitetura**. Depois clicar **Gerar arquivos AWS**. Com preços, o modelo escolhe serviços do catálogo; sem cotação, pode propor os recursos AWS permitidos com **custo não estimado**. O Terraform é gerado por templates controlados, não por execução de código do modelo. Veja [Terraform sem cotação](terraform-sem-cotacao.md).
 3. Conferir todos os arquivos, marcar a aprovação e clicar **Aprovar arquivos e abrir PR**. É criado um PR em rascunho na branch `infrai/terraform-<generationId>`. Não há commit na branch principal, merge, apply ou deploy automático.
 
 Suporte inicial escolhido: AWS EC2 (1–10 instâncias), RDS PostgreSQL (uma instância), S3 e CloudWatch Logs. A geração rejeita outros serviços/provedores e repositórios com Terraform existente. Não há conversão implícita de GCP/Azure para AWS.
@@ -25,7 +25,7 @@ Suporte inicial escolhido: AWS EC2 (1–10 instâncias), RDS PostgreSQL (uma ins
 
 Nas **Repository permissions**, configurar **Contents: Read and write** e **Pull requests: Read and write**; Metadata continua leitura. Aprovar a atualização das permissões nas instalações existentes. Não é necessário mudar callback ou webhook URL. A cada operação, a API emite token limitado a um único repositório, com leitura na inspeção e escrita apenas na publicação.
 
-Publicar a API usando o Dockerfile atualizado (inclui Terraform 1.14.5) e atualizar o frontend. A API precisa de saída HTTPS para GitHub, registry.terraform.io e distribuição oficial do provider AWS. Localmente, disponibilizar `terraform` no PATH. Não há nova chave AWS, nova variável obrigatória ou migration nesta entrega.
+Publicar a API usando o Dockerfile atualizado (inclui Terraform 1.14.5) e atualizar o frontend. A API precisa de saída HTTPS para GitHub, registry.terraform.io e distribuição oficial do provider AWS. Localmente, disponibilizar `terraform` no PATH. Não há nova chave AWS ou variável obrigatória. Aplicar as migrations pendentes antes do deploy, incluindo a inspeção assíncrona e `20260926140000_unpriced_architecture` para arquiteturas sem cotação.
 
 As permissões podem precisar de aprovação do administrador de uma organização; políticas do GitHub também podem impedir PRs em rascunho ou escritas pelo App. Erros não resultam em merge ou force push.
 

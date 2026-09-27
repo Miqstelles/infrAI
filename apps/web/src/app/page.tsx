@@ -108,6 +108,7 @@ export default function DashboardPage() {
                 const lowestCost = recommendation?.alternatives.reduce<
                   number | null
                 >((lowest, alternative) => {
+                  if (alternative.estimatedMonthlyCost === null) return lowest;
                   const cost = Number(alternative.estimatedMonthlyCost);
                   return lowest === null || cost < lowest ? cost : lowest;
                 }, null);
@@ -154,7 +155,9 @@ export default function DashboardPage() {
                         ) : null}
                         <strong>
                           {lowestCost === null || lowestCost === undefined
-                            ? "—"
+                            ? recommendation?.status === "CONCLUIDA"
+                              ? "Custo não estimado"
+                              : "—"
                             : `a partir de ${formatCurrency(lowestCost)}`}
                         </strong>
                       </div>

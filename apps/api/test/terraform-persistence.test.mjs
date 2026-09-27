@@ -18,7 +18,7 @@ assert.equal(
 const { repositories: r, disconnect } = createMaintenanceContext(url);
 after(disconnect);
 const sha = "a".repeat(40);
-async function fixture() {
+async function fixture(unpriced = false) {
   const ownerId = randomUUID();
   await r.identity.upsertUser({
     id: ownerId,
@@ -61,7 +61,7 @@ async function fixture() {
     },
   });
   const tools = new AgentTools(r.agent, r.projects);
-  const plan = {
+  const pricedPlan = {
     productType: "Web",
     stack: ["Next.js"],
     estimatedUsers: 100,
@@ -71,6 +71,17 @@ async function fixture() {
     assumptions: ["Carga estimada"],
     items: [{ priceId: price.id, quantity: 1, justification: "Uma instância" }],
   };
+  const { items: _items, ...profile } = pricedPlan;
+  const plan = unpriced
+    ? {
+        ...profile,
+        pricingStatus: "UNESTIMATED",
+        provider: "aws",
+        services: [
+          { slug: "amazon-ec2", quantity: 1, justification: "Uma instância" },
+        ],
+      }
+    : pricedPlan;
   const config = new AgentConfig(
     new ConfigService({ AGENT_ENABLED: "true", GLM_API_KEY: "test" }),
   );
@@ -82,7 +93,7 @@ async function fixture() {
       outputTokens: 10,
       calls: [],
       draft: await tools.execute(
-        "propor_plano",
+        unpriced ? "propor_arquitetura_sem_custo" : "propor_plano",
         plan,
         ownerId,
         project.id,
@@ -177,8 +188,66 @@ async function fixture() {
     target,
     snapshot,
     published: () => published,
+    agent,
+    sessionId: session.id,
+    draftId: turn.draftId,
   };
 }
+
+test("should confirm and generate an unpriced architecture with null cost and no priced items", async () => {
+  // GIVEN: A separately confirmed unpriced draft in PostgreSQL
+  const f = await fixture(true);
+  // WHEN: Generating Terraform using the persisted specification
+  const actual = await f.target.prepare(
+    f.ownerId,
+    f.projectId,
+    f.recommendationId,
+  );
+  // THEN: No made-up price, valid artifact contract and no external publication
+  const saved = await r.recommendations.findWithItems({
+    where: { id: f.recommendationId },
+  });
+  assert.equal(saved.status, "CONCLUIDA");
+  assert.equal(saved.alternatives[0].estimatedMonthlyCost, null);
+  assert.deepEqual(saved.alternatives[0].items, []);
+  assert.deepEqual(saved.alternatives[0].architectureSpec, {
+    provider: "aws",
+    services: [
+      { slug: "amazon-ec2", quantity: 1, justification: "Uma instância" },
+    ],
+  });
+  assert.equal(actual.files.length, 4);
+  assert.match(
+    actual.files.find((file) => file.path.endsWith("README.md")).content,
+    /Custo não estimado/,
+  );
+  assert.equal(f.published(), 0);
+});
+
+test("should keep unpriced confirmation idempotent in PostgreSQL", async () => {
+  // GIVEN
+  const f = await fixture(true);
+  // WHEN
+  const actual = await f.agent.confirm(f.ownerId, f.sessionId, f.draftId);
+  // THEN
+  assert.equal(actual.recommendationId, f.recommendationId);
+  const saved = await r.recommendations.findWithItems({
+    where: { id: actual.recommendationId },
+  });
+  assert.equal(saved.alternatives.length, 1);
+  assert.equal(saved.alternatives[0].estimatedMonthlyCost, null);
+});
+
+test("should deny unpriced generation through another owner's confirmation", async () => {
+  // GIVEN
+  const f = await fixture(true);
+  // WHEN / THEN
+  await assert.rejects(
+    f.target.prepare(randomUUID(), f.projectId, f.recommendationId),
+    { status: 404 },
+  );
+  assert.equal(f.published(), 0);
+});
 
 test("should persist a validated preview without publishing to GitHub", async () => {
   // GIVEN: A confirmed architecture and inspected repository in a real database

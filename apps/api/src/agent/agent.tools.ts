@@ -4,6 +4,7 @@ import {
   planSchema,
   sanitize,
   toolSchemas,
+  unpricedPlanSchema,
 } from "./agent.contracts.js";
 import { calculateQuote } from "./cost-calculator.js";
 import { AgentRepository } from "./agent.repository.js";
@@ -69,6 +70,9 @@ export class AgentTools {
           items,
           await reader.prices(items.map((item) => item.priceId)),
         );
+      } else if (name === "propor_arquitetura_sem_custo") {
+        const plan = sanitize(parseInput(unpricedPlanSchema, args));
+        result = { plan, quote: null, requiresConfirmation: true };
       } else if (name === "propor_plano") {
         const plan = sanitize(parseInput(planSchema, args));
         const quote = calculateQuote(

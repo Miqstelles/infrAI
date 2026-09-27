@@ -204,7 +204,15 @@ function CompletedRecommendation({
       id: string;
       name: string;
       description: string;
-      estimatedMonthlyCost: { toString(): string };
+      estimatedMonthlyCost: { toString(): string } | null;
+      architectureSpec?: {
+        provider: "aws";
+        services: Array<{
+          slug: string;
+          quantity: number;
+          justification: string;
+        }>;
+      } | null;
       currency: string;
       items: Array<{
         id: string;
@@ -228,9 +236,11 @@ function CompletedRecommendation({
   assumptions: string[];
 }) {
   const lowestCost = Math.min(
-    ...recommendation.alternatives.map((alternative) =>
-      Number(alternative.estimatedMonthlyCost.toString()),
-    ),
+    ...recommendation.alternatives
+      .filter((alternative) => alternative.estimatedMonthlyCost !== null)
+      .map((alternative) =>
+        Number(alternative.estimatedMonthlyCost!.toString()),
+      ),
   );
   const budget = Number(profile.monthlyBudget.toString());
   const stack = Array.isArray(profile.stack)
@@ -281,14 +291,19 @@ function CompletedRecommendation({
 
         <div className="alternatives-grid">
           {recommendation.alternatives.map((alternative, index) => {
-            const cost = Number(alternative.estimatedMonthlyCost.toString());
-            const isRecommended = cost === lowestCost;
+            const cost =
+              alternative.estimatedMonthlyCost === null
+                ? null
+                : Number(alternative.estimatedMonthlyCost.toString());
+            const isRecommended = cost !== null && cost === lowestCost;
             const budgetUsage =
-              budget > 0
-                ? Math.min(100, Math.round((cost / budget) * 100))
-                : cost > 0
-                  ? 100
-                  : 0;
+              cost === null
+                ? null
+                : budget > 0
+                  ? Math.min(100, Math.round((cost / budget) * 100))
+                  : cost > 0
+                    ? 100
+                    : 0;
 
             return (
               <article
@@ -319,20 +334,43 @@ function CompletedRecommendation({
                 <div className="alternative-cost">
                   <span>Custo estimado</span>
                   <strong>
-                    {formatCurrency(cost)}
-                    <small>/mês</small>
+                    {cost === null
+                      ? "Custo não estimado"
+                      : formatCurrency(cost)}
+                    {cost !== null && <small>/mês</small>}
                   </strong>
-                  <div
-                    className="budget-track"
-                    aria-label={`${budgetUsage}% do orçamento informado`}
-                  >
-                    <i style={{ width: `${budgetUsage}%` }} />
-                  </div>
-                  <small>{budgetUsage}% do orçamento informado</small>
+                  {budgetUsage !== null ? (
+                    <>
+                      <div
+                        className="budget-track"
+                        aria-label={`${budgetUsage}% do orçamento informado`}
+                      >
+                        <i style={{ width: `${budgetUsage}%` }} />
+                      </div>
+                      <small>{budgetUsage}% do orçamento informado</small>
+                    </>
+                  ) : (
+                    <small>
+                      Arquitetura aprovada sem cotação. Verifique os custos
+                      antes de provisionar.
+                    </small>
+                  )}
                 </div>
 
                 <div className="service-stack">
                   <p className="eyebrow">Composição</p>
+                  {alternative.architectureSpec?.services.map((item) => (
+                    <div className="service-row" key={item.slug}>
+                      <span className="service-icon">
+                        <Cloud size={17} aria-hidden="true" />
+                      </span>
+                      <div>
+                        <strong>{item.slug}</strong>
+                        <small>{item.justification}</small>
+                      </div>
+                      <b>{item.quantity} recurso(s)</b>
+                    </div>
+                  ))}
                   {alternative.items.map((item) => {
                     const Icon = serviceIcon(item.cloudService.category);
                     return (
@@ -353,9 +391,11 @@ function CompletedRecommendation({
                 <footer>
                   <span>
                     <Check size={15} />{" "}
-                    {cost <= budget
-                      ? "Dentro do orçamento"
-                      : "Acima do orçamento informado"}
+                    {cost === null
+                      ? "Orçamento ainda não validado"
+                      : cost <= budget
+                        ? "Dentro do orçamento"
+                        : "Acima do orçamento informado"}
                   </span>
                   <button type="button">
                     Ver detalhes técnicos <ExternalLink size={14} />

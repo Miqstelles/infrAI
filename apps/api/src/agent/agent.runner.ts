@@ -6,6 +6,7 @@ import {
   SYSTEM_PROMPT,
   toolDefinitions,
   type Plan,
+  type UnpricedPlan,
 } from "./agent.contracts.js";
 import { GlmProvider, LlmError, type LlmMessage } from "./glm.provider.js";
 
@@ -22,7 +23,7 @@ export type RunResult = {
   inputTokens: number;
   outputTokens: number;
   calls: Trace[];
-  draft?: { plan: Plan; quote: Quote };
+  draft?: { plan: Plan; quote: Quote } | { plan: UnpricedPlan; quote: null };
 };
 @Injectable()
 export class AgentRunner {
@@ -199,8 +200,12 @@ export class AgentRunner {
             durationMs: Date.now() - started,
           });
           if (call.function.name === "buscar_catalogo") catalogCalls++;
-          if (call.function.name === "propor_plano")
-            result.draft = value as { plan: Plan; quote: Quote };
+          if (
+            ["propor_plano", "propor_arquitetura_sem_custo"].includes(
+              call.function.name,
+            )
+          )
+            result.draft = value as NonNullable<RunResult["draft"]>;
           if (call.function.name === "encerrar_consulta") {
             result.stopReason = "escalated";
             return this.stopped(result);

@@ -120,6 +120,7 @@ export class ProjectsRepository {
                   select: {
                     name: true,
                     estimatedMonthlyCost: true,
+                    architectureSpec: true,
                     currency: true,
                     items: {
                       take: 12,

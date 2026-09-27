@@ -35,6 +35,7 @@ ficam fora da formatação; os schemas Prisma continuam usando `pnpm db:format`.
 - [Deploy da API NestJS no Railway](deploy/railway-api.md)
 - [Consultor GLM: configuração, limites e testes](ia/integracao-glm.md)
 - [Leitura do código, Terraform AWS e entrega por PR](ia/terraform-github.md)
+- [Arquitetura AWS e Terraform sem cotação](ia/terraform-sem-cotacao.md)
 - [Inspeção assíncrona: fila, cobertura e acesso ao código](ia/inspecao-assincrona.md)
 - [PDF consolidado dos diagramas UML](modelagem/diagramas-uml.pdf)
 - [Fontes PlantUML e SVGs](modelagem/uml)
