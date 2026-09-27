@@ -9,6 +9,7 @@ import {
   parseGenerationResponse,
 } from "./generation-response.js";
 import type { DynamicArchitecture } from "./architecture.contracts.js";
+import { ALLOWED_HCL_FUNCTIONS } from "./function-policy.js";
 
 @Injectable()
 export class TerraformGenerator {
@@ -67,6 +68,7 @@ Declare depends_on exatamente com os endereços da lista aprovada de cada recurs
 Use referências entre os recursos aprovados. Para infraestrutura externa, IDs/ARNs/certificados/imagem de container são variáveis explícitas sem valores inventados.
 Blocos de topo permitidos: resource, variable, locals, output. Proibidos: terraform, provider, module, data, import, removed, check, ephemeral, provisioner, connection, dynamic.
 Proibidos: user_data/scripts, credenciais, senhas literais, secret_string, arquivos locais, funções file/templatefile/pathexpand/fileset e funções de provider. Use jsonencode para políticas IAM e container_definitions. Nunca inclua segredos em variáveis default ou outputs.
+Funções permitidas pela política HCL (lista completa): ${ALLOWED_HCL_FUNCTIONS.join(", ")}. Toda função fora desta lista será rejeitada, mesmo que exista no Terraform. Reescreva com funções permitidas ou use uma variável de entrada obrigatória, sem default sensível, preservando os recursos aprovados.
 Priorize buckets e bancos privados, criptografia, TLS e menor privilégio IAM. Exposição pública apenas se necessária e aprovada no propósito do recurso.
 Consulte o schema fornecido, respeitando required/optional e blocos aninhados. Não declare atributos computed-only.
 Não invente preços nem declare que tudo foi lido ou auditado. Se faltar configuração operacional, declare variáveis descritivas obrigatórias.

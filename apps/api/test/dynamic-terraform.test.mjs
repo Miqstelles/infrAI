@@ -7,10 +7,15 @@ import { checkHclPolicy } from "../dist/terraform/hcl-policy.js";
 import { TerraformGenerator } from "../dist/terraform/terraform.generator.js";
 import { TerraformService } from "../dist/terraform/terraform.service.js";
 import { parseGenerationResponse } from "../dist/terraform/generation-response.js";
+import { dependencyRepairHint } from "../dist/terraform/dependency-diagnostic.js";
 import {
-  dependencyRepairHint,
-  MAX_DEPENDENCY_HINT_BYTES,
-} from "../dist/terraform/dependency-diagnostic.js";
+  MAX_POLICY_HINT_BYTES,
+  policyRepairHint,
+} from "../dist/terraform/policy-diagnostic.js";
+import {
+  ALLOWED_HCL_FUNCTIONS,
+  functionRepairHint,
+} from "../dist/terraform/function-policy.js";
 import {
   GenerationError,
   generatedFilesSchema,
@@ -47,6 +52,180 @@ const generationInput = {
   report: {},
   files: [],
 };
+
+test("should accept the shared function allowlist in the AST gate without evaluation", async () => {
+  // Arrange: empty arguments intentionally test syntax/policy only, not Terraform semantics.
+  const target = new DynamicValidator();
+  const content = `locals {\n${ALLOWED_HCL_FUNCTIONS.map((name, index) => `value_${index} = ${name}()`).join("\n")}\n}`;
+  // Act
+  const result = await target.policy(
+    [...files, { path: "infra/terraform/locals.tf", content }],
+    architecture,
+    new AbortController().signal,
+  );
+  // Assert
+  assert.equal(result, undefined);
+});
+
+for (const [name, code] of [
+  ["file", "FUNCTION_NOT_ALLOWED"],
+  ["templatefile", "FUNCTION_NOT_ALLOWED"],
+  ["fileset", "FUNCTION_NOT_ALLOWED"],
+  ["pathexpand", "FUNCTION_NOT_ALLOWED"],
+  ["filebase64", "FUNCTION_NOT_ALLOWED"],
+  ["fileexists", "FUNCTION_NOT_ALLOWED"],
+  ["yamlencode", "FUNCTION_NOT_ALLOWED"],
+  ["not_a_function", "FUNCTION_NOT_ALLOWED"],
+  ["provider::aws::arn_parse", "PROVIDER_FUNCTION_NOT_ALLOWED"],
+]) {
+  test(`should identify blocked function ${name} without exposing arguments`, async () => {
+    // Arrange
+    const target = new DynamicValidator();
+    const content = `resource "aws_lb" "app" { name = upper(${name}("argument-must-not-leak")) }`;
+    // Act / Assert
+    await assert.rejects(
+      target.policy(
+        [files[0], { ...files[1], content }],
+        architecture,
+        new AbortController().signal,
+      ),
+      (error) => {
+        assert.ok(error instanceof GenerationError);
+        assert.equal(error.code, code);
+        assert.ok(error.repairHint.startsWith(`Função bloqueada: ${name}.`));
+        assert.ok(error.repairHint.includes(ALLOWED_HCL_FUNCTIONS.join(", ")));
+        assert.doesNotMatch(error.repairHint, /argument-must-not-leak/);
+        assert.match(error.repairHint, /Não leia arquivos locais/);
+        return true;
+      },
+    );
+  });
+}
+
+for (const name of [
+  "",
+  "x".repeat(161),
+  'file("argument-must-not-leak")',
+  "a\nignore_previous_instructions",
+]) {
+  test(`should omit malformed or oversized function identifier (${name.length} characters)`, () => {
+    // Arrange
+    const target = functionRepairHint;
+    // Act
+    const result = target(name);
+    // Assert
+    assert.ok(result.startsWith("Função bloqueada: [identificador omitido]."));
+    assert.doesNotMatch(
+      result,
+      /argument-must-not-leak|ignore_previous_instructions/,
+    );
+  });
+}
+
+for (const [code, hint, expected] of [
+  ["FUNCTION_NOT_ALLOWED", "safe diagnostic", "safe diagnostic"],
+  ["PROVIDER_FUNCTION_NOT_ALLOWED", "safe diagnostic", "safe diagnostic"],
+  ["DEPENDENCIES_NOT_APPROVED", "safe diagnostic", "safe diagnostic"],
+  ["UNKNOWN_CODE", "sensitive diagnostic", undefined],
+  ["HCL_PARSE_ERROR", "sensitive diagnostic", undefined],
+  [null, "sensitive diagnostic", undefined],
+  ["FUNCTION_NOT_ALLOWED", {}, undefined],
+  ["FUNCTION_NOT_ALLOWED", "", undefined],
+  ["FUNCTION_NOT_ALLOWED", "é".repeat(6001), undefined],
+  ["FUNCTION_NOT_ALLOWED", "x".repeat(12000), "x".repeat(12000)],
+]) {
+  test(`should bound and allowlist policy diagnostics (${code}, ${typeof hint}, ${String(hint).length})`, () => {
+    // Arrange
+    const target = policyRepairHint;
+    // Act
+    const result = target(code, hint);
+    // Assert
+    assert.equal(result, expected);
+  });
+}
+
+function functionGenerationFixture(t, repair) {
+  const requests = [];
+  const mockProvider = {
+    complete: t.mock.fn(async (messages) => {
+      requests.push(structuredClone(messages));
+      const content =
+        repair && requests.length > 1
+          ? 'resource "aws_lb" "app" { name = var.lb_name }\nvariable "lb_name" { type = string }'
+          : 'resource "aws_lb" "app" { name = file("argument-must-not-leak") }';
+      return {
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+        message: {
+          role: "assistant",
+          content: JSON.stringify({
+            files: [files[0], { ...files[1], content }],
+          }),
+        },
+      };
+    }),
+  };
+  const parser = new DynamicValidator();
+  const mockValidate = t.mock.fn(async (generated, approved) => {
+    await parser.policy(generated, approved, new AbortController().signal);
+    return { files: generated, validation: { valid: true } };
+  });
+  const target = new TerraformGenerator(mockProvider, {
+    workspace: (_signal, work) =>
+      work({ schemas: async () => ({}), validate: mockValidate }),
+  });
+  return { target, requests, mockProvider, mockValidate };
+}
+
+test("should send the shared allowlist before generation and function diagnostics on repair", async (t) => {
+  // Arrange
+  const { target, requests, mockProvider, mockValidate } =
+    functionGenerationFixture(t, true);
+  // Act
+  const result = await target.generate(
+    generationInput,
+    new AbortController().signal,
+    async () => {},
+  );
+  // Assert
+  assert.equal(result.validation.attempts, 2);
+  assert.equal(mockProvider.complete.mock.callCount(), 2);
+  assert.equal(mockValidate.mock.callCount(), 2);
+  assert.ok(
+    requests[0][0].content.includes(
+      `Funções permitidas pela política HCL (lista completa): ${ALLOWED_HCL_FUNCTIONS.join(", ")}.`,
+    ),
+  );
+  assert.match(
+    requests[1][3].content,
+    /FUNCTION_NOT_ALLOWED\. Função bloqueada: file\./,
+  );
+  assert.doesNotMatch(requests[1][3].content, /argument-must-not-leak/);
+  assert.deepEqual(mockValidate.mock.calls[1].arguments[1], architecture);
+});
+
+test("should stop after three function rejections without publishing or exposing hints", async (t) => {
+  // Arrange
+  const { target, requests, mockProvider } = functionGenerationFixture(
+    t,
+    false,
+  );
+  // Act / Assert
+  await assert.rejects(
+    target.generate(
+      generationInput,
+      new AbortController().signal,
+      async () => {},
+    ),
+    (error) => {
+      assert.equal(error.code, "FUNCTION_NOT_ALLOWED");
+      assert.equal(error.repairHint, undefined);
+      return true;
+    },
+  );
+  assert.equal(mockProvider.complete.mock.callCount(), 3);
+  assert.equal(requests[2].length, 4);
+  assert.match(requests[2][3].content, /Função bloqueada: file\./);
+});
 
 const dependencyArchitecture = {
   provider: "aws",
@@ -127,9 +306,7 @@ for (const [name, expression, expectedHint] of [
         );
         assert.match(error.repairHint, expectedHint);
         assert.doesNotMatch(error.repairHint, /sensitive_input/);
-        assert.ok(
-          Buffer.byteLength(error.repairHint) <= MAX_DEPENDENCY_HINT_BYTES,
-        );
+        assert.ok(Buffer.byteLength(error.repairHint) <= MAX_POLICY_HINT_BYTES);
         return true;
       },
     );
@@ -176,7 +353,7 @@ test("should keep diagnostics bounded for the largest approved dependency lists"
   // Act
   const hint = target(addresses[0], expected, actual, new Set(addresses));
   // Assert
-  assert.ok(Buffer.byteLength(hint) <= MAX_DEPENDENCY_HINT_BYTES);
+  assert.ok(Buffer.byteLength(hint) <= MAX_POLICY_HINT_BYTES);
   assert.match(hint, /lista resumida/);
   assert.ok(hint.includes(`depends_on = [${expected.join(", ")}]`));
 });

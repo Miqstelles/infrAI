@@ -4,6 +4,7 @@ import type { ArtifactFile } from "./aws-template.js";
 import type { DynamicArchitecture } from "./architecture.contracts.js";
 import { GenerationError } from "./dynamic-files.js";
 import { dependencyRepairHint } from "./dependency-diagnostic.js";
+import { functionRepairHint, isAllowedHclFunction } from "./function-policy.js";
 
 const require = createRequire(import.meta.url);
 let language: Promise<Language> | undefined;
@@ -15,11 +16,6 @@ function loadLanguage() {
     ),
   ));
 }
-const functions = new Set(
-  `abs ceil floor min max pow log signum parseint chomp format formatlist indent join lower upper replace split strrev substr title trim trimprefix trimsuffix trimspace coalesce coalescelist compact concat contains distinct element flatten index keys length lookup matchkeys merge one range reverse setintersection setproduct setsubtract setunion slice sort sum tolist tomap toset transpose values zipmap alltrue anytrue jsonencode jsondecode base64encode base64decode urlencode cidrhost cidrnetmask cidrsubnet cidrsubnets can try tostring tonumber tobool nonsensitive sensitive regex regexall list set map object tuple optional`.split(
-    " ",
-  ),
-);
 const topLevelBlocks = new Set(["resource", "variable", "output", "locals"]);
 const deniedBlocks = new Set(["provisioner", "connection", "dynamic"]);
 const deniedAttributes = new Set([
@@ -91,8 +87,13 @@ export async function checkHclPolicy(
           if (node.isMissing || node.isError) fail("HCL_PARSE_ERROR");
           if (node.type === "function_call") {
             const name = child(node, "identifier")?.text ?? "";
-            if (name.includes("::")) fail("PROVIDER_FUNCTION_NOT_ALLOWED");
-            if (!functions.has(name)) fail("FUNCTION_NOT_ALLOWED");
+            if (!isAllowedHclFunction(name))
+              throw new GenerationError(
+                name.includes("::")
+                  ? "PROVIDER_FUNCTION_NOT_ALLOWED"
+                  : "FUNCTION_NOT_ALLOWED",
+                functionRepairHint(name),
+              );
           }
           if (
             node.type === "block" &&

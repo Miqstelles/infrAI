@@ -1,5 +1,3 @@
-export const MAX_DEPENDENCY_HINT_BYTES = 12000;
-
 /** Only approved addresses may enter diagnostics; never echo arbitrary HCL expressions. */
 export function dependencyRepairHint(
   address: string,

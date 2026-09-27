@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { ArtifactFile } from "./aws-template.js";
 import type { DynamicArchitecture } from "./architecture.contracts.js";
-import { MAX_DEPENDENCY_HINT_BYTES } from "./dependency-diagnostic.js";
+import { policyRepairHint } from "./policy-diagnostic.js";
 import {
   GenerationError,
   PROVIDER_HCL,
@@ -53,12 +53,7 @@ export class DynamicValidator {
                   /^[A-Z_]{1,80}$/.test(result.code)
                     ? result.code
                     : "HCL_POLICY_FAILED",
-                  result.code === "DEPENDENCIES_NOT_APPROVED" &&
-                    typeof result.repairHint === "string" &&
-                    Buffer.byteLength(result.repairHint) <=
-                      MAX_DEPENDENCY_HINT_BYTES
-                    ? result.repairHint
-                    : undefined,
+                  policyRepairHint(result.code, result.repairHint),
                 ),
               );
           } catch {

@@ -1,7 +1,7 @@
 import { checkHclPolicy } from "./hcl-policy.js";
 import { dynamicArchitectureSchema } from "./architecture.contracts.js";
 import { GenerationError, generatedFilesSchema } from "./dynamic-files.js";
-import { MAX_DEPENDENCY_HINT_BYTES } from "./dependency-diagnostic.js";
+import { policyRepairHint } from "./policy-diagnostic.js";
 
 // Separate Node process: parsing untrusted text cannot block the Nest event loop.
 // The parent enforces timeout, heap limit, minimal environment and cancellation.
@@ -23,11 +23,8 @@ try {
   const code =
     error instanceof GenerationError ? error.code : "HCL_PARSE_ERROR";
   const repairHint =
-    error instanceof GenerationError &&
-    code === "DEPENDENCIES_NOT_APPROVED" &&
-    error.repairHint &&
-    Buffer.byteLength(error.repairHint) <= MAX_DEPENDENCY_HINT_BYTES
-      ? error.repairHint
+    error instanceof GenerationError
+      ? policyRepairHint(code, error.repairHint)
       : undefined;
   process.stdout.write(JSON.stringify({ valid: false, code, repairHint }));
   process.exitCode = 1;
