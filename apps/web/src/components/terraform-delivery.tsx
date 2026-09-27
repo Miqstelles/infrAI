@@ -315,6 +315,26 @@ function generationError(code?: string | null) {
     PROVIDER_RATE_LIMIT:
       "O provedor de IA atingiu o limite de requisições. Aguarde antes de tentar novamente.",
     PROVIDER_AUTH: "A chave do provedor de IA precisa ser revisada na API.",
+    PROVIDER_UNAVAILABLE:
+      "O serviço de IA está indisponível. Aguarde e tente gerar a infra novamente.",
+    INVALID_GENERATION_JSON:
+      "A IA não conseguiu retornar a resposta no formato esperado. Tente gerar a infra novamente; não é necessário alterar a proposta por esse erro.",
+    INVALID_GENERATION_FILES:
+      "A IA retornou arquivos incompletos ou fora do formato permitido. Tente gerar a infra novamente. Se persistir, informe este código ao suporte: INVALID_GENERATION_FILES.",
+    INVALID_JSON_OR_FILES:
+      "Esta geração falhou com um diagnóstico antigo e genérico. Após atualizar a API, tente gerar a infra novamente para obter o motivo específico.",
+    INVALID_RESPONSE:
+      "O serviço de IA enviou uma resposta que a API não conseguiu interpretar. Tente gerar a infra novamente.",
+    INCOMPLETE_RESPONSE:
+      "A resposta da IA foi interrompida antes de concluir os arquivos. Tente novamente; se persistir, divida a arquitetura em uma proposta menor.",
+    GENERATION_BUDGET_EXHAUSTED:
+      "A geração atingiu o limite de contexto e uso da IA. Peça ao consultor uma proposta menor antes de gerar novamente.",
+    GENERATION_PROGRESS_FAILED:
+      "A API não conseguiu salvar o progresso da geração. Confira a conexão com o banco e tente novamente. Código: GENERATION_PROGRESS_FAILED.",
+    VALIDATION_RUNTIME_FAILED:
+      "Houve uma falha interna ao verificar os arquivos. Confira os logs e o ambiente da API antes de tentar novamente. Código: VALIDATION_RUNTIME_FAILED.",
+    VALIDATION_FAILED:
+      "O Terraform encontrou erros nos arquivos que a IA não conseguiu corrigir. Tente gerar novamente; se persistir, peça uma revisão da arquitetura.",
     SOURCE_CHANGED:
       "A inspeção mudou ou expirou. Atualize a leitura do repositório.",
     CONNECTION_CHANGED: "A conexão com GitHub mudou. Faça uma nova inspeção.",
@@ -325,11 +345,13 @@ function generationError(code?: string | null) {
     HCL_PARSER_UNAVAILABLE: "O validador HCL não está configurado na API.",
     TERRAFORM_RUNTIME_UNAVAILABLE:
       "Não foi possível preparar o Terraform/provider. Confira o binário e o acesso ao registry na API.",
+    TERRAFORM_UNAVAILABLE:
+      "Não foi possível executar a validação do Terraform. Confira o ambiente da API antes de tentar novamente.",
     GENERATION_EXPIRED:
       "O prazo da geração expirou. Você pode tentar novamente.",
   };
   return (
     labels[code ?? ""] ??
-    `A geração não passou pelas verificações (${code ?? "GENERATION_FAILED"}). Peça uma revisão da proposta ou tente novamente.`
+    `Não foi possível concluir a geração. Tente novamente; se persistir, informe este código ao suporte: ${code ?? "GENERATION_FAILED"}.`
   );
 }

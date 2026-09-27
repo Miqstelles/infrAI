@@ -29,15 +29,36 @@ export const generatedFilesSchema = z
       .min(1)
       .max(24),
   })
-  .refine(
-    ({ files }) =>
-      new Set(files.map((f) => f.path)).size === files.length &&
-      files.every(
-        (f) => !/(?:^|\/)(?:main|override|.*_override)\.tf$/.test(f.path),
-      ) &&
-      files.some((f) => f.path === "infra/terraform/variables.tf") &&
-      files.reduce((n, f) => n + Buffer.byteLength(f.content), 0) <= 200000,
-  );
+  .superRefine(({ files }, context) => {
+    const paths = new Set<string>();
+    files.forEach((file, index) => {
+      if (paths.has(file.path))
+        context.addIssue({
+          code: "custom",
+          path: ["files", index, "path"],
+          message: "DUPLICATE_FILE_PATH",
+        });
+      paths.add(file.path);
+      if (/(?:^|\/)(?:main|override|.*_override)\.tf$/.test(file.path))
+        context.addIssue({
+          code: "custom",
+          path: ["files", index, "path"],
+          message: "RESERVED_FILE_PATH",
+        });
+    });
+    if (!paths.has("infra/terraform/variables.tf"))
+      context.addIssue({
+        code: "custom",
+        path: ["files"],
+        message: "VARIABLES_FILE_REQUIRED",
+      });
+    if (files.reduce((n, f) => n + Buffer.byteLength(f.content), 0) > 200000)
+      context.addIssue({
+        code: "custom",
+        path: ["files"],
+        message: "FILES_BYTE_LIMIT",
+      });
+  });
 
 export function validDynamicFiles(files: ArtifactFile[]) {
   const paths = new Set(files.map((file) => file.path));
@@ -63,7 +84,10 @@ export function validDynamicFiles(files: ArtifactFile[]) {
 }
 
 export class GenerationError extends Error {
-  constructor(readonly code: string) {
+  constructor(
+    readonly code: string,
+    readonly repairHint?: string,
+  ) {
     super(code);
   }
 }

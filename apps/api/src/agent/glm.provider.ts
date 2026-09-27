@@ -60,7 +60,11 @@ export class GlmProvider {
     messages: LlmMessage[],
     signal: AbortSignal,
     availableTools = toolDefinitions,
-    options: { maxOutput?: number; maxContent?: number } = {},
+    options: {
+      maxOutput?: number;
+      maxContent?: number;
+      jsonOutput?: boolean;
+    } = {},
   ) {
     signal.throwIfAborted();
     const response = await fetch(
@@ -80,6 +84,9 @@ export class GlmProvider {
             ? { tools: availableTools, tool_choice: "auto" }
             : {}),
           stream: false,
+          ...(options.jsonOutput
+            ? { response_format: { type: "json_object" } }
+            : {}),
           max_tokens: Math.min(
             options.maxOutput ?? this.config.maxOutput,
             16000,

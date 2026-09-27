@@ -173,6 +173,7 @@ test("should call inference endpoint with backend key and preserve tool reasonin
   assert.equal(actual.init.headers.Authorization, "Bearer test-only-key");
   assert.equal(actual.body.model, "glm-5.3-flash");
   assert.equal(actual.body.tool_choice, "auto");
+  assert.equal(Object.hasOwn(actual.body, "response_format"), false);
   assert.equal(actual.body.reasoning_effort, "low");
   assert.deepEqual(actual.body.tools.map((tool) => tool.function.name).sort(), [
     "buscar_catalogo",
@@ -185,6 +186,29 @@ test("should call inference endpoint with backend key and preserve tool reasonin
     "simular_custo",
   ]);
   assert.equal(result.message.reasoning_content, "private transient reasoning");
+});
+test("should opt into JSON output only for structured generation", async (t) => {
+  // Arrange
+  const content = JSON.stringify({ files: [] });
+  const mockFetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json(completion({ role: "assistant", content })),
+  );
+  const target = new GlmProvider(config());
+  // Act
+  const result = await target.complete(
+    [{ role: "user", content: "Retorne JSON" }],
+    signal(),
+    [],
+    { maxOutput: 16000, maxContent: 220000, jsonOutput: true },
+  );
+  // Assert
+  const body = JSON.parse(mockFetch.mock.calls[0].arguments[1].body);
+  assert.deepEqual(body.response_format, { type: "json_object" });
+  assert.equal(body.max_tokens, 16000);
+  assert.equal(Object.hasOwn(body, "tools"), false);
+  assert.equal(Object.hasOwn(body, "tool_choice"), false);
+  assert.equal(mockFetch.mock.callCount(), 1);
+  assert.equal(result.message.content, content);
 });
 for (const [status, code] of [
   [401, "PROVIDER_AUTH"],

@@ -6,6 +6,7 @@ import { DynamicValidator } from "../dist/terraform/dynamic-validator.js";
 import { checkHclPolicy } from "../dist/terraform/hcl-policy.js";
 import { TerraformGenerator } from "../dist/terraform/terraform.generator.js";
 import { TerraformService } from "../dist/terraform/terraform.service.js";
+import { parseGenerationResponse } from "../dist/terraform/generation-response.js";
 import {
   GenerationError,
   generatedFilesSchema,
@@ -33,6 +34,294 @@ const files = [
     content: 'resource "aws_lb" "app" { internal = true }\n',
   },
 ];
+
+const generationInput = {
+  architecture,
+  summary: "Aplicação",
+  assumptions: [],
+  commitSha: "a".repeat(40),
+  report: {},
+  files: [],
+};
+
+test("should parse a JSON envelope without changing native HCL bytes", () => {
+  // Arrange
+  const target = parseGenerationResponse;
+  // Act
+  const result = target(JSON.stringify({ files }));
+  // Assert
+  assert.deepEqual(result, files);
+});
+
+for (const content of [
+  null,
+  "",
+  "invalid json",
+  '```json\n{"files":[]}\n```',
+  '{"files":',
+]) {
+  test(`should distinguish invalid JSON (${String(content).slice(0, 20)})`, () => {
+    // Arrange
+    const target = parseGenerationResponse;
+    // Act / Assert
+    assert.throws(
+      () => target(content),
+      (error) => {
+        assert.ok(error instanceof GenerationError);
+        assert.equal(error.code, "INVALID_GENERATION_JSON");
+        assert.match(error.repairHint, /Escape aspas/);
+        return true;
+      },
+    );
+  });
+}
+
+for (const [name, value, hint] of [
+  ["null envelope", null, /files deve ser uma lista/],
+  ["array envelope", files, /files deve ser uma lista/],
+  ["missing files", {}, /files deve ser uma lista/],
+  ["empty list", { files: [] }, /files deve ser uma lista/],
+  ["wrong file shape", { files: [null] }, /files\[0\]/],
+  [
+    "unknown root key",
+    { files, "secret-input-value": true },
+    /use somente files/,
+  ],
+  [
+    "unknown file key",
+    { files: [{ ...files[0], "secret-input-value": true }] },
+    /files\[0\]: use somente/,
+  ],
+  [
+    "invalid path",
+    { files: [{ ...files[0], path: "../secret-input-value.tf" }] },
+    /files\[0\]\.path: use infra/,
+  ],
+  [
+    "empty content",
+    { files: [{ ...files[0], content: "" }] },
+    /files\[0\]\.content: content deve/,
+  ],
+  [
+    "oversized content",
+    { files: [{ ...files[0], content: "x".repeat(60001) }] },
+    /content deve/,
+  ],
+  ["missing content", { files: [{ path: files[0].path }] }, /content deve/],
+  ["duplicate path", { files: [files[0], files[0]] }, /path único/],
+  [
+    "reserved main",
+    { files: [...files, { ...files[1], path: "infra/terraform/main.tf" }] },
+    /Não gere main.tf/,
+  ],
+  [
+    "reserved override",
+    {
+      files: [
+        ...files,
+        { ...files[1], path: "infra/terraform/alb_override.tf" },
+      ],
+    },
+    /Não gere main.tf/,
+  ],
+  [
+    "missing variables",
+    { files: [files[1]] },
+    /Inclua infra\/terraform\/variables.tf/,
+  ],
+  [
+    "too many files",
+    {
+      files: Array.from({ length: 25 }, (_, i) => ({
+        ...files[0],
+        path: i ? `infra/terraform/a${i}.tf` : files[0].path,
+      })),
+    },
+    /files deve ser uma lista de 1 a 24/,
+  ],
+  [
+    "UTF-8 byte limit",
+    {
+      files: Array.from({ length: 4 }, (_, i) => ({
+        path: i ? `infra/terraform/a${i}.tf` : files[0].path,
+        content: "é".repeat(30000),
+      })),
+    },
+    /200000 bytes UTF-8/,
+  ],
+]) {
+  test(`should give safe field diagnostics for ${name}`, () => {
+    // Arrange
+    const target = parseGenerationResponse;
+    // Act / Assert
+    assert.throws(
+      () => target(JSON.stringify(value)),
+      (error) => {
+        assert.ok(error instanceof GenerationError);
+        assert.equal(error.code, "INVALID_GENERATION_FILES");
+        assert.equal(error.message, "INVALID_GENERATION_FILES");
+        assert.match(error.repairHint, hint);
+        assert.doesNotMatch(error.repairHint, /secret-input-value/);
+        assert.ok(error.repairHint.length < 2000);
+        return true;
+      },
+    );
+  });
+}
+
+test("should bound field diagnostics to eight issues", () => {
+  // Arrange
+  const target = parseGenerationResponse;
+  const value = {
+    files: Array.from({ length: 24 }, () => ({ path: "invalid", content: "" })),
+  };
+  // Act / Assert
+  assert.throws(
+    () => target(JSON.stringify(value)),
+    (error) => {
+      assert.equal(error.repairHint.split("\n").length, 8);
+      return true;
+    },
+  );
+});
+
+test("should repair file contracts with actionable hints and JSON mode", async (t) => {
+  // Arrange
+  const requests = [];
+  const mockProvider = {
+    complete: t.mock.fn(async (messages, _signal, tools, options) => {
+      requests.push(structuredClone({ messages, tools, options }));
+      return {
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+        message: {
+          role: "assistant",
+          content: JSON.stringify({
+            files: requests.length === 1 ? [files[1]] : files,
+          }),
+        },
+      };
+    }),
+  };
+  const mockValidate = t.mock.fn(async () => ({
+    files,
+    validation: { valid: true },
+  }));
+  const target = new TerraformGenerator(mockProvider, {
+    workspace: (_signal, work) =>
+      work({ schemas: async () => ({}), validate: mockValidate }),
+  });
+  // Act
+  const result = await target.generate(
+    generationInput,
+    new AbortController().signal,
+    async () => {},
+  );
+  // Assert
+  assert.equal(requests.length, 2);
+  assert.equal(mockValidate.mock.callCount(), 1);
+  assert.deepEqual(mockValidate.mock.calls[0].arguments, [files, architecture]);
+  assert.deepEqual(requests[0].options, {
+    maxOutput: 16000,
+    maxContent: 220000,
+    jsonOutput: true,
+  });
+  assert.deepEqual(requests[1].options, requests[0].options);
+  assert.deepEqual(requests[1].tools, []);
+  assert.equal(requests[1].messages.length, 4);
+  assert.match(
+    requests[1].messages[3].content,
+    /INVALID_GENERATION_FILES.*Inclua infra\/terraform\/variables.tf/,
+  );
+  assert.equal(result.validation.attempts, 2);
+  assert.equal(result.validation.modelUsageTokens, 4);
+});
+
+for (const [name, error, code] of [
+  [
+    "unexpected validator failure",
+    new Error("secret-input-value"),
+    "VALIDATION_RUNTIME_FAILED",
+  ],
+  [
+    "parser unavailable",
+    new GenerationError("HCL_PARSER_UNAVAILABLE"),
+    "HCL_PARSER_UNAVAILABLE",
+  ],
+  [
+    "Terraform unavailable",
+    new GenerationError("TERRAFORM_UNAVAILABLE"),
+    "TERRAFORM_UNAVAILABLE",
+  ],
+  [
+    "Terraform runtime unavailable",
+    new GenerationError("TERRAFORM_RUNTIME_UNAVAILABLE"),
+    "TERRAFORM_RUNTIME_UNAVAILABLE",
+  ],
+  [
+    "unknown typed failure",
+    new GenerationError("NEW_INTERNAL_ERROR"),
+    "NEW_INTERNAL_ERROR",
+  ],
+]) {
+  test(`should not retry or mislabel ${name} as JSON`, async (t) => {
+    // Arrange
+    const mockProvider = {
+      complete: t.mock.fn(async () => ({
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+        message: { role: "assistant", content: JSON.stringify({ files }) },
+      })),
+    };
+    const mockValidate = t.mock.fn(async () => {
+      throw error;
+    });
+    const target = new TerraformGenerator(mockProvider, {
+      workspace: (_signal, work) =>
+        work({ schemas: async () => ({}), validate: mockValidate }),
+    });
+    // Act / Assert
+    await assert.rejects(
+      target.generate(
+        generationInput,
+        new AbortController().signal,
+        async () => {},
+      ),
+      { code, message: code },
+    );
+    assert.equal(mockProvider.complete.mock.callCount(), 1);
+    assert.equal(mockValidate.mock.callCount(), 1);
+  });
+}
+
+test("should not retry a failed progress write or call the validator", async (t) => {
+  // Arrange
+  const mockProvider = {
+    complete: t.mock.fn(async () => ({
+      usage: { prompt_tokens: 1, completion_tokens: 1 },
+      message: { role: "assistant", content: JSON.stringify({ files }) },
+    })),
+  };
+  const mockValidate = t.mock.fn();
+  const target = new TerraformGenerator(mockProvider, {
+    workspace: (_signal, work) =>
+      work({ schemas: async () => ({}), validate: mockValidate }),
+  });
+  // Act / Assert
+  await assert.rejects(
+    target.generate(
+      generationInput,
+      new AbortController().signal,
+      async (stage) => {
+        if (stage === "VALIDATING") throw new Error("secret-input-value");
+      },
+    ),
+    {
+      code: "GENERATION_PROGRESS_FAILED",
+      message: "GENERATION_PROGRESS_FAILED",
+    },
+  );
+  assert.equal(mockProvider.complete.mock.callCount(), 1);
+  assert.equal(mockValidate.mock.callCount(), 0);
+});
 
 test("should accept ALB and ECS without adding templates", () => {
   const target = dynamicArchitectureSchema;
@@ -454,7 +743,7 @@ test("should stop after three rejected generations and never publish", async (t)
       new AbortController().signal,
       async () => {},
     ),
-    { code: "INVALID_JSON_OR_FILES" },
+    { code: "INVALID_GENERATION_JSON" },
   );
   assert.equal(mockProvider.complete.mock.callCount(), 3);
 });

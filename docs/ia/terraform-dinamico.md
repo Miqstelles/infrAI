@@ -9,7 +9,7 @@ Novas propostas sem cotação incluem `resources`: lista explícita de `type`, `
 3. `TerraformWorker` consulta a fila PostgreSQL a cada cinco segundos, com claim transacional e lease. Não usa Redis nem WebSocket. O frontend consulta `GET .../terraform/latest` a cada 2,5 segundos enquanto o job estiver pendente/processando.
 4. O worker revalida proprietário, projeto ativo, conexão, branch e snapshot não expirado. Reúne o resumo aprovado, premissas, relatório da inspeção e trechos filtrados do mesmo snapshot (priorizados por configuração/manifestos, até 20.000 caracteres, até 4.000 por arquivo). Não envia toda a base nem afirma análise integral. O README registra a cobertura.
 5. Um diretório temporário recebe apenas a configuração de provider controlada pelo servidor. `terraform init -backend=false` instala **hashicorp/aws 6.0.0**; `terraform providers schema -json` fornece os schemas dos tipos aprovados ao modelo. A versão é fixa para reprodutibilidade; novos recursos de versões posteriores exigem atualizar e testar o pin.
-6. O GLM retorna `{ files: [{ path, content }] }`. O envelope HTTP é JSON; os arquivos entregues ao usuário são **HCL `.tf`**. O modelo escolhe nomes como `alb.tf`, `ecs.tf`, `network.tf`, `iam.tf`. `main.tf`, README, `.gitignore` e lockfile são controlados pelo backend.
+6. O GLM retorna `{ files: [{ path, content }] }`, com `response_format: { type: "json_object" }` ativado apenas na geração. O modo JSON não substitui a validação local do contrato. O envelope HTTP é JSON; os arquivos entregues ao usuário são **HCL `.tf`**. O modelo escolhe nomes como `alb.tf`, `ecs.tf`, `network.tf`, `iam.tf`. `main.tf`, README, `.gitignore` e lockfile são controlados pelo backend.
 7. O parser HCL rejeita escopo incorreto antes de executar Terraform sobre o resultado. Depois executa `fmt` e `validate`. Erros limitados voltam ao modelo para correção, com até três chamadas por processamento. O hash e o preview usam os bytes formatados.
 8. Somente o job concluído apresenta arquivos para revisão. Abrir PR exige confirmação e hash exato, continua em branch separada/PR rascunho. Não há `plan`, `apply`, merge ou deploy automáticos.
 
@@ -23,6 +23,20 @@ Novas propostas sem cotação incluem `resources`: lista explícita de `type`, `
 - Etapas: `QUEUED`, `CONTEXT`, `SCHEMA`, `GENERATING`, `REPAIRING`, `VALIDATING`, `COMPLETED` ou `FAILED`.
 
 ## Barreiras e limitações de segurança
+
+### Diagnóstico e reparo da resposta
+
+- `INVALID_GENERATION_JSON`: resposta não é JSON válido. A tentativa de reparo explica o envelope e o escape de strings, sem devolver mensagens brutas do parser.
+- `INVALID_GENERATION_FILES`: JSON válido, mas contrato de arquivos rejeitado. O GLM recebe até oito orientações estáticas com índices de campos: caminhos, arquivos reservados/duplicados, `variables.tf` ausente e limites de tamanho. Valores e nomes desconhecidos da resposta não entram nesses diagnósticos.
+- Erros de escopo/política HCL e `VALIDATION_FAILED` continuam sujeitos às mesmas barreiras e ao limite de três chamadas. Só códigos explicitamente reconhecidos como corrigíveis geram outra chamada ao modelo.
+- `VALIDATION_RUNTIME_FAILED` identifica falha inesperada durante a verificação, e `GENERATION_PROGRESS_FAILED`, falha ao gravar o progresso de validação. Esses erros, indisponibilidade do parser/Terraform e códigos desconhecidos não geram tentativas de reparo pela IA. Falhas do provider mantêm seus códigos próprios.
+- A persistência continua guardando somente o código sanitizado, não a resposta bruta nem detalhes de exceções. Jobs antigos com `INVALID_JSON_OR_FILES` não podem ser diagnosticados retroativamente por esse código.
+
+Essa correção exige publicar a API e o frontend atualizados, sem nova migration ou variável de ambiente. Nenhum PR é aberto por uma tentativa de reparo. Referência: [JSON Output da Z.ai](https://docs.z.ai/guides/capabilities/struct-output).
+
+Verificação local desta correção: 216 testes passaram nas sete suítes de regressão, incluindo 32 casos novos. Build da API, typecheck do frontend, Prettier e verificação de repositories passaram. A medição experimental de cobertura do Node 20 falhou ao produzir o relatório (`Cannot read properties of undefined (reading 'line')`); não há percentual de cobertura confirmado. Provider simulado: não houve chamada paga ao GLM, deploy, teste visual, PR ou provisionamento. Terraform/provider reais e testes de banco não foram repetidos nesta correção.
+
+### Política HCL
 
 O HCL é analisado por `web-tree-sitter@0.25.10` com a gramática `@tree-sitter-grammars/tree-sitter-hcl@1.2.0`, sem avaliar expressões. As regras próprias estão em `apps/api/src/terraform/hcl-policy.ts`. São permitidos apenas `resource`, `variable`, `locals` e `output`; provider/terraform são configuração confiável do servidor. Recursos e quantidades precisam coincidir com o grafo aprovado e `depends_on` deve corresponder à lista explícita. Referências implícitas adicionais continuam sujeitas à validação do Terraform e revisão humana.
 

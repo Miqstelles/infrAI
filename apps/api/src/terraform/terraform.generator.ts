@@ -3,7 +3,11 @@ import { GlmProvider, type LlmMessage } from "../agent/glm.provider.js";
 import { redact } from "../agent/agent.contracts.js";
 import { sourcePriority } from "../source/source-policy.js";
 import { DynamicValidator } from "./dynamic-validator.js";
-import { generatedFilesSchema, GenerationError } from "./dynamic-files.js";
+import { GenerationError } from "./dynamic-files.js";
+import {
+  canRepairGeneration,
+  parseGenerationResponse,
+} from "./generation-response.js";
 import type { DynamicArchitecture } from "./architecture.contracts.js";
 
 @Injectable()
@@ -98,13 +102,17 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
         const result = await this.provider.complete(messages, signal, [], {
           maxOutput: 16000,
           maxContent: 220000,
+          jsonOutput: true,
         });
         usage += result.usage.prompt_tokens + result.usage.completion_tokens;
         try {
-          const files = generatedFilesSchema.parse(
-            JSON.parse(result.message.content ?? ""),
-          ).files;
-          await progress("VALIDATING");
+          const files = parseGenerationResponse(result.message.content);
+          try {
+            await progress("VALIDATING");
+          } catch {
+            // A persistence failure is not malformed model output and cannot be repaired by it.
+            throw new GenerationError("GENERATION_PROGRESS_FAILED");
+          }
           const validated = await runtime.validate(files, input.architecture);
           return {
             files: [
@@ -128,16 +136,11 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
           };
         } catch (error) {
           if (signal.aborted) throw error;
-          const code =
-            error instanceof GenerationError
-              ? error.code
-              : "INVALID_JSON_OR_FILES";
-          if (
-            attempt === 3 ||
-            code === "HCL_PARSER_UNAVAILABLE" ||
-            code === "TERRAFORM_UNAVAILABLE"
-          )
-            throw new GenerationError(code.split(":")[0]!);
+          if (!(error instanceof GenerationError))
+            throw new GenerationError("VALIDATION_RUNTIME_FAILED");
+          const code = error.code.split(":")[0]!;
+          if (attempt === 3 || !canRepairGeneration(error))
+            throw new GenerationError(code);
           // Replace the previous output instead of growing conversation without bound.
           messages.splice(
             2,
@@ -145,7 +148,7 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
             { role: "assistant", content: result.message.content },
             {
               role: "user",
-              content: `Corrija: ${code}. Preserve o escopo aprovado e retorne todos os arquivos.`,
+              content: `Corrija: ${error.code}. ${error.repairHint ?? ""} Preserve o escopo aprovado e retorne todos os arquivos.`,
             },
           );
         }
