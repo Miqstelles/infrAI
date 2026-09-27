@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { HttpException, Injectable } from "@nestjs/common";
 import { AgentConfig } from "./agent.config.js";
 import { AgentTools, type Quote } from "./agent.tools.js";
 import {
@@ -10,6 +10,7 @@ import {
 } from "./agent.contracts.js";
 import { GlmProvider, LlmError, type LlmMessage } from "./glm.provider.js";
 import { errorFields, logEvent } from "../observability/logging.js";
+import { ToolInputError, type ToolInputIssue } from "./tool-validation.js";
 
 export type Trace = {
   sequence: number;
@@ -57,6 +58,11 @@ export class AgentRunner {
     const startedAt = Date.now();
     let modelCalls = 0;
     let catalogCalls = 0;
+    let validationFailures = 0;
+    let projectConsulted = false;
+    const pendingValidation = new Map<string, ToolInputIssue[]>();
+    const pendingIssues = () =>
+      [...pendingValidation.values()].flat().slice(0, 12);
     let finalize = false;
     const finalInstruction: LlmMessage = {
       role: "system",
@@ -76,9 +82,7 @@ export class AgentRunner {
               if (tool.function.name === "buscar_catalogo")
                 return catalogCalls < this.config.maxCatalogCalls;
               if (tool.function.name === "consultar_projeto")
-                return !result.calls.some(
-                  (call) => call.name === "consultar_projeto",
-                );
+                return !projectConsulted;
               return true;
             });
         let requestMessages = finalize
@@ -140,6 +144,10 @@ export class AgentRunner {
         if (calls.length === 0) {
           if (!response.message.content?.trim())
             throw new LlmError("INVALID_RESPONSE");
+          if (pendingValidation.size && !result.draft) {
+            result.stopReason = "TOOL_INPUT_INVALID";
+            return this.stopped(result, pendingIssues());
+          }
           result.answer = redact(response.message.content).slice(0, 12000);
           result.stopReason = "final_answer";
           return result;
@@ -154,10 +162,11 @@ export class AgentRunner {
           signal.throwIfAborted();
           const started = Date.now();
           let args: unknown;
+          let argumentError: ToolInputError | undefined;
           try {
             args = JSON.parse(call.function.arguments);
           } catch {
-            throw new LlmError("INVALID_TOOL_ARGUMENTS");
+            argumentError = ToolInputError.invalidJson();
           }
           const signature = `${call.function.name}:${JSON.stringify(canonical(args))}`;
           const cached = seen.get(signature);
@@ -165,8 +174,7 @@ export class AgentRunner {
             result.calls.length >= this.config.maxTools ||
             (call.function.name === "buscar_catalogo" &&
               catalogCalls >= this.config.maxCatalogCalls) ||
-            (call.function.name === "consultar_projeto" &&
-              result.calls.some((item) => item.name === "consultar_projeto"));
+            (call.function.name === "consultar_projeto" && projectConsulted);
           if (cached !== undefined || exhausted || result.draft) {
             // Answer every call in a batch to preserve the provider's tool protocol.
             messages.push({
@@ -191,6 +199,7 @@ export class AgentRunner {
             : "unknown_tool";
           logEvent("info", "agent.tool_started", { tool });
           try {
+            if (argumentError) throw argumentError;
             value = await this.tools.execute(
               call.function.name,
               args,
@@ -199,24 +208,69 @@ export class AgentRunner {
               signal,
             );
           } catch (error) {
+            signal.throwIfAborted();
             logEvent("warn", "agent.tool_failed", {
               tool,
               ...errorFields(error),
               durationMs: Date.now() - started,
             });
+            if (error instanceof ToolInputError && tool !== "unknown_tool") {
+              validationFailures++;
+              pendingValidation.set(tool, error.issues);
+              const retryable = validationFailures <= 2;
+              const feedback = {
+                error: error.code,
+                retryable,
+                issues: error.issues,
+                message:
+                  "A ferramenta não aceitou a entrada. Corrija os campos indicados e reenvie o objeto completo; não há proposta validada nem confirmação.",
+              };
+              result.calls.push({
+                sequence: result.calls.length + 1,
+                name: tool,
+                arguments: { rejected: true },
+                result: feedback,
+                durationMs: Date.now() - started,
+              });
+              for (const issue of error.issues)
+                logEvent("warn", "agent.tool_input_invalid", {
+                  tool,
+                  code: error.code,
+                  field: issue.field,
+                  validationRule: issue.rule,
+                  attempt: validationFailures,
+                  retryable,
+                });
+              if (!retryable) throw new LlmError(error.code);
+              messages.push({
+                role: "tool",
+                tool_call_id: call.id,
+                content: JSON.stringify(feedback),
+              });
+              // Rejected input is never cached or promoted to a draft. All retries
+              // still consume the existing per-turn tool/model/time/token limits.
+              continue;
+            }
+            const code =
+              tool === "unknown_tool" ||
+              (error instanceof HttpException && error.getStatus() < 500)
+                ? "TOOL_REJECTED"
+                : "TOOL_UNAVAILABLE";
             result.calls.push({
               sequence: result.calls.length + 1,
               name: call.function.name,
               arguments: { rejected: true },
-              result: { error: "TOOL_REJECTED" },
+              result: { error: code },
               durationMs: Date.now() - started,
             });
-            throw new LlmError("TOOL_REJECTED");
+            throw new LlmError(code);
           }
           logEvent("info", "agent.tool_completed", {
             tool,
             durationMs: Date.now() - started,
           });
+          pendingValidation.delete(tool);
+          if (tool === "consultar_projeto") projectConsulted = true;
           result.calls.push({
             sequence: result.calls.length + 1,
             name: call.function.name,
@@ -259,10 +313,27 @@ export class AgentRunner {
           ? error.code
           : "PROVIDER_UNAVAILABLE";
     }
-    return this.stopped(result);
+    return this.stopped(result, pendingIssues());
   }
-  private stopped(result: RunResult): RunResult {
+  private stopped(result: RunResult, issues: ToolInputIssue[] = []): RunResult {
     delete result.draft;
+    if (result.stopReason === "TOOL_INPUT_INVALID") {
+      result.answer =
+        "A IA enviou uma proposta com campos inválidos e não conseguiu corrigi-la neste turno. " +
+        issues
+          .slice(0, 3)
+          .map((issue) => `${issue.field}: ${issue.message}`)
+          .join(" ") +
+        " Peça ao consultor para revisar a proposta com as mesmas premissas. Nenhuma proposta foi confirmada e nenhum PR foi criado.";
+      return result;
+    }
+    if (["TOOL_REJECTED", "TOOL_UNAVAILABLE"].includes(result.stopReason)) {
+      result.answer =
+        result.stopReason === "TOOL_UNAVAILABLE"
+          ? "Uma operação interna falhou ao preparar a proposta. Tente novamente; se persistir, informe o código TOOL_UNAVAILABLE ao suporte. Nenhuma proposta foi confirmada."
+          : "Uma ferramenta foi bloqueada pelas regras de acesso ou validação. Nenhuma proposta foi confirmada. Peça ao consultor para revisar a proposta; se persistir, informe o código TOOL_REJECTED ao suporte.";
+      return result;
+    }
     result.answer =
       result.stopReason === "escalated"
         ? "Continue pelo formulário guiado. Nenhuma alteração de infraestrutura foi executada."

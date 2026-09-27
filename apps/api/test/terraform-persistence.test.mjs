@@ -108,13 +108,18 @@ async function fixture(unpriced = false, dynamic = false) {
       inputTokens: 10,
       outputTokens: 10,
       calls: [],
-      draft: await tools.execute(
-        unpriced ? "propor_arquitetura_sem_custo" : "propor_plano",
-        plan,
-        ownerId,
-        project.id,
-        new AbortController().signal,
-      ),
+      // Historical service-only drafts remain readable/confirmable. New tool
+      // submissions must enumerate resources, so seed the old draft explicitly.
+      draft:
+        unpriced && !dynamic
+          ? { plan, quote: null, requiresConfirmation: true }
+          : await tools.execute(
+              unpriced ? "propor_arquitetura_sem_custo" : "propor_plano",
+              plan,
+              ownerId,
+              project.id,
+              new AbortController().signal,
+            ),
     }),
   });
   const session = await agent.createSession(ownerId, project.id);

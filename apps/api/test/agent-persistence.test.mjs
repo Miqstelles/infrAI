@@ -143,6 +143,91 @@ async function fixture(overrides = {}) {
   };
 }
 
+test("should persist safe validation feedback and a corrected draft without confirming it", async () => {
+  // GIVEN: a real project with a provider that first omits the required resources.
+  const f = await fixture();
+  const tools = new AgentTools(repositories.agent, repositories.projects);
+  const { items, ...profile } = f.plan;
+  const plan = {
+    ...profile,
+    pricingStatus: "UNESTIMATED",
+    provider: "aws",
+    services: [
+      { slug: "amazon-ec2", quantity: 1, justification: "Hospedar aplicação." },
+    ],
+    resources: [
+      {
+        type: "aws_instance",
+        name: "web",
+        quantity: 1,
+        purpose: "Hospedar aplicação.",
+        dependsOn: [],
+      },
+    ],
+  };
+  let calls = 0;
+  const mockProvider = {
+    complete: async () => {
+      calls++;
+      return {
+        usage: { prompt_tokens: 10, completion_tokens: 10 },
+        message:
+          calls === 3
+            ? { role: "assistant", content: "Revise a arquitetura." }
+            : {
+                role: "assistant",
+                content: null,
+                tool_calls: [
+                  {
+                    id: String(calls),
+                    type: "function",
+                    function: {
+                      name: "propor_arquitetura_sem_custo",
+                      arguments: JSON.stringify(
+                        calls === 1
+                          ? {
+                              ...plan,
+                              resources: undefined,
+                              PRIVATE_SENTINEL: "secret",
+                            }
+                          : plan,
+                      ),
+                    },
+                  },
+                ],
+              },
+      };
+    },
+  };
+  const target = new AgentService(
+    repositories.agent,
+    f.config,
+    tools,
+    new AgentRunner(mockProvider, tools, f.config),
+  );
+  // WHEN: one user message runs through both attempts and persistence.
+  const result = await target.message(f.ownerId, f.session.id, {
+    requestId: randomUUID(),
+    message: "Proponha AWS.",
+  });
+  // THEN: only the corrected draft is reviewable, rejected input is not persisted.
+  assert.equal(result.turns[0].status, "COMPLETED");
+  assert.equal(result.turns[0].stopReason, "final_answer");
+  assert.equal(result.turns[0].calls[0].result.error, "TOOL_INPUT_INVALID");
+  assert.equal(result.turns[0].calls[0].result.issues[0].field, "resources");
+  assert.deepEqual(result.draft.plan, plan);
+  assert.equal(result.confirmedRecommendationId, null);
+  assert.equal(result.lockedUntil, null);
+  assert.equal(calls, 3);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_SENTINEL/);
+  assert.equal(
+    await repositories.projects.countDemandProfiles({
+      where: { projectId: f.project.id },
+    }),
+    0,
+  );
+});
+
 test("should persist trajectory and draft without writing domain records", async () => {
   // GIVEN a private project and real catalog
   const f = await fixture();

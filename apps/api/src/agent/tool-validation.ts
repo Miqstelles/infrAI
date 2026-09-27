@@ -1,0 +1,97 @@
+import { BadRequestException } from "@nestjs/common";
+import { z } from "zod";
+
+const fields = new Set([
+  "productType",
+  "stack",
+  "estimatedUsers",
+  "monthlyBudget",
+  "requirements",
+  "summary",
+  "assumptions",
+  "items",
+  "priceId",
+  "quantity",
+  "justification",
+  "pricingStatus",
+  "provider",
+  "services",
+  "slug",
+  "resources",
+  "type",
+  "name",
+  "purpose",
+  "dependsOn",
+  "inspectionId",
+  "query",
+  "offset",
+  "path",
+]);
+const rules: Record<string, string> = {
+  invalid_type: "Preencha o campo com o tipo definido no schema da ferramenta.",
+  invalid_value: "Use um dos valores permitidos no schema da ferramenta.",
+  invalid_format: "Use o formato definido no schema da ferramenta.",
+  too_small: "Respeite o mínimo definido no schema da ferramenta.",
+  too_big: "Respeite o máximo definido no schema da ferramenta.",
+  not_multiple_of:
+    "Respeite a precisão numérica definida no schema da ferramenta.",
+  unrecognized_keys:
+    "Remova campos extras; use somente os campos declarados no schema.",
+  duplicate_resources: "Cada recurso precisa de um endereço type.name único.",
+  resource_total_exceeded:
+    "A soma de quantity dos recursos deve ser no máximo 100.",
+  unknown_dependency:
+    "dependsOn deve apontar para type.name de um recurso declarado. Integrações existentes ficam nas premissas, não em dependsOn.",
+  cyclic_dependencies:
+    "Remova dependências circulares, incluindo referências ao próprio recurso.",
+  invalid_json: "Envie um objeto JSON válido completo, sem markdown.",
+  invalid_input: "Revise os campos conforme o schema da ferramenta.",
+};
+export type ToolInputIssue = { field: string; rule: string; message: string };
+
+export class ToolInputError extends BadRequestException {
+  readonly code = "TOOL_INPUT_INVALID";
+  constructor(readonly issues: ToolInputIssue[]) {
+    super({
+      message: "A proposta enviada pela IA contém campos inválidos.",
+      code: "TOOL_INPUT_INVALID",
+      issues,
+    });
+  }
+  static invalidJson() {
+    return new ToolInputError([
+      {
+        field: "arguments",
+        rule: "invalid_json",
+        message: rules.invalid_json!,
+      },
+    ]);
+  }
+}
+
+export function parseToolInput<T>(schema: z.ZodType<T>, input: unknown): T {
+  const parsed = schema.safeParse(input);
+  if (parsed.success) return parsed.data;
+  throw new ToolInputError(
+    parsed.error.issues.slice(0, 12).map((issue) => {
+      const candidate =
+        issue.code === "custom" ? issue.params?.rule : issue.code;
+      const rule =
+        typeof candidate === "string" && Object.hasOwn(rules, candidate)
+          ? candidate
+          : "invalid_input";
+      // Do not forward Zod messages, received values, unknown keys or arbitrary paths.
+      const field =
+        issue.path
+          .map((part) =>
+            typeof part === "number" && Number.isSafeInteger(part) && part >= 0
+              ? String(part)
+              : typeof part === "string" && fields.has(part)
+                ? part
+                : "field",
+          )
+          .join(".") || "arguments";
+      return { field, rule, message: rules[rule]! };
+    }),
+  );
+}

@@ -18,14 +18,30 @@ export const terraformResourcesSchema = z
 export function validResources(
   resources: z.infer<typeof terraformResourcesSchema>,
 ) {
+  return resourceGraphIssue(resources) === undefined;
+}
+
+// Only schema paths and fixed rules are returned, never model-provided names/values.
+export function resourceGraphIssue(
+  resources: z.infer<typeof terraformResourcesSchema>,
+): { path: (string | number)[]; rule: string } | undefined {
   const addresses = new Set(
     resources.map((item) => `${item.type}.${item.name}`),
   );
-  if (
-    addresses.size !== resources.length ||
-    resources.reduce((n, item) => n + item.quantity, 0) > 100
-  )
-    return false;
+  if (addresses.size !== resources.length)
+    return { path: ["resources"], rule: "duplicate_resources" };
+  if (resources.reduce((n, item) => n + item.quantity, 0) > 100)
+    return { path: ["resources"], rule: "resource_total_exceeded" };
+  for (const [index, item] of resources.entries()) {
+    const dependency = item.dependsOn.findIndex(
+      (address) => !addresses.has(address),
+    );
+    if (dependency !== -1)
+      return {
+        path: ["resources", index, "dependsOn", dependency],
+        rule: "unknown_dependency",
+      };
+  }
   const visiting = new Set<string>();
   const visited = new Set<string>();
   const visit = (address: string): boolean => {
@@ -41,7 +57,9 @@ export function validResources(
     visited.add(address);
     return true;
   };
-  return resources.every((item) => visit(`${item.type}.${item.name}`));
+  if (!resources.every((item) => visit(`${item.type}.${item.name}`)))
+    return { path: ["resources"], rule: "cyclic_dependencies" };
+  return undefined;
 }
 
 export const dynamicArchitectureSchema = z

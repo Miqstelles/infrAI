@@ -1,11 +1,6 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
-import {
-  parseInput,
-  planSchema,
-  sanitize,
-  toolSchemas,
-  unpricedPlanSchema,
-} from "./agent.contracts.js";
+import { sanitize, toolSchemas } from "./agent.contracts.js";
+import { parseToolInput } from "./tool-validation.js";
 import { calculateQuote } from "./cost-calculator.js";
 import { AgentRepository } from "./agent.repository.js";
 import { ProjectsRepository } from "../projects/projects.repository.js";
@@ -33,7 +28,7 @@ export class AgentTools {
     if (!Object.hasOwn(toolSchemas, name))
       throw new BadRequestException("Ferramenta não permitida.");
     if (name === "buscar_codigo") {
-      const input = parseInput(toolSchemas.buscar_codigo, args);
+      const input = parseToolInput(toolSchemas.buscar_codigo, args);
       return this.sources.search(
         ownerId,
         projectId,
@@ -43,7 +38,7 @@ export class AgentTools {
       );
     }
     if (name === "ler_arquivo") {
-      const input = parseInput(toolSchemas.ler_arquivo, args);
+      const input = parseToolInput(toolSchemas.ler_arquivo, args);
       return this.sources.read(
         ownerId,
         projectId,
@@ -57,31 +52,33 @@ export class AgentTools {
       signal.throwIfAborted();
       let result: unknown;
       if (name === "consultar_projeto") {
-        parseInput(toolSchemas.consultar_projeto, args);
+        parseToolInput(toolSchemas.consultar_projeto, args);
         // JSON serialization removes Prisma-specific prototypes before sanitization.
         result = JSON.parse(JSON.stringify(project));
       } else if (name === "buscar_catalogo") {
-        const { query } = parseInput(toolSchemas.buscar_catalogo, args);
+        const { query } = parseToolInput(toolSchemas.buscar_catalogo, args);
         result = await reader.catalog(query);
         result = JSON.parse(JSON.stringify(result));
       } else if (name === "simular_custo") {
-        const items = parseInput(toolSchemas.simular_custo, args).items;
+        const items = parseToolInput(toolSchemas.simular_custo, args).items;
         result = calculateQuote(
           items,
           await reader.prices(items.map((item) => item.priceId)),
         );
       } else if (name === "propor_arquitetura_sem_custo") {
-        const plan = sanitize(parseInput(unpricedPlanSchema, args));
+        const plan = sanitize(
+          parseToolInput(toolSchemas.propor_arquitetura_sem_custo, args),
+        );
         result = { plan, quote: null, requiresConfirmation: true };
       } else if (name === "propor_plano") {
-        const plan = sanitize(parseInput(planSchema, args));
+        const plan = sanitize(parseToolInput(toolSchemas.propor_plano, args));
         const quote = calculateQuote(
           plan.items,
           await reader.prices(plan.items.map((item) => item.priceId)),
         );
         result = { plan, quote, requiresConfirmation: true };
       } else {
-        parseInput(toolSchemas.encerrar_consulta, args);
+        parseToolInput(toolSchemas.encerrar_consulta, args);
         result = {
           stop: true,
           message: "Continue pelo formulário guiado em /projetos/novo.",

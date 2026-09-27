@@ -42,16 +42,32 @@ test("should propose an unpriced architecture without fetching prices or saving 
     {},
     {},
   );
+  const dynamicPlan = {
+    ...plan,
+    resources: [
+      {
+        type: "aws_instance",
+        name: "web",
+        quantity: 1,
+        purpose: "Hospedar a aplicação.",
+        dependsOn: [],
+      },
+    ],
+  };
   // Act
   const actual = await target.execute(
     "propor_arquitetura_sem_custo",
-    plan,
+    dynamicPlan,
     "owner",
     "project",
     signal(),
   );
   // Assert
-  assert.deepEqual(actual, { plan, quote: null, requiresConfirmation: true });
+  assert.deepEqual(actual, {
+    plan: dynamicPlan,
+    quote: null,
+    requiresConfirmation: true,
+  });
   assert.equal(reader.prices.mock.callCount(), 0);
   assert.equal(reader.catalog.mock.callCount(), 0);
 });

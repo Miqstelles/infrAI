@@ -26,6 +26,8 @@ const textFields = new Set([
   "route",
   "functionName",
   "component",
+  "field",
+  "validationRule",
 ]);
 const numberFields = new Set([
   "durationMs",

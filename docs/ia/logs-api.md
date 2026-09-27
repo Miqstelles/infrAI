@@ -37,6 +37,8 @@ Exemplo ilustrativo de rejeição recuperável:
 
 Um erro intermediário não significa necessariamente falha final: consulte o evento final do job. `terraform.publish_started/completed/failed` cobre a publicação solicitada pelo usuário; registrar um log nunca cria PR ou provisiona recursos.
 
+Para rejeições de argumentos do consultor, procure `agent.tool_input_invalid`: registra `tool`, `field`, `validationRule`, `attempt` e `retryable`. Por exemplo, `resources.0.dependsOn.0` com `unknown_dependency` identifica uma referência a recurso não declarado, sem registrar o nome recebido. O evento final do turno informa se a correção funcionou. `TOOL_UNAVAILABLE` distingue falhas internas de erros corrigíveis na entrada da ferramenta.
+
 ## Cobertura e limites
 
 - Middleware global cobre requisições HTTP, inclusive falhas e desconexões (`http.aborted`, status de log 499). Rotas não resolvidas são registradas como `unmatched`, sem copiar a URL recebida.
