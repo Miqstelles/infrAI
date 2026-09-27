@@ -354,7 +354,7 @@ test("should persist a provider failure without exposing unfinished artifacts", 
   assert.equal(f.published(), 0);
 });
 
-test("should cap dynamic generation attempts per owner including failures", async () => {
+test("should allow dynamic generations beyond the former daily quota", async () => {
   // GIVEN: Five failed jobs for the same owner, each with a distinct generation ID.
   const f = await fixture(true, true);
   const ids = new Set();
@@ -368,12 +368,18 @@ test("should cap dynamic generation attempts per owner including failures", asyn
     const job = await r.terraform.claimGeneration();
     await r.terraform.failGeneration(job.id, job.leaseId, "TEST_FINISHED");
   }
-  // WHEN / THEN: A sixth job is rejected before making another model call.
-  assert.equal(ids.size, 5);
-  await assert.rejects(
-    f.target.prepare(f.ownerId, f.projectId, f.recommendationId),
-    { status: 429 },
+  // WHEN: A sixth job is requested after five failures.
+  const next = await f.target.prepare(
+    f.ownerId,
+    f.projectId,
+    f.recommendationId,
   );
+  // THEN: no daily quota blocks testing, and no PR was opened.
+  assert.equal(ids.size, 5);
+  assert.equal(ids.has(next.id), false);
+  assert.equal(next.generationStatus, "PENDENTE");
+  const job = await r.terraform.claimGeneration();
+  await r.terraform.failGeneration(job.id, job.leaseId, "TEST_FINISHED");
   assert.equal(f.published(), 0);
 });
 

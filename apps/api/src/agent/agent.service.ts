@@ -5,6 +5,8 @@ import { AgentRunner } from "./agent.runner.js";
 import { AgentTools } from "./agent.tools.js";
 import { AgentRepository } from "./agent.repository.js";
 import type { LlmMessage } from "./glm.provider.js";
+import { LlmError } from "./glm.provider.js";
+import { AGENT_HEARTBEAT_MS } from "./agent-lease.js";
 import {
   errorFields,
   logEvent,
@@ -36,7 +38,9 @@ export class AgentService {
     ownerId: string,
     id: string,
     input: { requestId: string; message: string },
+    requestSignal?: AbortSignal,
   ) {
+    requestSignal?.throwIfAborted();
     this.config.requireKey();
     const leaseId = randomUUID();
     const claimed = await this.repository.claimTurn(
@@ -54,10 +58,30 @@ export class AgentService {
         logEvent("info", "agent.turn_started");
         const started = Date.now();
         const controller = new AbortController();
-        const timer = setTimeout(
-          () => controller.abort(),
-          this.config.timeoutMs,
-        );
+        const signal = requestSignal
+          ? AbortSignal.any([requestSignal, controller.signal])
+          : controller.signal;
+        let heartbeat: Promise<void> | undefined;
+        const timer = setInterval(() => {
+          if (heartbeat || signal.aborted) return;
+          heartbeat = this.repository
+            .renewLease(ownerId, id, leaseId)
+            .then(({ count }) => {
+              if (count !== 1) controller.abort(new LlmError("LEASE_LOST"));
+            })
+            .catch((error: unknown) => {
+              logEvent(
+                "error",
+                "agent.lease_renewal_failed",
+                errorFields(error),
+              );
+              controller.abort(new LlmError("LEASE_RENEWAL_FAILED"));
+            })
+            .finally(() => {
+              heartbeat = undefined;
+            });
+        }, AGENT_HEARTBEAT_MS);
+        timer.unref();
         try {
           const history = await this.repository.history(id);
           const messages: LlmMessage[] = history.reverse().flatMap((turn) => [
@@ -72,8 +96,18 @@ export class AgentService {
             claimed.session.projectId,
             messages,
             claimed.turn.userMessage,
-            controller.signal,
+            signal,
           );
+          clearInterval(timer);
+          await heartbeat;
+          // Never persist a draft after ownership was lost during a slow call.
+          controller.signal.throwIfAborted();
+          if (requestSignal?.aborted) {
+            delete result.draft;
+            result.stopReason = "cancelled";
+            result.answer =
+              "A consulta foi interrompida. Nenhuma proposta foi confirmada.";
+          }
           await this.repository.completeTurn(
             ownerId,
             id,
@@ -99,7 +133,8 @@ export class AgentService {
           await this.repository.failTurn(ownerId, id, leaseId, claimed.turn.id);
           throw error;
         } finally {
-          clearTimeout(timer);
+          clearInterval(timer);
+          await heartbeat;
         }
         return this.getSession(ownerId, id);
       },

@@ -1,6 +1,5 @@
 import {
   ConflictException,
-  HttpException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -43,7 +42,7 @@ export class SourceRepository {
   }
   async enqueue(ownerId: string, projectId: string) {
     return this.db.$transaction(async (tx) => {
-      // Serialize quota and duplicate submissions across replicas.
+      // Serialize duplicate submissions across replicas.
       await tx.$queryRaw`SELECT id FROM public.profiles WHERE id = ${ownerId}::uuid FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM public.projects WHERE id = ${projectId}::uuid FOR UPDATE`;
       const connection = await tx.repositoryConnection.findFirst({
@@ -63,18 +62,6 @@ export class SourceRepository {
         where: { projectId, status: { in: ["PENDENTE", "PROCESSANDO"] } },
       });
       if (active) return active;
-      if (
-        (await tx.sourceInspection.count({
-          where: {
-            project: { ownerId },
-            createdAt: { gte: new Date(Date.now() - 86400000) },
-          },
-        })) >= 10
-      )
-        throw new HttpException(
-          "Limite de 10 inspeções de código em 24 horas atingido.",
-          429,
-        );
       return tx.sourceInspection.create({
         data: {
           projectId,

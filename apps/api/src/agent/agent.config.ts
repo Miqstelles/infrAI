@@ -4,16 +4,9 @@ import { ConfigService } from "@nestjs/config";
 @Injectable()
 export class AgentConfig {
   readonly model: string;
-  readonly maxOutput: number;
-  readonly turnBudget: number;
-  readonly timeoutMs: number;
   readonly reasoningEffort: "low" | "high" | "max";
-  readonly maxTools = 8;
-  readonly maxModelCalls = 5;
-  readonly maxCatalogCalls = 2;
 
   constructor(private readonly config: ConfigService) {
-    this.timeoutMs = this.integer("AGENT_TIMEOUT_MS", 120000, 60000, 120000);
     const effort = config.get<string>("GLM_REASONING_EFFORT") ?? "low";
     if (!["low", "high", "max"].includes(effort))
       throw new Error("GLM_REASONING_EFFORT must be low, high or max");
@@ -21,13 +14,6 @@ export class AgentConfig {
     this.model = config.get<string>("GLM_MODEL")?.trim() || "glm-5.3-flash";
     if (!/^glm-[a-z0-9.-]{1,100}$/.test(this.model))
       throw new Error("Invalid GLM_MODEL");
-    this.maxOutput = this.integer("AGENT_MAX_OUTPUT_TOKENS", 2048, 256, 8192);
-    this.turnBudget = this.integer(
-      "AGENT_TURN_TOKEN_BUDGET",
-      60000,
-      10000,
-      200000,
-    );
     const enabled = config.get<string>("AGENT_ENABLED");
     if (enabled && !["true", "false"].includes(enabled))
       throw new Error("AGENT_ENABLED must be true or false");
@@ -45,11 +31,5 @@ export class AgentConfig {
         "Consultor indisponível. Configure AGENT_ENABLED e GLM_API_KEY na API.",
       );
     return this.config.get<string>("GLM_API_KEY")!.trim();
-  }
-  private integer(name: string, fallback: number, min: number, max: number) {
-    const n = Number(this.config.get(name) ?? fallback);
-    if (!Number.isInteger(n) || n < min || n > max)
-      throw new Error(`${name} must be between ${min} and ${max}`);
-    return n;
   }
 }

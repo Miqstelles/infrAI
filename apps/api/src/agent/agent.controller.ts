@@ -5,8 +5,10 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Res,
   UseGuards,
 } from "@nestjs/common";
+import type { Response } from "express";
 import {
   CurrentUser,
   type AuthenticatedUser,
@@ -44,12 +46,27 @@ export class AgentController {
   ) {
     return this.agent.getSession(user.id, id);
   }
-  @Post("sessions/:id/messages") message(
+  @Post("sessions/:id/messages") async message(
     @CurrentUser() user: AuthenticatedUser,
     @Param("id", ParseUUIDPipe) id: string,
     @Body() body: unknown,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.agent.message(user.id, id, parseInput(messageInput, body));
+    const controller = new AbortController();
+    const disconnect = () => {
+      if (!response.writableEnded) controller.abort();
+    };
+    response.once("close", disconnect);
+    try {
+      return await this.agent.message(
+        user.id,
+        id,
+        parseInput(messageInput, body),
+        controller.signal,
+      );
+    } finally {
+      response.off("close", disconnect);
+    }
   }
   @Post("sessions/:id/confirm") confirm(
     @CurrentUser() user: AuthenticatedUser,

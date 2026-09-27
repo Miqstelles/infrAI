@@ -18,7 +18,7 @@ Novas propostas sem cotação incluem `resources`: lista explícita de `type`, `
 - Máximo de 60 declarações, 100 instâncias no total, 20 por declaração, sem dependências cíclicas.
 - Até 24 arquivos gerados, 60.000 caracteres por arquivo e 200KB de HCL total. Schema selecionado limitado a 65KB.
 - Até 16.000 tokens de saída por chamada. Orçamento conservador de contexto/uso de 220.000 por processamento; não é uma garantia de custo em dinheiro. Usa `GLM_MODEL` e `GLM_API_KEY` existentes, sem ferramentas do consultor durante a geração.
-- Até cinco novos jobs por usuário em uma janela de 24 horas, incluindo falhas. Cliques duplicados em job ativo retornam o mesmo job. Artefato concluído vigente da mesma proposta/snapshot é reutilizado.
+- Sem cota diária de novos jobs por usuário no protótipo. Cliques duplicados em job ativo retornam o mesmo job. Artefato concluído vigente da mesma proposta/snapshot é reutilizado. As políticas de validação e processamento por job continuam aplicadas.
 - Prazo de processamento de dez minutos, lease de doze minutos. Após perda do processo, outro worker pode retomar até um segundo processamento (portanto até seis chamadas GLM se houver recuperação). Fencing impede o worker antigo de gravar. Jobs antigos/leases esgotados falham explicitamente. Erro normal do modelo/provider não gera loop infinito: é mostrado ao usuário.
 - Etapas: `QUEUED`, `CONTEXT`, `SCHEMA`, `GENERATING`, `REPAIRING`, `VALIDATING`, `COMPLETED` ou `FAILED`.
 

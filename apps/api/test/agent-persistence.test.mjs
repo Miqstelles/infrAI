@@ -486,3 +486,80 @@ test("should deny browser roles direct writes to the agent tables", async () => 
   const rows = await repositories.agent.browserPrivileges();
   assert.deepEqual(rows, [{ can_insert: false, can_read: false }]);
 });
+
+test("should renew only the current owner's unexpired lease", async () => {
+  // GIVEN: an active turn whose lease is close to expiration.
+  const f = await fixture();
+  const leaseId = randomUUID();
+  const claimed = await repositories.agent.claimTurn(
+    f.ownerId,
+    f.session.id,
+    { requestId: randomUUID(), message: "Consulta longa" },
+    leaseId,
+    f.config,
+  );
+  await repositories.agent.updateSessionForMaintenance({
+    where: { id: f.session.id },
+    data: { lockedUntil: new Date(Date.now() + 5000) },
+  });
+  // WHEN: renewing with the valid owner and fencing token.
+  const renewed = await repositories.agent.renewLease(
+    f.ownerId,
+    f.session.id,
+    leaseId,
+  );
+  // THEN: it extends the lease, but wrong owners/tokens cannot renew it.
+  assert.equal(renewed.count, 1);
+  const session = await repositories.agent.getSession(f.ownerId, f.session.id);
+  assert.ok(session.lockedUntil.getTime() > Date.now() + 60000);
+  assert.equal(
+    (await repositories.agent.renewLease(f.outsiderId, f.session.id, leaseId))
+      .count,
+    0,
+  );
+  assert.equal(
+    (await repositories.agent.renewLease(f.ownerId, f.session.id, randomUUID()))
+      .count,
+    0,
+  );
+  await repositories.agent.updateSessionForMaintenance({
+    where: { id: f.session.id },
+    data: { lockedUntil: new Date(0) },
+  });
+  assert.equal(
+    (await repositories.agent.renewLease(f.ownerId, f.session.id, leaseId))
+      .count,
+    0,
+  );
+  await repositories.agent.failTurn(
+    f.ownerId,
+    f.session.id,
+    leaseId,
+    claimed.turn.id,
+  );
+});
+
+test("should keep the latest turn visible after forty historical turns", async () => {
+  // GIVEN: a conversation longer than the old retrieval ceiling.
+  const f = await fixture();
+  for (let index = 0; index < 41; index++) {
+    await repositories.agent.createTurnForMaintenance({
+      data: {
+        sessionId: f.session.id,
+        requestId: randomUUID(),
+        userMessage: `Mensagem ${index}`,
+        answer: `Resposta ${index}`,
+        status: "COMPLETED",
+        model: "stub",
+        promptVersion: "test",
+        toolsVersion: "test",
+        createdAt: new Date(1000 + index),
+      },
+    });
+  }
+  // WHEN: retrieving the conversation.
+  const session = await repositories.agent.getSession(f.ownerId, f.session.id);
+  // THEN: the latest answer is not silently hidden.
+  assert.equal(session.turns.length, 41);
+  assert.equal(session.turns.at(-1).answer, "Resposta 40");
+});

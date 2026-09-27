@@ -18,9 +18,9 @@ import { ProjectsRepository } from "../projects/projects.repository.js";
 import { CatalogRepository } from "../catalog/catalog.repository.js";
 import { RecommendationsRepository } from "../recommendations/recommendations.repository.js";
 import type { RunResult } from "./agent.runner.js";
+import { AGENT_LEASE_MS } from "./agent-lease.js";
 
 type TurnLimits = {
-  timeoutMs: number;
   model: string;
 };
 const json = (value: unknown) =>
@@ -87,7 +87,6 @@ export class AgentRepository {
         lockedUntil: true,
         turns: {
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-          take: 40,
           select: {
             id: true,
             userMessage: true,
@@ -147,7 +146,7 @@ export class AgentRepository {
           },
           data: {
             leaseId,
-            lockedUntil: new Date(now.getTime() + limits.timeoutMs + 15000),
+            lockedUntil: new Date(now.getTime() + AGENT_LEASE_MS),
             draft: Prisma.DbNull,
             draftId: null,
           },
@@ -179,6 +178,19 @@ export class AgentRepository {
       },
       { timeout: 5000, maxWait: 2000 },
     );
+  }
+  async renewLease(ownerId: string, id: string, leaseId: string) {
+    const now = new Date();
+    return this.db.agentSession.updateMany({
+      where: {
+        id,
+        ownerId,
+        leaseId,
+        status: "ACTIVE",
+        lockedUntil: { gt: now },
+      },
+      data: { lockedUntil: new Date(now.getTime() + AGENT_LEASE_MS) },
+    });
   }
   async history(id: string) {
     return this.db.agentTurn.findMany({

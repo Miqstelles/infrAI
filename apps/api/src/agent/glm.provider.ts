@@ -29,8 +29,8 @@ const responseSchema = z.object({
         finish_reason: z.string(),
         message: z.object({
           role: z.literal("assistant"),
-          content: z.string().max(30000).nullable().optional(),
-          reasoning_content: z.string().max(150000).optional(),
+          content: z.string().nullable().optional(),
+          reasoning_content: z.string().optional(),
           tool_calls: z
             .array(
               z.object({
@@ -38,11 +38,10 @@ const responseSchema = z.object({
                 type: z.literal("function"),
                 function: z.object({
                   name: z.string().max(80),
-                  arguments: z.string().max(16000),
+                  arguments: z.string(),
                 }),
               }),
             )
-            .max(8)
             .optional(),
         }),
       }),
@@ -93,10 +92,9 @@ export class GlmProvider {
           ...(options.jsonOutput
             ? { response_format: { type: "json_object" } }
             : {}),
-          max_tokens: Math.min(
-            options.maxOutput ?? this.config.maxOutput,
-            16000,
-          ),
+          // Chat uses the provider's output limit, not an internal quota.
+          // Artifact generation can still request a specific response size.
+          ...(options.maxOutput ? { max_tokens: options.maxOutput } : {}),
           thinking: { type: "enabled", clear_thinking: false },
           ...(/^glm-5\.[23](?:-|$)/.test(this.config.model)
             ? { reasoning_effort: this.config.reasoningEffort }
@@ -145,7 +143,7 @@ export class GlmProvider {
                       .string()
                       .max(Math.min(options.maxContent, 220000))
                       .nullable(),
-                    reasoning_content: z.string().max(150000).optional(),
+                    reasoning_content: z.string().optional(),
                   }),
                 }),
               )

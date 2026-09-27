@@ -6,7 +6,7 @@
 
 A fila fica em `source_inspections` no PostgreSQL. `source_inspection_files` guarda conteúdo filtrado, sem o corte antigo de 900 bytes. Um worker embutido na API processa um trabalho por instância; réplicas coordenam a posse com `FOR UPDATE SKIP LOCKED` e lease de 120 segundos. Cada arquivo salvo renova o lease e funciona como checkpoint. Após crash, outra tentativa retoma o commit fixado, sem baixar novamente os arquivos já persistidos. Existem até três tentativas, com 60 segundos entre falhas recuperáveis e 15 minutos por tentativa. Erros não incluem mensagens brutas ou tokens do GitHub.
 
-Requisições repetidas reutilizam o trabalho ativo do projeto. Há limite independente de **10 novas inspeções por usuário em 24 horas**, incluindo canceladas/falhas, para conter tráfego e armazenamento. Esse limite é da indexação; o consultor não aplica cotas diárias de mensagens ou tokens.
+Requisições repetidas reutilizam o trabalho ativo do projeto. Não há cota diária de novas inspeções por usuário no protótipo, incluindo após cancelamentos/falhas. As proteções de cobertura e processamento descritas abaixo continuam aplicadas.
 
 ## Indexação não é análise semântica integral
 
@@ -14,7 +14,7 @@ O worker percorre a árvore, lê arquivos elegíveis e detecta sinais estáticos
 
 O consultor recebe um resumo compacto com cobertura, módulos, evidências e o ID da inspeção. As ferramentas `buscar_codigo` e `ler_arquivo` permitem procurar no conteúdo/caminhos e ler blocos de 4.000 caracteres com continuação explícita, sempre no mesmo commit e com validação do proprietário. O agente pode seguir imports por essas ferramentas, mas não existe resolução automática de grafo de dependências.
 
-**A conversa do GLM continua síncrona, com os limites de turno existentes.** Esta entrega torna assíncrona a ingestão/indexação da base; não cria um agente autônomo que analisa semanticamente todos os módulos em background. O prompt exige citar o código efetivamente consultado e distinguir arquivos indexados de arquivos analisados. Terraform e PR continuam dependendo das confirmações explícitas existentes.
+**A conversa do GLM continua síncrona, sem cotas de uso por turno.** Esta entrega torna assíncrona a ingestão/indexação da base; não cria um agente autônomo que analisa semanticamente todos os módulos em background. O prompt exige citar o código efetivamente consultado e distinguir arquivos indexados de arquivos analisados. Terraform e PR continuam dependendo das confirmações explícitas existentes.
 
 ## Cobertura e segurança
 
@@ -51,6 +51,6 @@ Inspeções antigas de dois arquivos permanecem no histórico. Clique **Ler cód
 ## Testes
 
 - `pnpm --filter @infrai/api test:source`: filtros, manifests completos, HTTP 202, worker e ferramentas, com GitHub simulado.
-- `pnpm --filter @infrai/api test:source:db`: fila, concorrência, checkpoint, retomada, cancelamento, quota e isolamento. Requer o PostgreSQL descartável e a URL exata de testes documentados em [Integração GLM](integracao-glm.md).
+- `pnpm --filter @infrai/api test:source:db`: fila, concorrência, checkpoint, retomada, cancelamento, ausência de cota diária e isolamento. Requer o PostgreSQL descartável e a URL exata de testes documentados em [Integração GLM](integracao-glm.md).
 
 Nenhum teste usa repositório de cliente, chave GLM real ou escrita no GitHub.

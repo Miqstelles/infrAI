@@ -16,19 +16,19 @@ Um agente por sessão e projeto, autenticado via Supabase, na API NestJS. O mode
 
 Ferramentas v1: `consultar_projeto` (contexto do projeto vinculado), `buscar_catalogo` (serviços ativos com preços USD vigentes e cobrança mensal suportada), `simular_custo` (Decimal), `propor_plano` (rascunho validado, não grava perfil/recomendação), `encerrar_consulta` (retorna ao formulário). Nenhuma ferramenta aceita identidade ou projeto arbitrário. Escritas de trajetória são técnicas; confirmação é necessária para escritas de domínio.
 
-Limites técnicos por execução: 8 execuções de ferramentas, até 2 buscas de catálogo e 5 chamadas ao modelo (incluindo a finalização), com 120 segundos por turno por padrão. O navegador espera 150 segundos somente no envio da mensagem; outras requisições mantêm 60 segundos. Não há cota diária de tokens, limite diário de conversas ou orçamento acumulado por sessão. Tokens efetivamente reportados são registrados em cada turno. Um lease por sessão impede concorrência; requests repetidos não provocam nova execução. O deadline cancela fetch; consultas SQL possuem timeout local nas transações do agente.
+No protótipo, o consultor não aplica cotas diárias, orçamento de tokens ou tetos de chamadas ao modelo, ferramentas, buscas de catálogo e correções por turno. O envio de mensagem não tem deadline automático na API nem no frontend; outras requisições mantêm 60 segundos. Tokens reportados pelo provedor continuam registrados. Um lease de 90 segundos, renovado a cada 30 segundos, impede concorrência sem limitar a duração da conversa. Requests repetidos não provocam nova execução. Transações SQL continuam com timeout operacional.
 
-O agente reutiliza resultados de chamadas idênticas e remove ferramentas de consulta já esgotadas. Ao atingir o limite de passos, detectar repetição, validar uma proposta ou entrar nos últimos 30 segundos, tenta uma resposta final sem oferecer ferramentas. Essa finalização continua sujeita ao prazo e ao orçamento: não há retry ilimitado nem garantia de resposta se o provedor estiver indisponível. A busca inicial deve ser ampla; o filtro `query` atual pesquisa apenas o nome do serviço.
+O agente reutiliza resultados de chamadas idênticas sem encerrar a consulta por repetição. Continua até uma resposta final, proposta validada, cancelamento ou falha externa. Depois de validar uma proposta, pede uma resposta final sem ferramentas; se o modelo ainda solicitar ferramentas, preserva a proposta e retorna uma orientação determinística para revisão. A busca inicial deve ser ampla; o filtro `query` atual pesquisa apenas o nome do serviço.
 
 ### Correção de argumentos de ferramentas
 
-Entradas inválidas produzidas pelo modelo retornam `TOOL_INPUT_INVALID` ao próprio modelo, com até 12 diagnósticos de campo/regra, sem valores recebidos ou mensagens brutas de drivers/Zod. O agente permite até duas correções após a primeira rejeição, dentro dos mesmos limites de ferramentas, chamadas, tokens e prazo do turno. Rejeições contam como tentativas, não são cacheadas e nunca criam rascunho. Todos os resultados de um lote recuperável são respondidos antes da próxima chamada ao modelo.
+Entradas inválidas produzidas pelo modelo retornam `TOOL_INPUT_INVALID` ao próprio modelo, com até 12 diagnósticos de campo/regra, sem valores recebidos ou mensagens brutas de drivers/Zod. Não há teto de correções durante a consulta. Rejeições são registradas, não são cacheadas e nunca criam rascunho. Todos os resultados de um lote recuperável são respondidos antes da próxima chamada ao modelo.
 
 Novas chamadas de `propor_arquitetura_sem_custo` usam exatamente o schema anunciado ao GLM, incluindo `resources` obrigatório. Duplicatas, dependências ausentes/cíclicas e limites de quantidade continuam rejeitados, agora com regras específicas. Propostas antigas sem `resources` continuam legíveis pelo contrato de compatibilidade, mas não são aceitas como novas propostas da ferramenta.
 
-Se o modelo não corrigir, a resposta explica os campos inválidos em vez de sugerir reduzir a pergunta. Falhas de banco/infraestrutura (`TOOL_UNAVAILABLE`) e bloqueios de acesso ou ferramentas não permitidas (`TOOL_REJECTED`) não entram nesse ciclo de correção. Nenhuma tentativa confirma proposta, gera Terraform ou abre PR automaticamente. A correção exige redeploy apenas da API, sem migration.
+Falhas de banco/infraestrutura (`TOOL_UNAVAILABLE`) e bloqueios de acesso ou ferramentas não permitidas (`TOOL_REJECTED`) não entram nesse ciclo de correção. Nenhuma tentativa confirma proposta, gera Terraform ou abre PR automaticamente. Validações de schema, escopo, tamanho e segurança continuam aplicadas; remover cotas não autoriza recursos inválidos nem altera as políticas operacionais dos workers de indexação e Terraform.
 
-Dentro do turno, chamadas concluídas são contabilizadas pelo `usage.prompt_tokens + usage.completion_tokens` reportado pelo provedor. A estimativa conservadora em bytes do contexto mais o máximo de saída é reservada apenas para a próxima chamada; ela não se acumula como se fosse consumo real. O orçamento reinicia em cada turno, sem reserva de cota no banco. Se uma proposta já validada não deixa espaço para a chamada final de redação, a API retorna uma mensagem determinística e preserva o rascunho para revisão, sem nova chamada, confirmação automática ou provisionamento. Sem proposta validada, o limite continua encerrando o turno com `budget_exhausted` e uma explicação específica. Erros de ferramenta, timeout e limite de passos são condições separadas.
+O consumo `usage.prompt_tokens + usage.completion_tokens` é telemetria, não condição de bloqueio. O consultor não envia `max_tokens`; limites de contexto e saída do provedor continuam existindo. Não há teto monetário interno: uma conversa ou ciclo de correções pode gerar consumo elevado. O botão **Interromper consulta** cancela a requisição; desconectar ou sair da página também propaga cancelamento à API. A sessão é liberada e a conversa pode ser atualizada. Falha na renovação do lease interrompe o processamento para impedir gravações por uma execução que perdeu a posse da sessão.
 
 GLM-5.3 usa raciocínio obrigatório; o adapter envia `reasoning_effort=low` por padrão para os modelos 5.2/5.3, preservando o raciocínio transitório entre ferramentas. Omitir esse parâmetro usava o padrão `max` do provedor. A profundidade pode ser ajustada, sem desativar o raciocínio. [Contrato oficial](https://docs.z.ai/api-reference/llm/chat-completion).
 
@@ -40,23 +40,20 @@ Mensagens são dados não confiáveis. Redação defensiva de segredos não gara
 AGENT_ENABLED=true
 GLM_API_KEY=configure-no-Railway-ou-env-local
 GLM_MODEL=glm-5.3-flash
-AGENT_MAX_OUTPUT_TOKENS=2048
-AGENT_TIMEOUT_MS=120000
 GLM_REASONING_EFFORT=low
-AGENT_TURN_TOKEN_BUDGET=60000
 ```
 
 Endpoint fixo de inferência: `https://api.z.ai/api/paas/v4/chat/completions`. Não usar endpoint Coding Plan. Sem flag/chave, o agente fica indisponível sem impedir a inicialização da API. Nunca usar `NEXT_PUBLIC_` para a chave.
 
-`AGENT_SESSION_TOKEN_BUDGET` e `AGENT_DAILY_TOKEN_BUDGET` foram removidas e são ignoradas se ainda estiverem configuradas. Basta publicar a API atualizada; não é necessário zerar contadores, esperar o dia seguinte ou aplicar migration para remover as cotas. A tabela `agent_daily_usage` e o campo legado `reservedTokens` foram preservados para compatibilidade e histórico, mas não são incrementados nem usados como condição de acesso. Limites e saldo do próprio provedor GLM continuam externos à aplicação.
+`AGENT_SESSION_TOKEN_BUDGET`, `AGENT_DAILY_TOKEN_BUDGET`, `AGENT_TURN_TOKEN_BUDGET`, `AGENT_MAX_OUTPUT_TOKENS` e `AGENT_TIMEOUT_MS` foram removidas e são ignoradas se ainda estiverem configuradas. Não é necessário zerar contadores, esperar o dia seguinte ou aplicar migration para remover as cotas. A tabela `agent_daily_usage` e o campo legado `reservedTokens` foram preservados para compatibilidade e histórico, mas não são incrementados nem usados como condição de acesso. Limites e saldo do próprio provedor GLM continuam externos à aplicação.
 
-`AGENT_TIMEOUT_MS` aceita 60000–120000; `GLM_REASONING_EFFORT` aceita `low`, `high` ou `max`. Os novos padrões não exigem variáveis adicionais. Para aplicar a correção de limites, publicar a API no Railway e atualizar o frontend; não há migration nova. Os prazos acima substituem o limite inicial de 45 segundos do documento de planejamento.
+`GLM_REASONING_EFFORT` aceita `low`, `high` ou `max`. Para aplicar a remoção, publicar a API no Railway e atualizar/reiniciar o frontend; não há migration nova nem flag adicional. A conversa continua em uma requisição HTTP síncrona: timeouts da hospedagem/proxy/rede ainda podem encerrá-la, mesmo sem deadline interno.
 
 Aplicar a migration com `pnpm db:migrate:deploy`, gerar clientes com `pnpm db:generate`, fazer redeploy da API e reiniciar o web. Não aplicar seed de demonstração em produção. Preços do catálogo/seed não representam cotação atual automaticamente: revisar fontes e vigências antes de uso real. A simulação indica a data-base e não inclui impostos/descontos/tráfego não modelado.
 
 ## Critérios de verificação
 
-Testar adapter com fetch simulado (auth, 429, timeout, resposta inválida), schema estrito, autorização, preços inválidos/mistos/vencidos, limite de ferramentas e confirmação idempotente. Medir posteriormente os 25 cenários do documento de análise usando conta de homologação. Esta implementação não equivale a benchmark aprovado ou provisionamento funcionando.
+Testar adapter com fetch simulado (auth, 429, cancelamento, resposta inválida), schema estrito, autorização, preços inválidos/mistos/vencidos, chamadas acima dos antigos tetos, renovação/perda do lease e confirmação idempotente. Medir posteriormente os 25 cenários do documento de análise usando conta de homologação. Esta implementação não equivale a benchmark aprovado ou provisionamento funcionando.
 
 Referências: [Chat Completion](https://docs.z.ai/api-reference/llm/chat-completion), [Function Calling](https://docs.z.ai/guides/capabilities/function-calling), [GLM-5.3-Flash](https://docs.z.ai/guides/vlm/glm-5.3-flash).
 
@@ -81,6 +78,6 @@ Esperar `pg_isready` indicar disponibilidade antes das migrations. O container n
 
 - `agent_turns` guarda o par de mensagens e metadados do turno; `agent_tool_calls` guarda as chamadas. Isso substitui a tabela genérica de mensagens da proposta nesta primeira implementação.
 - Há cinco ferramentas de conversa implementadas, não todas as nove enumeradas no PDF. O contexto inclui dados declarados e, após autorização explícita, trechos da inspeção GitHub. A geração Terraform/PR é um fluxo separado com confirmação humana; não há execução em background nem comparação automática de múltiplas arquiteturas.
-- As cotas diárias e por sessão propostas no planejamento não são aplicadas. Os limites técnicos de cada turno não representam um teto monetário garantido. Validar tarifas e uso faturado na conta do provedor.
+- As cotas diárias, por sessão e por turno propostas no planejamento não são aplicadas. Não há teto monetário interno. Monitorar tarifas e uso faturado na conta do provedor antes de disponibilizar o protótipo publicamente.
 - Não há rotina automática de expurgo nesta versão. Definir retenção e implementar limpeza auditada antes de abrir o serviço ao público.
 - Os testes automatizados não substituem a avaliação dos 25 cenários, revisão humana e homologação com o GLM real.

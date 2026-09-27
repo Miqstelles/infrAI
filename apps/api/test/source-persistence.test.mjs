@@ -336,16 +336,16 @@ test("should treat search wildcards as literal text", async () => {
   assert.equal(result.total, 0);
 });
 
-test("should limit repeated indexing independently from chat quota", async () => {
+test("should allow repeated indexing beyond the former daily quota", async () => {
   // GIVEN
   const f = await fixture();
   for (let i = 0; i < 10; i++) {
     const job = await f.source.inspect(f.ownerId, f.project.id);
     await r.source.cancel(f.ownerId, f.project.id, job.id);
   }
-  // WHEN / THEN
-  await assert.rejects(
-    f.source.inspect(f.ownerId, f.project.id),
-    (e) => e.getStatus() === 429,
-  );
+  // WHEN
+  const next = await f.source.inspect(f.ownerId, f.project.id);
+  // THEN
+  assert.equal(next.status, "PENDENTE");
+  await r.source.cancel(f.ownerId, f.project.id, next.id);
 });

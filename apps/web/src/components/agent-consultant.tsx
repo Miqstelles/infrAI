@@ -27,6 +27,7 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
   const [session, setSession] = useState<AgentSession | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [canCancel, setCanCancel] = useState(false);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const requestRef = useRef<{ message: string; requestId: string } | null>(
@@ -35,6 +36,8 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
   const endRef = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
   const inFlight = useRef(false);
+  const activeRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => activeRequest.current?.abort(), [projectId]);
 
   useEffect(() => {
     const epoch = ++generation.current;
@@ -77,6 +80,7 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
   useEffect(() => {
     const auth = getSupabaseBrowserClient()?.auth.onAuthStateChange((event) => {
       if (event === "SIGNED_OUT" || event === "SIGNED_IN") {
+        activeRequest.current?.abort();
         generation.current++;
         setSession(null);
         setText("");
@@ -103,36 +107,49 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
         ? requestRef.current
         : { message: text.trim(), requestId: crypto.randomUUID() };
     requestRef.current = input;
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    setCanCancel(true);
     try {
       let current = session;
       if (!current) {
         const created = await apiRequest<{ id: string }>(
           `/agent/projects/${projectId}/sessions`,
-          { method: "POST" },
+          { method: "POST", signal: controller.signal },
         );
         current = await apiRequest<AgentSession>(
           `/agent/sessions/${created.id}`,
+          { signal: controller.signal },
         );
         if (generation.current !== epoch) return;
         setSession(current);
       }
       const next = await apiRequest<AgentSession>(
         `/agent/sessions/${current.id}/messages`,
-        { method: "POST", body: JSON.stringify(input) },
-        150000,
+        {
+          method: "POST",
+          body: JSON.stringify(input),
+          signal: controller.signal,
+        },
+        null,
       );
       if (generation.current !== epoch) return;
       setSession(next);
       setText("");
       requestRef.current = null;
     } catch (cause) {
+      if (controller.signal.aborted) requestRef.current = null;
       if (generation.current === epoch)
         setError(
-          cause instanceof Error
-            ? cause.message
-            : "Não foi possível enviar. Tente novamente: a mesma mensagem usa a mesma chave de execução.",
+          controller.signal.aborted
+            ? "Consulta interrompida. Atualize a conversa para acompanhar o encerramento antes de enviar novamente."
+            : cause instanceof Error
+              ? cause.message
+              : "Não foi possível enviar. Tente novamente: a mesma mensagem usa a mesma chave de execução.",
         );
     } finally {
+      if (activeRequest.current === controller) activeRequest.current = null;
+      setCanCancel(false);
       inFlight.current = false;
       setBusy(false);
     }
@@ -290,8 +307,17 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
               {busy && (
                 <p className="consultant-working" role="status">
                   <LoaderCircle className="spin" size={16} /> Consultando e
-                  validando. A análise pode levar até 2 minutos…
+                  validando. Você pode interromper a consulta quando quiser.
                 </p>
+              )}
+              {canCancel && (
+                <button
+                  type="button"
+                  className="secondary-action"
+                  onClick={() => activeRequest.current?.abort()}
+                >
+                  Interromper consulta
+                </button>
               )}
               <div ref={endRef} />
             </div>

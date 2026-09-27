@@ -58,12 +58,8 @@ test("should disable agent without feature flag or key", () => {
   assert.throws(() => target.requireKey(), { status: 503 });
 });
 for (const bad of [
-  { AGENT_MAX_OUTPUT_TOKENS: "NaN" },
   { AGENT_ENABLED: "yes" },
   { GLM_MODEL: "../../bad" },
-  { AGENT_TURN_TOKEN_BUDGET: "1" },
-  { AGENT_TIMEOUT_MS: "120001" },
-  { AGENT_TIMEOUT_MS: "59999" },
   { GLM_REASONING_EFFORT: "none" },
 ]) {
   test(`should reject invalid configuration ${Object.keys(bad)[0]}`, () => {
@@ -78,8 +74,8 @@ test("should ignore retired daily and session quota settings", () => {
       AGENT_SESSION_TOKEN_BUDGET: "1",
     }),
   );
-  // Assert: only the per-execution budget remains.
-  assert.equal(target.turnBudget, 60000);
+  // Assert: no cumulative or per-execution budget remains.
+  assert.equal(Object.hasOwn(target, "turnBudget"), false);
   assert.equal(Object.hasOwn(target, "dailyBudget"), false);
   assert.equal(Object.hasOwn(target, "sessionBudget"), false);
 });
@@ -299,19 +295,29 @@ test("should reject oversized provider bodies", async (t) => {
     (error) => error instanceof LlmError && error.code === "INVALID_RESPONSE",
   );
 });
-test("should stop repeated tool calls without executing twice", async () => {
+test("should reuse repeated tool calls without stopping the conversation", async () => {
   let executions = 0;
+  let requests = 0;
   const mockProvider = {
-    complete: async () => ({
-      message: {
-        role: "assistant",
-        content: null,
-        tool_calls: [
-          { id: "a", function: { name: "consultar_projeto", arguments: "{}" } },
-        ],
-      },
-      usage: { prompt_tokens: 10, completion_tokens: 10 },
-    }),
+    complete: async () =>
+      ++requests === 12
+        ? {
+            message: { role: "assistant", content: "Pronto" },
+            usage: { prompt_tokens: 10, completion_tokens: 10 },
+          }
+        : {
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "a",
+                  function: { name: "consultar_projeto", arguments: "{}" },
+                },
+              ],
+            },
+            usage: { prompt_tokens: 10, completion_tokens: 10 },
+          },
   };
   const target = new AgentRunner(
     mockProvider,
@@ -324,7 +330,8 @@ test("should stop repeated tool calls without executing twice", async () => {
     config(),
   );
   const result = await target.run("user", "project", [], "oi", signal());
-  assert.equal(result.stopReason, "step_limit");
+  assert.equal(result.stopReason, "final_answer");
+  assert.equal(requests, 12);
   assert.equal(executions, 1);
   assert.equal(result.calls.length, 1);
 });
@@ -357,24 +364,30 @@ test("should record a rejected tool without exposing malicious arguments", async
   assert.deepEqual(result.calls[0].arguments, { rejected: true });
   assert.deepEqual(result.calls[0].result, { error: "TOOL_REJECTED" });
 });
-test("should stop at eight tool calls", async () => {
+test("should continue beyond eight tool calls", async () => {
   let calls = 0;
   const mockProvider = {
-    complete: async () => ({
-      message: {
-        content: null,
-        tool_calls: [
-          {
-            id: String(calls++),
-            function: {
-              name: "simular_custo",
-              arguments: JSON.stringify({ query: String(calls) }),
+    complete: async () =>
+      calls === 20
+        ? {
+            message: { role: "assistant", content: "Pronto" },
+            usage: { prompt_tokens: 1, completion_tokens: 1 },
+          }
+        : {
+            message: {
+              content: null,
+              tool_calls: [
+                {
+                  id: String(calls++),
+                  function: {
+                    name: "simular_custo",
+                    arguments: JSON.stringify({ query: String(calls) }),
+                  },
+                },
+              ],
             },
+            usage: { prompt_tokens: 1, completion_tokens: 1 },
           },
-        ],
-      },
-      usage: { prompt_tokens: 1, completion_tokens: 1 },
-    }),
   };
   const target = new AgentRunner(
     mockProvider,
@@ -382,29 +395,32 @@ test("should stop at eight tool calls", async () => {
     { ...config(), turnBudget: 200000, maxModelCalls: 10 },
   );
   const result = await target.run("u", "p", [], "oi", signal());
-  assert.equal(result.stopReason, "step_limit");
-  assert.equal(result.calls.length, 8);
+  assert.equal(result.stopReason, "final_answer");
+  assert.equal(result.calls.length, 20);
 });
-test("should refuse a call when context cannot fit the reserved budget", async () => {
+test("should ignore the removed context budget", async () => {
   let calls = 0;
   const target = new AgentRunner(
     {
       complete: async () => {
         calls++;
-        throw Error("must not call");
+        return {
+          message: { role: "assistant", content: "Pronto" },
+          usage: { prompt_tokens: 1000000, completion_tokens: 1 },
+        };
       },
     },
     {},
     { ...config(), turnBudget: 1 },
   );
   const result = await target.run("u", "p", [], "oi", signal());
-  assert.equal(result.stopReason, "budget_exhausted");
-  assert.equal(calls, 0);
+  assert.equal(result.stopReason, "final_answer");
+  assert.equal(calls, 1);
 });
-test("should report deadline and discard unconfirmed draft", async () => {
+test("should report cancellation and discard unconfirmed draft", async () => {
   const target = new AgentRunner({}, {}, config());
   const result = await target.run("u", "p", [], "oi", AbortSignal.abort());
-  assert.equal(result.stopReason, "timeout");
+  assert.equal(result.stopReason, "cancelled");
   assert.equal(result.draft, undefined);
 });
 test("should keep the tool contract small enough for the configured budget", () => {

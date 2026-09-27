@@ -2,7 +2,6 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
-  HttpException,
 } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service.js";
 import { Prisma } from "../generated/prisma/client.js";
@@ -48,17 +47,6 @@ export class TerraformRepository {
         },
       });
       if (active) return active;
-      const count = await tx.artifactGeneration.count({
-        where: {
-          infrastructurePlan: {
-            alternative: {
-              recommendation: { demandProfile: { project: { ownerId } } },
-            },
-          },
-          generatorVersion: DYNAMIC_VERSION,
-          createdAt: { gte: new Date(Date.now() - 86400000) },
-        },
-      });
       const document = { version: DYNAMIC_VERSION, ...input.jobInput };
       const plan = await tx.infrastructurePlan.upsert({
         where: { alternativeId: input.alternativeId },
@@ -81,11 +69,6 @@ export class TerraformRepository {
         },
       });
       if (existing) return existing;
-      if (count >= 5)
-        throw new HttpException(
-          "Limite de 5 gerações de infra em 24 horas atingido. Inclui tentativas que falharam.",
-          429,
-        );
       return tx.artifactGeneration.create({
         data: {
           infrastructurePlanId: plan.id,

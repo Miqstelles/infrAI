@@ -176,22 +176,22 @@ test("should repair malformed JSON without persisting its contents", async (t) =
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE_SENTINEL/);
 });
 
-test("should stop after two unsuccessful corrections and identify the invalid field", async (t) => {
+test("should allow repeated corrections until the proposal is valid", async (t) => {
   // Arrange
   const bad = { ...plan, provider: "AWS" };
-  const { target, mockProvider } = fixture(
-    t,
-    [1, 2, 3].map((i) => response([call(String(i), bad)])),
-  );
+  const { target, mockProvider } = fixture(t, [
+    ...Array.from({ length: 12 }, (_, i) => response([call(String(i), bad)])),
+    response([call("fixed", plan)]),
+    response(undefined, "Revise a proposta."),
+  ]);
   // Act
   const result = await run(target);
   // Assert
-  assert.equal(result.stopReason, "TOOL_INPUT_INVALID");
-  assert.equal(result.draft, undefined);
-  assert.equal(mockProvider.complete.mock.callCount(), 3);
-  assert.equal(result.calls.length, 3);
-  assert.equal(result.calls[2].result.retryable, false);
-  assert.match(result.answer, /provider/);
+  assert.equal(result.stopReason, "final_answer");
+  assert.deepEqual(result.draft.plan, plan);
+  assert.equal(mockProvider.complete.mock.callCount(), 14);
+  assert.equal(result.calls.length, 13);
+  assert.equal(result.calls[11].result.retryable, true);
   assert.doesNotMatch(result.answer, /pergunta menor/);
 });
 
@@ -255,7 +255,7 @@ test("should keep a rejected context tool available and accept its correction wi
     snapshots[2].availableTools.some(
       (tool) => tool.function.name === "consultar_projeto",
     ),
-    false,
+    true,
   );
   assert.equal(reader.project.mock.callCount(), 2);
 });
@@ -277,7 +277,7 @@ test("should keep cancellation terminal rather than retrying input errors", asyn
   // Act
   const result = await run(target, controller.signal);
   // Assert
-  assert.equal(result.stopReason, "timeout");
+  assert.equal(result.stopReason, "cancelled");
   assert.equal(result.draft, undefined);
   assert.equal(mockProvider.complete.mock.callCount(), 1);
 });
@@ -324,23 +324,27 @@ test("should keep unknown tools blocked without model repair", async (t) => {
   assert.equal(result.draft, undefined);
 });
 
-test("should count invalid attempts toward the existing tool limit", async (t) => {
+test("should ignore the removed tool limit while repairing input", async (t) => {
   // Arrange
   const { target, mockExecute, snapshots } = fixture(
     t,
     [
       response([call("bad", { ...plan, provider: "AWS" })]),
       response([call("fixed", plan)]),
+      response(undefined, "Revise a proposta."),
     ],
     { maxTools: 1 },
   );
   // Act
   const result = await run(target);
   // Assert
-  assert.equal(result.stopReason, "step_limit");
-  assert.equal(result.draft, undefined);
-  assert.equal(mockExecute.mock.callCount(), 1);
-  assert.deepEqual(snapshots[1].availableTools, []);
+  assert.equal(result.stopReason, "final_answer");
+  assert.deepEqual(result.draft.plan, plan);
+  assert.equal(mockExecute.mock.callCount(), 2);
+  assert.equal(
+    snapshots[1].availableTools.some((tool) => tool.function.name === name),
+    true,
+  );
 });
 
 test("should bound diagnostics and exclude unknown keys and raw values", () => {

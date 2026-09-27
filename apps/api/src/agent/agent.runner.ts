@@ -1,5 +1,4 @@
 import { HttpException, Injectable } from "@nestjs/common";
-import { AgentConfig } from "./agent.config.js";
 import { AgentTools, type Quote } from "./agent.tools.js";
 import {
   redact,
@@ -32,7 +31,6 @@ export class AgentRunner {
   constructor(
     private readonly provider: GlmProvider,
     private readonly tools: AgentTools,
-    private readonly config: AgentConfig,
   ) {}
 
   async run(
@@ -55,11 +53,7 @@ export class AgentRunner {
       calls: [],
     };
     const seen = new Map<string, string>();
-    const startedAt = Date.now();
-    let modelCalls = 0;
-    let catalogCalls = 0;
     let validationFailures = 0;
-    let projectConsulted = false;
     const pendingValidation = new Map<string, ToolInputIssue[]>();
     const pendingIssues = () =>
       [...pendingValidation.values()].flat().slice(0, 12);
@@ -72,62 +66,10 @@ export class AgentRunner {
     try {
       while (true) {
         signal.throwIfAborted();
-        finalize ||=
-          modelCalls >= this.config.maxModelCalls - 1 ||
-          result.calls.length >= this.config.maxTools ||
-          Date.now() - startedAt >= this.config.timeoutMs - 30000;
-        let availableTools = finalize
-          ? []
-          : toolDefinitions.filter((tool) => {
-              if (tool.function.name === "buscar_catalogo")
-                return catalogCalls < this.config.maxCatalogCalls;
-              if (tool.function.name === "consultar_projeto")
-                return !projectConsulted;
-              return true;
-            });
-        let requestMessages = finalize
+        const availableTools = finalize ? [] : toolDefinitions;
+        const requestMessages = finalize
           ? [...messages, finalInstruction]
           : messages;
-        // Completed requests use provider-reported usage. Only the NEXT request
-        // is reserved conservatively; accumulating byte estimates as spent tokens
-        // prematurely exhausts turns that retrieve source code.
-        const spentTokens = result.inputTokens + result.outputTokens;
-        const estimate = () =>
-          Buffer.byteLength(
-            JSON.stringify({
-              messages: requestMessages,
-              tools: availableTools,
-            }),
-            "utf8",
-          ) + 1024;
-        let inputBound = estimate();
-        if (
-          !finalize &&
-          spentTokens + inputBound + this.config.maxOutput >
-            this.config.turnBudget
-        ) {
-          finalize = true;
-          availableTools = [];
-          requestMessages = [...messages, finalInstruction];
-          inputBound = estimate();
-        }
-        if (
-          spentTokens + inputBound + this.config.maxOutput >
-          this.config.turnBudget
-        ) {
-          // Tool validation already succeeded. A final prose-only model call
-          // is optional; do not discard a reviewable draft to generate prose.
-          if (result.draft) {
-            result.stopReason = "final_answer";
-            result.answer = result.draft.quote
-              ? "A proposta foi validada e está disponível no painel de revisão. Confira o perfil, os custos e as premissas antes de confirmar. Nenhuma infraestrutura foi criada."
-              : "A arquitetura AWS está disponível no painel de revisão, com custo não estimado. Confira os recursos e as premissas antes de aprovar. Nenhuma infraestrutura foi criada.";
-            return result;
-          }
-          result.stopReason = "budget_exhausted";
-          break;
-        }
-        modelCalls++;
         const response = await this.provider.complete(
           requestMessages,
           signal,
@@ -136,10 +78,6 @@ export class AgentRunner {
         signal.throwIfAborted();
         result.inputTokens += response.usage.prompt_tokens;
         result.outputTokens += response.usage.completion_tokens;
-        if (result.inputTokens + result.outputTokens > this.config.turnBudget) {
-          result.stopReason = "budget_exhausted";
-          break;
-        }
         const calls = response.message.tool_calls ?? [];
         if (calls.length === 0) {
           if (!response.message.content?.trim())
@@ -148,14 +86,18 @@ export class AgentRunner {
             result.stopReason = "TOOL_INPUT_INVALID";
             return this.stopped(result, pendingIssues());
           }
-          result.answer = redact(response.message.content).slice(0, 12000);
+          result.answer = redact(response.message.content);
           result.stopReason = "final_answer";
           return result;
         }
         // A provider ignoring finalization must never execute another tool.
         if (finalize) {
-          result.stopReason = "step_limit";
-          break;
+          // The task is already complete, not budget-limited. Do not replace a
+          // validated proposal if the provider ignores the prose-only request.
+          result.stopReason = "final_answer";
+          result.answer =
+            "A proposta está disponível no painel de revisão. Confira os recursos e as premissas antes de confirmar. Nenhuma infraestrutura foi criada.";
+          return result;
         }
         messages.push(response.message); // Reasoning is transient only, required by the provider for tool continuation.
         for (const call of calls) {
@@ -170,12 +112,7 @@ export class AgentRunner {
           }
           const signature = `${call.function.name}:${JSON.stringify(canonical(args))}`;
           const cached = seen.get(signature);
-          const exhausted =
-            result.calls.length >= this.config.maxTools ||
-            (call.function.name === "buscar_catalogo" &&
-              catalogCalls >= this.config.maxCatalogCalls) ||
-            (call.function.name === "consultar_projeto" && projectConsulted);
-          if (cached !== undefined || exhausted || result.draft) {
+          if (cached !== undefined || result.draft) {
             // Answer every call in a batch to preserve the provider's tool protocol.
             messages.push({
               role: "tool",
@@ -183,12 +120,12 @@ export class AgentRunner {
               content:
                 cached ??
                 JSON.stringify({
-                  error: "TOOL_LIMIT",
+                  status: "PROPOSAL_READY",
                   message:
                     "Use os resultados anteriores e finalize sem novas consultas.",
                 }),
             });
-            finalize = true;
+            finalize ||= !!result.draft;
             continue;
           }
           let value: unknown;
@@ -217,7 +154,7 @@ export class AgentRunner {
             if (error instanceof ToolInputError && tool !== "unknown_tool") {
               validationFailures++;
               pendingValidation.set(tool, error.issues);
-              const retryable = validationFailures <= 2;
+              const retryable = true;
               const feedback = {
                 error: error.code,
                 retryable,
@@ -241,14 +178,13 @@ export class AgentRunner {
                   attempt: validationFailures,
                   retryable,
                 });
-              if (!retryable) throw new LlmError(error.code);
               messages.push({
                 role: "tool",
                 tool_call_id: call.id,
                 content: JSON.stringify(feedback),
               });
-              // Rejected input is never cached or promoted to a draft. All retries
-              // still consume the existing per-turn tool/model/time/token limits.
+              // Rejected input is never cached or promoted to a draft. The
+              // prototype allows correction until success or cancellation.
               continue;
             }
             const code =
@@ -270,7 +206,6 @@ export class AgentRunner {
             durationMs: Date.now() - started,
           });
           pendingValidation.delete(tool);
-          if (tool === "consultar_projeto") projectConsulted = true;
           result.calls.push({
             sequence: result.calls.length + 1,
             name: call.function.name,
@@ -279,7 +214,6 @@ export class AgentRunner {
             result: value as object,
             durationMs: Date.now() - started,
           });
-          if (call.function.name === "buscar_catalogo") catalogCalls++;
           if (
             ["propor_plano", "propor_arquitetura_sem_custo"].includes(
               call.function.name,
@@ -291,8 +225,6 @@ export class AgentRunner {
             return this.stopped(result);
           }
           const content = JSON.stringify(value);
-          if (Buffer.byteLength(content) > 18000)
-            throw new LlmError("TOOL_OUTPUT_LIMIT");
           seen.set(signature, content);
           messages.push({ role: "tool", tool_call_id: call.id, content });
         }
@@ -302,13 +234,17 @@ export class AgentRunner {
       logEvent("warn", "agent.run_stopped", {
         ...errorFields(error),
         code: signal.aborted
-          ? "timeout"
+          ? signal.reason instanceof LlmError
+            ? signal.reason.code
+            : "cancelled"
           : error instanceof LlmError
             ? error.code
             : "PROVIDER_UNAVAILABLE",
       });
       result.stopReason = signal.aborted
-        ? "timeout"
+        ? signal.reason instanceof LlmError
+          ? signal.reason.code
+          : "cancelled"
         : error instanceof LlmError
           ? error.code
           : "PROVIDER_UNAVAILABLE";
@@ -337,13 +273,9 @@ export class AgentRunner {
     result.answer =
       result.stopReason === "escalated"
         ? "Continue pelo formulário guiado. Nenhuma alteração de infraestrutura foi executada."
-        : result.stopReason === "timeout"
-          ? "A análise atingiu o limite de tempo. Nenhuma proposta foi confirmada. Continue com uma pergunta específica sobre o projeto; você não precisa reconectar seu repositório."
-          : result.stopReason === "step_limit"
-            ? "A IA tentou continuar consultando após o limite deste turno. Nenhuma proposta foi confirmada. Informe qual parte da arquitetura deseja definir primeiro para continuarmos."
-            : result.stopReason === "budget_exhausted"
-              ? "O contexto e o uso acumulado atingiram o orçamento interno deste turno. A API interrompeu novas chamadas à IA; não há processamento em background. Nenhuma proposta foi confirmada. A indexação do repositório continua disponível."
-              : "Não foi possível concluir este turno dentro dos limites ou houve uma falha na integração. Nenhuma proposta foi confirmada. Você pode tentar uma pergunta menor ou usar o formulário guiado.";
+        : result.stopReason === "cancelled"
+          ? "A consulta foi interrompida. Nenhuma proposta foi confirmada. Você pode enviar uma nova mensagem para continuar."
+          : "Não foi possível concluir a consulta por uma falha na integração. Nenhuma proposta foi confirmada. Tente novamente e, se persistir, consulte o código do erro nos logs.";
     return result;
   }
 }
