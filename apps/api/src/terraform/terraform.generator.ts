@@ -72,7 +72,7 @@ Implemente EXATAMENTE os recursos aprovados com os mesmos type/name. quantity > 
 Declare depends_on exatamente com os endereços da lista aprovada de cada recurso (lista vazia pode ser omitida). Não adicione recursos auxiliares sem aprovação.
 Use referências entre os recursos aprovados. Para infraestrutura externa, IDs/ARNs/certificados/imagem de container são variáveis explícitas sem valores inventados.
 Blocos de topo permitidos: resource, variable, locals, output. Proibidos: terraform, provider, module, data, import, removed, check, ephemeral, provisioner, connection, dynamic.
-Proibidos: user_data/scripts, credenciais, senhas literais, secret_string, arquivos locais, funções file/templatefile/pathexpand/fileset e funções de provider. Use jsonencode para políticas IAM e container_definitions. Nunca inclua segredos em variáveis default ou outputs.
+Proibidos: user_data/scripts, credenciais, senhas literais, secret_string, arquivos locais, funções file/templatefile/pathexpand/fileset e funções de provider. Use jsonencode para políticas IAM e container_definitions. A função encode NÃO existe em Terraform: use jsonencode({...}) ou jsonencode([...]) para JSON, nunca encode(...). base64encode é apenas para texto em Base64, não JSON. Nunca inclua segredos em variáveis default ou outputs.
 Funções permitidas pela política HCL (lista completa): ${ALLOWED_HCL_FUNCTIONS.join(", ")}. Toda função fora desta lista será rejeitada, mesmo que exista no Terraform. Reescreva com funções permitidas ou use uma variável de entrada obrigatória, sem default sensível, preservando os recursos aprovados.
 Prefira nomes estáveis derivados das entradas; evite timestamp/plantimestamp/uuid em nomes de recursos. Não use templatestring: templates dinâmicos podem ocultar acesso ao filesystem. Os aliases core:: dos built-ins permitidos são aceitos.
 Priorize buckets e bancos privados, criptografia, TLS e menor privilégio IAM. Exposição pública apenas se necessária e aprovada no propósito do recurso.
@@ -161,6 +161,7 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
                 ? blockedFunctionNames(error.repairHint)[0]
                 : undefined,
             retryable,
+            repeatedOutput: repeated,
           });
           if (error instanceof GenerationError) {
             for (const functionName of blockedFunctionNames(error.repairHint))

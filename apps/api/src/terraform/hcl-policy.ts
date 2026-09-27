@@ -58,6 +58,166 @@ function attributes(block: Node): Map<string, Node> {
   );
 }
 
+// These exact AWS 6.0.0 arguments are documented JSON documents. Do not infer
+// encoding from a generic attribute named "policy" or from a string schema type.
+// Source: terraform-provider-aws/v6.0.0/website/docs/r/<resource>.html.markdown.
+const jsonDocumentAttributes: Readonly<
+  Record<string, Readonly<Record<string, "object" | "tuple">>>
+> = {
+  aws_iam_role: { assume_role_policy: "object" },
+  aws_iam_policy: { policy: "object" },
+  aws_iam_role_policy: { policy: "object" },
+  aws_iam_group_policy: { policy: "object" },
+  aws_iam_user_policy: { policy: "object" },
+  aws_ecs_task_definition: { container_definitions: "tuple" },
+  aws_s3_bucket_policy: { policy: "object" },
+};
+
+export type HclEncodingCorrection = {
+  fileIndex: number;
+  line: number;
+  functionName: string;
+  replacement: string;
+};
+
+/**
+ * Repair one unambiguous model typo, never evaluate HCL. Production callers must
+ * run this inside the policy subprocess and check the complete result afterwards.
+ * `encode` remains forbidden everywhere in checkHclPolicy.
+ */
+export async function normalizeHclJsonEncoding(
+  files: ArtifactFile[],
+  architecture: DynamicArchitecture,
+): Promise<{ files: ArtifactFile[]; corrections: HclEncodingCorrection[] }> {
+  await loadLanguage();
+  const parser = new Parser();
+  const approved = new Set(
+    architecture.resources.map(
+      (resource) => `${resource.type}.${resource.name}`,
+    ),
+  );
+  const corrections: HclEncodingCorrection[] = [];
+  const normalized: ArtifactFile[] = [];
+  try {
+    parser.setLanguage(await loadLanguage());
+    for (const [fileIndex, file] of files.entries()) {
+      let tree: Tree | null;
+      try {
+        tree = parser.parse(file.content);
+      } catch {
+        fail("HCL_PARSE_ERROR");
+      }
+      if (!tree) fail("HCL_PARSE_ERROR");
+      const edits: Array<{ start: number; end: number; replacement: string }> =
+        [];
+      try {
+        if (tree.rootNode.hasError) fail("HCL_PARSE_ERROR");
+        for (const body of children(tree.rootNode)) {
+          if (body.type !== "body") continue;
+          for (const block of children(body)) {
+            if (
+              block.type !== "block" ||
+              child(block, "identifier")?.text !== "resource"
+            )
+              continue;
+            const labels = children(block)
+              .filter(
+                (item) =>
+                  item.type === "identifier" || item.type === "string_lit",
+              )
+              .slice(1);
+            if (labels.length !== 2) continue;
+            const names = labels.map((label): string => {
+              if (label.type === "identifier") return label.text;
+              try {
+                return JSON.parse(label.text) as string;
+              } catch {
+                return fail("HCL_PARSE_ERROR");
+              }
+            });
+            const [resourceType, resourceName] = names;
+            if (
+              !resourceType ||
+              !resourceName ||
+              !approved.has(`${resourceType}.${resourceName}`) ||
+              !Object.hasOwn(jsonDocumentAttributes, resourceType)
+            )
+              continue;
+            const expected = jsonDocumentAttributes[resourceType]!;
+            for (const [attribute, expression] of attributes(block)) {
+              if (!Object.hasOwn(expected, attribute)) continue;
+              const expressionParts = children(expression);
+              const call = expressionParts[0];
+              if (
+                expressionParts.length !== 1 ||
+                call?.type !== "function_call"
+              )
+                continue;
+              const identifier = child(call, "identifier");
+              if (
+                !identifier ||
+                !["encode", "core::encode"].includes(identifier.text)
+              )
+                continue;
+              const args = child(call, "function_arguments");
+              if (!args) continue;
+              const argumentParts = children(args);
+              const expressions = argumentParts.filter(
+                (item) => item.type === "expression",
+              );
+              // A trailing comma is harmless; argument expansion (...) is not.
+              if (
+                expressions.length !== 1 ||
+                argumentParts.some(
+                  (item) => !["expression", ","].includes(item.type),
+                )
+              )
+                continue;
+              const argument = children(expressions[0]!);
+              const collection = argument[0];
+              if (
+                argument.length !== 1 ||
+                collection?.type !== "collection_value"
+              )
+                continue;
+              const values = children(collection);
+              if (
+                values.length !== 1 ||
+                values[0]?.type !== expected[attribute]
+              )
+                continue;
+              const replacement = "jsonencode";
+              edits.push({
+                start: identifier.startIndex,
+                end: identifier.endIndex,
+                replacement,
+              });
+              corrections.push({
+                fileIndex,
+                line: identifier.startPosition.row + 1,
+                functionName: identifier.text,
+                replacement,
+              });
+            }
+          }
+        }
+      } finally {
+        tree.delete();
+      }
+      let content = file.content;
+      for (const edit of edits.sort((a, b) => b.start - a.start))
+        content =
+          content.slice(0, edit.start) +
+          edit.replacement +
+          content.slice(edit.end);
+      normalized.push({ ...file, content });
+    }
+    return { files: normalized, corrections };
+  } finally {
+    parser.delete();
+  }
+}
+
 /** Static policy only: does not evaluate HCL or replace Terraform validation. */
 export async function checkHclPolicy(
   files: ArtifactFile[],

@@ -6,6 +6,7 @@ import { PROVIDER_HCL } from "../dist/terraform/dynamic-files.js";
 import { TerraformGenerator } from "../dist/terraform/terraform.generator.js";
 import { functionArguments } from "./fixtures/hcl-function-examples.mjs";
 
+// GIVEN: Approved AWS resources and model output with unambiguous JSON encoding typos.
 const architecture = {
   provider: "aws",
   resources: [
@@ -23,13 +24,27 @@ const architecture = {
       purpose: "Cluster da aplicação",
       dependsOn: [],
     },
+    {
+      type: "aws_iam_role",
+      name: "task",
+      quantity: 1,
+      purpose: "Role de execução da tarefa",
+      dependsOn: [],
+    },
+    {
+      type: "aws_ecs_task_definition",
+      name: "app",
+      quantity: 1,
+      purpose: "Definição da aplicação em Fargate",
+      dependsOn: ["aws_iam_role.task"],
+    },
   ],
 };
 const files = [
   {
     path: "infra/terraform/variables.tf",
     content:
-      'variable "aws_region" { type = string }\nvariable "subnet_ids" { type = list(string) }\nvariable "security_group_ids" { type = list(string) }\n',
+      'variable "aws_region" { type = string }\nvariable "subnet_ids" { type = list(string) }\nvariable "security_group_ids" { type = list(string) }\nvariable "container_image" { type = string }\n',
   },
   {
     path: "infra/terraform/alb.tf",
@@ -49,6 +64,40 @@ const files = [
       ])
       .join("\n")}\n}\n`,
   },
+  {
+    path: "infra/terraform/iam.tf",
+    content: `resource "aws_iam_role" "task" {
+  name = "infrai-smoke-task"
+  assume_role_policy = encode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = "sts:AssumeRole"
+      Principal = { Service = "ecs-tasks.amazonaws.com" }
+    }]
+  })
+}
+`,
+  },
+  {
+    path: "infra/terraform/ecs-task.tf",
+    content: `resource "aws_ecs_task_definition" "app" {
+  family = "infrai-smoke"
+  network_mode = "awsvpc"
+  requires_compatibilities = ["FARGATE"]
+  cpu = "256"
+  memory = "512"
+  execution_role_arn = aws_iam_role.task.arn
+  depends_on = [aws_iam_role.task]
+  container_definitions = encode([{
+    name = "app"
+    image = var.container_image
+    essential = true
+    portMappings = [{ containerPort = 3000, protocol = "tcp" }]
+  }])
+}
+`,
+  },
 ];
 const validator = new DynamicValidator();
 let attempts = 0;
@@ -56,9 +105,14 @@ const target = new TerraformGenerator(
   {
     complete: async (messages) => {
       attempts++;
+      assert.ok(
+        attempts <= 2,
+        "encode must be corrected locally, not by another LLM call",
+      );
       if (attempts === 2) {
         assert.match(messages[3].content, /Função bloqueada: file\./);
         assert.match(messages[3].content, /Função bloqueada: templatestring\./);
+        assert.doesNotMatch(messages[3].content, /Função bloqueada: encode\./);
       }
       return {
         message: {
@@ -87,7 +141,12 @@ const target = new TerraformGenerator(
         const schemas = await runtime.schemas(
           architecture.resources.map((r) => r.type),
         );
-        assert.deepEqual(Object.keys(schemas), ["aws_lb", "aws_ecs_cluster"]);
+        assert.deepEqual(Object.keys(schemas), [
+          "aws_lb",
+          "aws_ecs_cluster",
+          "aws_iam_role",
+          "aws_ecs_task_definition",
+        ]);
         await assert.rejects(runtime.schemas(["aws_invented_resource"]), {
           code: "UNKNOWN_AWS_RESOURCE",
         });
@@ -95,6 +154,7 @@ const target = new TerraformGenerator(
       }),
   },
 );
+// WHEN: Generate and validate through the real parser and Terraform AWS provider.
 const result = await target.generate(
   {
     architecture,
@@ -107,10 +167,27 @@ const result = await target.generate(
   AbortSignal.timeout(180000),
   async () => {},
 );
+// THEN: Only the intentionally unsafe functions require one model repair.
 assert.equal(attempts, 2);
 assert.equal(result.validation.valid, true);
 assert.equal(result.validation.applied, false);
 assert.equal(result.validation.warningCount, 0);
+assert.deepEqual(result.validation.automaticCorrections, [
+  { fileIndex: 4, line: 3, functionName: "encode", replacement: "jsonencode" },
+  { fileIndex: 5, line: 9, functionName: "encode", replacement: "jsonencode" },
+]);
+assert.match(
+  result.files.find((f) => f.path.endsWith("iam.tf")).content,
+  /assume_role_policy\s*=\s*jsonencode\(/,
+);
+assert.match(
+  result.files.find((f) => f.path.endsWith("ecs-task.tf")).content,
+  /container_definitions\s*=\s*jsonencode\(/,
+);
+assert.doesNotMatch(
+  result.files.map((file) => file.content).join("\n"),
+  /\bencode\s*\(/,
+);
 assert.equal(
   result.files.find((f) => f.path.endsWith("main.tf")).content,
   PROVIDER_HCL,

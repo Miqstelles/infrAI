@@ -1,4 +1,4 @@
-import { checkHclPolicy } from "./hcl-policy.js";
+import { checkHclPolicy, normalizeHclJsonEncoding } from "./hcl-policy.js";
 import { dynamicArchitectureSchema } from "./architecture.contracts.js";
 import { GenerationError, generatedFilesSchema } from "./dynamic-files.js";
 import { policyRepairHint } from "./policy-diagnostic.js";
@@ -17,8 +17,17 @@ try {
   const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   const { files } = generatedFilesSchema.parse({ files: payload.files });
   const architecture = dynamicArchitectureSchema.parse(payload.architecture);
-  await checkHclPolicy(files, architecture);
-  process.stdout.write(JSON.stringify({ valid: true }));
+  if (payload.normalize === true) {
+    const normalized = await normalizeHclJsonEncoding(files, architecture);
+    // Normalization is not an approval: recheck file bounds and the entire AST
+    // before returning any corrected source to the parent process.
+    generatedFilesSchema.parse({ files: normalized.files });
+    await checkHclPolicy(normalized.files, architecture);
+    process.stdout.write(JSON.stringify({ valid: true, ...normalized }));
+  } else {
+    await checkHclPolicy(files, architecture);
+    process.stdout.write(JSON.stringify({ valid: true }));
+  }
 } catch (error) {
   const code =
     error instanceof GenerationError ? error.code : "HCL_PARSE_ERROR";

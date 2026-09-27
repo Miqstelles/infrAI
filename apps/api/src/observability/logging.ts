@@ -25,6 +25,7 @@ const textFields = new Set([
   "method",
   "route",
   "functionName",
+  "replacement",
   "component",
   "field",
   "validationRule",
@@ -41,8 +42,16 @@ const numberFields = new Set([
   "totalFiles",
   "port",
   "operationsCount",
+  "fileIndex",
+  "line",
 ]);
-const boolFields = new Set(["retryable", "enabled", "jsonOutput", "valid"]);
+const boolFields = new Set([
+  "retryable",
+  "repeatedOutput",
+  "enabled",
+  "jsonOutput",
+  "valid",
+]);
 
 // Deliberate allowlist: never serialize arbitrary objects, messages, arguments or response bodies.
 export function safeLogFields(fields: Fields) {

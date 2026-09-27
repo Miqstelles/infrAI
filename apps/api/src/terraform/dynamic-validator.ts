@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { ArtifactFile } from "./aws-template.js";
 import type { DynamicArchitecture } from "./architecture.contracts.js";
+import type { HclEncodingCorrection } from "./hcl-policy.js";
 import { policyRepairHint } from "./policy-diagnostic.js";
 import { errorFields, logEvent } from "../observability/logging.js";
 import {
@@ -27,17 +28,35 @@ export class DynamicValidator {
     architecture: DynamicArchitecture,
     signal: AbortSignal,
   ) {
+    await this.runPolicy(files, architecture, signal, false);
+  }
+
+  async prepare(
+    files: ArtifactFile[],
+    architecture: DynamicArchitecture,
+    signal: AbortSignal,
+  ) {
+    return this.runPolicy(files, architecture, signal, true);
+  }
+
+  private async runPolicy(
+    files: ArtifactFile[],
+    architecture: DynamicArchitecture,
+    signal: AbortSignal,
+    normalize: boolean,
+  ): Promise<{ files: ArtifactFile[]; corrections: HclEncodingCorrection[] }> {
     const parsed = generatedFilesSchema.safeParse({ files });
     if (!parsed.success) throw new GenerationError("INVALID_FILES");
     // Strict AST gate BEFORE init/validate. No regex-only HCL security boundary.
-    await new Promise<void>((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const child = execFile(
         process.execPath,
         ["--max-old-space-size=128", policyPath],
         {
           signal,
           timeout: 10000,
-          maxBuffer: 16384,
+          // Normalization returns the bounded artifact, including JSON escapes.
+          maxBuffer: normalize ? 1_500_000 : 16384,
           env: { PATH: process.env.PATH },
         },
         (error, stdout) => {
@@ -47,8 +66,34 @@ export class DynamicValidator {
           }
           try {
             const result = JSON.parse(stdout);
-            if (!error && result.valid === true) resolve();
-            else
+            if (!error && result.valid === true) {
+              if (!normalize) {
+                resolve({ files, corrections: [] });
+                return;
+              }
+              const output = generatedFilesSchema.parse({
+                files: result.files,
+              });
+              const corrections: HclEncodingCorrection[] = result.corrections;
+              if (
+                !Array.isArray(corrections) ||
+                corrections.some(
+                  (correction) =>
+                    !correction ||
+                    !Number.isInteger(correction.fileIndex) ||
+                    correction.fileIndex < 0 ||
+                    correction.fileIndex >= output.files.length ||
+                    !Number.isInteger(correction.line) ||
+                    correction.line < 1 ||
+                    !["encode", "core::encode"].includes(
+                      correction.functionName,
+                    ) ||
+                    correction.replacement !== "jsonencode",
+                )
+              )
+                throw new Error("Invalid correction metadata");
+              resolve({ files: output.files, corrections });
+            } else
               reject(
                 new GenerationError(
                   /^[A-Z_]{1,80}$/.test(result.code)
@@ -63,7 +108,7 @@ export class DynamicValidator {
         },
       );
       child.stdin?.on("error", () => {});
-      child.stdin?.end(JSON.stringify({ files, architecture }));
+      child.stdin?.end(JSON.stringify({ files, architecture, normalize }));
     });
   }
 
@@ -137,7 +182,10 @@ export class DynamicValidator {
           return selected;
         },
         validate: async (files, architecture) => {
-          await this.policy(files, architecture, signal);
+          const prepared = await this.prepare(files, architecture, signal);
+          files = prepared.files;
+          for (const correction of prepared.corrections)
+            logEvent("info", "terraform.function_corrected", correction);
           for (const path of previousPaths)
             await rm(join(directory, path), { force: true });
           previousPaths = files.map((file) =>
@@ -198,6 +246,7 @@ export class DynamicValidator {
               valid: true,
               applied: false,
               warningCount: result.warning_count,
+              automaticCorrections: prepared.corrections,
               commands: [
                 "HCL AST policy",
                 "terraform fmt",
