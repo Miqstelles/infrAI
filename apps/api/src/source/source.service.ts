@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { logEvent } from "../observability/logging.js";
 import { createHash } from "node:crypto";
 import { GitHubRepository } from "../github/github.repository.js";
 import { GitHubApiService } from "../github/github-api.service.js";
@@ -36,7 +37,13 @@ export class SourceService {
     private readonly repository: SourceRepository,
   ) {}
   async inspect(ownerId: string, projectId: string) {
-    return this.dto(await this.repository.enqueue(ownerId, projectId));
+    const job = await this.repository.enqueue(ownerId, projectId);
+    logEvent("info", "job.enqueued", {
+      worker: "source",
+      jobId: job.id,
+      projectId,
+    });
+    return this.dto(job);
   }
   async status(ownerId: string, projectId: string, id?: string) {
     const job = await this.repository.ownedJob(ownerId, projectId, id);
@@ -149,6 +156,11 @@ export class SourceService {
     }
     const files = await this.repository.files(job.id);
     const done = new Set(files.map((file) => file.path));
+    let processedFiles = done.size;
+    logEvent("info", "source.progress", {
+      processedFiles,
+      totalFiles: manifest.entries.length,
+    });
     for (const entry of manifest.entries) {
       signal.throwIfAborted();
       if (done.has(entry.path)) continue;
@@ -176,6 +188,15 @@ export class SourceService {
         skipped: !!skipped,
         reason: skipped ? "BINARY_OR_SIZE" : null,
       });
+      processedFiles++;
+      if (
+        processedFiles % 25 === 0 ||
+        processedFiles === manifest.entries.length
+      )
+        logEvent("info", "source.progress", {
+          processedFiles,
+          totalFiles: manifest.entries.length,
+        });
     }
     await ensureConnection();
     const completed = await this.repository.files(job.id);

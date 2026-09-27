@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { ArtifactFile } from "./aws-template.js";
 import type { DynamicArchitecture } from "./architecture.contracts.js";
 import { policyRepairHint } from "./policy-diagnostic.js";
+import { errorFields, logEvent } from "../observability/logging.js";
 import {
   GenerationError,
   PROVIDER_HCL,
@@ -113,7 +114,8 @@ export class DynamicValidator {
         stdout = (
           await execute("terraform", ["providers", "schema", "-json"], options)
         ).stdout;
-      } catch {
+      } catch (error) {
+        logEvent("error", "terraform.runtime_failed", errorFields(error));
         throw new GenerationError("TERRAFORM_RUNTIME_UNAVAILABLE");
       }
       const schema =

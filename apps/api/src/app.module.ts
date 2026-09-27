@@ -6,6 +6,7 @@ import { validateEnvironment } from "./config/environment.js";
 import { DatabaseModule } from "./database/database.module.js";
 import { GitHubModule } from "./github/github.module.js";
 import { HealthModule } from "./health/health.module.js";
+import { ObservabilityModule } from "./observability/observability.module.js";
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { HealthModule } from "./health/health.module.js";
     GitHubModule,
     AgentModule,
     TerraformModule,
+    ObservabilityModule,
   ],
 })
 export class AppModule {}

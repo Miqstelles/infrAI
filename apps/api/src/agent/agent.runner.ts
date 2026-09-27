@@ -9,6 +9,7 @@ import {
   type UnpricedPlan,
 } from "./agent.contracts.js";
 import { GlmProvider, LlmError, type LlmMessage } from "./glm.provider.js";
+import { errorFields, logEvent } from "../observability/logging.js";
 
 export type Trace = {
   sequence: number;
@@ -183,6 +184,12 @@ export class AgentRunner {
             continue;
           }
           let value: unknown;
+          const tool = toolDefinitions.some(
+            (item) => item.function.name === call.function.name,
+          )
+            ? call.function.name
+            : "unknown_tool";
+          logEvent("info", "agent.tool_started", { tool });
           try {
             value = await this.tools.execute(
               call.function.name,
@@ -191,7 +198,12 @@ export class AgentRunner {
               projectId,
               signal,
             );
-          } catch {
+          } catch (error) {
+            logEvent("warn", "agent.tool_failed", {
+              tool,
+              ...errorFields(error),
+              durationMs: Date.now() - started,
+            });
             result.calls.push({
               sequence: result.calls.length + 1,
               name: call.function.name,
@@ -201,6 +213,10 @@ export class AgentRunner {
             });
             throw new LlmError("TOOL_REJECTED");
           }
+          logEvent("info", "agent.tool_completed", {
+            tool,
+            durationMs: Date.now() - started,
+          });
           result.calls.push({
             sequence: result.calls.length + 1,
             name: call.function.name,
@@ -229,6 +245,14 @@ export class AgentRunner {
         finalize ||= !!result.draft;
       }
     } catch (error) {
+      logEvent("warn", "agent.run_stopped", {
+        ...errorFields(error),
+        code: signal.aborted
+          ? "timeout"
+          : error instanceof LlmError
+            ? error.code
+            : "PROVIDER_UNAVAILABLE",
+      });
       result.stopReason = signal.aborted
         ? "timeout"
         : error instanceof LlmError

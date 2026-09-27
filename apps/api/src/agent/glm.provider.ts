@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { z } from "zod";
 import { AgentConfig } from "./agent.config.js";
 import { toolDefinitions } from "./agent.contracts.js";
+import { logEvent } from "../observability/logging.js";
 
 export type LlmMessage = {
   role: "system" | "user" | "assistant" | "tool";
@@ -67,6 +68,11 @@ export class GlmProvider {
     } = {},
   ) {
     signal.throwIfAborted();
+    const started = performance.now();
+    logEvent("info", "glm.request_started", {
+      model: this.config.model,
+      jsonOutput: options.jsonOutput ?? false,
+    });
     const response = await fetch(
       "https://api.z.ai/api/paas/v4/chat/completions",
       {
@@ -99,6 +105,10 @@ export class GlmProvider {
       },
     );
     if (!response.ok) {
+      logEvent("warn", "glm.request_rejected", {
+        upstreamStatus: response.status,
+        durationMs: Math.round(performance.now() - started),
+      });
       await response.body?.cancel();
       throw new LlmError(
         response.status === 429
@@ -150,6 +160,11 @@ export class GlmProvider {
       if (!["stop", "tool_calls"].includes(choice.finish_reason))
         throw new LlmError("INCOMPLETE_RESPONSE");
       const { content, ...rest } = choice.message;
+      logEvent("info", "glm.request_completed", {
+        inputTokens: result.data.usage.prompt_tokens,
+        outputTokens: result.data.usage.completion_tokens,
+        durationMs: Math.round(performance.now() - started),
+      });
       return {
         message: { ...rest, content: content ?? null } as LlmMessage,
         usage: result.data.usage,

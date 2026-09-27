@@ -8,6 +8,7 @@ import {
 import { createPrivateKey } from "node:crypto";
 import { SignJWT } from "jose";
 import { GitHubConfig } from "./github.config.js";
+import { logEvent } from "../observability/logging.js";
 import type {
   GitHubInstallation,
   GitHubOAuthToken,
@@ -56,6 +57,7 @@ export class GitHubApiService {
   }
 
   async exchangeOAuthCode(code: string): Promise<GitHubOAuthToken> {
+    logEvent("info", "github.oauth_started");
     const response = await fetch(
       "https://github.com/login/oauth/access_token",
       {
@@ -72,6 +74,9 @@ export class GitHubApiService {
       },
     );
 
+    logEvent(response.ok ? "info" : "warn", "github.oauth_response", {
+      upstreamStatus: response.status,
+    });
     if (!response.ok) {
       throw new BadGatewayException("GitHub rejected the OAuth code exchange");
     }
@@ -220,6 +225,24 @@ export class GitHubApiService {
     token: string,
     init: RequestInit = {},
   ): Promise<T> {
+    const started = performance.now();
+    const category =
+      [
+        "git/blobs",
+        "git/trees",
+        "git/commits",
+        "git/ref",
+        "pulls",
+        "branches",
+        "commits",
+        "access_tokens",
+        "installations",
+        "repositories",
+      ].find((part) => path.split("?")[0]!.includes(`/${part}`)) ?? "other";
+    logEvent("debug", "github.request_started", {
+      route: category,
+      method: init.method ?? "GET",
+    });
     const response = await fetch(`https://api.github.com${path}`, {
       ...init,
       redirect: "error",
@@ -237,6 +260,11 @@ export class GitHubApiService {
     });
 
     if (!response.ok) {
+      logEvent("warn", "github.request_rejected", {
+        route: category,
+        upstreamStatus: response.status,
+        durationMs: Math.round(performance.now() - started),
+      });
       throw new GitHubRequestError(response.status);
     }
 
@@ -255,7 +283,13 @@ export class GitHubApiService {
         }
         chunks.push(value);
       }
-      return JSON.parse(Buffer.concat(chunks).toString("utf8")) as T;
+      const result = JSON.parse(Buffer.concat(chunks).toString("utf8")) as T;
+      logEvent("debug", "github.request_completed", {
+        route: category,
+        upstreamStatus: response.status,
+        durationMs: Math.round(performance.now() - started),
+      });
+      return result;
     } finally {
       reader.releaseLock();
     }

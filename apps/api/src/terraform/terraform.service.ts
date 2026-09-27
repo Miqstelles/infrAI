@@ -16,6 +16,7 @@ import { validArtifactFiles } from "./artifact-files.js";
 import { dynamicArchitectureSchema } from "./architecture.contracts.js";
 import { validDynamicFiles } from "./dynamic-files.js";
 import { AgentConfig } from "../agent/agent.config.js";
+import { errorFields, logEvent } from "../observability/logging.js";
 
 const reportSchema = z.object({
   valid: z.literal(true),
@@ -99,6 +100,11 @@ export class TerraformService {
           summary: alternative.description,
           assumptions: alternative.recommendation?.assumptions ?? [],
         },
+      });
+      logEvent("info", "job.enqueued", {
+        worker: "terraform",
+        jobId: generation.id,
+        projectId,
       });
       return this.get(ownerId, projectId, generation.id);
     }
@@ -215,6 +221,7 @@ export class TerraformService {
       throw new ConflictException("Artefato expirado. Refaça a análise.");
     const startedAt = new Date();
     await this.repository.claim(delivery.id, startedAt);
+    logEvent("info", "terraform.publish_started", { jobId: id, projectId });
     try {
       const pull = await this.publisher.publish({
         installationId: Number(connection.installation.githubInstallationId),
@@ -234,8 +241,18 @@ export class TerraformService {
         pull.number,
         pull.url,
       );
+      logEvent("info", "terraform.publish_completed", {
+        jobId: id,
+        projectId,
+        durationMs: Date.now() - startedAt.getTime(),
+      });
       return this.get(ownerId, projectId, id);
     } catch (error) {
+      logEvent("error", "terraform.publish_failed", {
+        ...errorFields(error),
+        jobId: id,
+        projectId,
+      });
       await this.repository.fail(delivery.id, startedAt);
       throw error;
     }

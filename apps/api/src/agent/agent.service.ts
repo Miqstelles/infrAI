@@ -5,6 +5,11 @@ import { AgentRunner } from "./agent.runner.js";
 import { AgentTools } from "./agent.tools.js";
 import { AgentRepository } from "./agent.repository.js";
 import type { LlmMessage } from "./glm.provider.js";
+import {
+  errorFields,
+  logEvent,
+  withLogContext,
+} from "../observability/logging.js";
 
 @Injectable()
 export class AgentService {
@@ -43,42 +48,62 @@ export class AgentService {
     );
     if (claimed.duplicate) return this.getSession(ownerId, id);
 
-    const started = Date.now();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
-    try {
-      const history = await this.repository.history(id);
-      const messages: LlmMessage[] = history.reverse().flatMap((turn) => [
-        { role: "user" as const, content: turn.userMessage.slice(0, 1000) },
-        {
-          role: "assistant" as const,
-          content: (turn.answer ?? "").slice(0, 1500),
-        },
-      ]);
-      const result = await this.runner.run(
-        ownerId,
-        claimed.session.projectId,
-        messages,
-        claimed.turn.userMessage,
-        controller.signal,
-      );
-      await this.repository.completeTurn(
-        ownerId,
-        id,
-        leaseId,
-        claimed.turn.id,
-        result,
-        this.config.model,
-        Date.now() - started,
-      );
-    } catch (error) {
-      // Failure after reservation must not leave a live lease or a permanently processing turn.
-      await this.repository.failTurn(ownerId, id, leaseId, claimed.turn.id);
-      throw error;
-    } finally {
-      clearTimeout(timer);
-    }
-    return this.getSession(ownerId, id);
+    return withLogContext(
+      { runId: claimed.turn.id, projectId: claimed.session.projectId },
+      async () => {
+        logEvent("info", "agent.turn_started");
+        const started = Date.now();
+        const controller = new AbortController();
+        const timer = setTimeout(
+          () => controller.abort(),
+          this.config.timeoutMs,
+        );
+        try {
+          const history = await this.repository.history(id);
+          const messages: LlmMessage[] = history.reverse().flatMap((turn) => [
+            { role: "user" as const, content: turn.userMessage.slice(0, 1000) },
+            {
+              role: "assistant" as const,
+              content: (turn.answer ?? "").slice(0, 1500),
+            },
+          ]);
+          const result = await this.runner.run(
+            ownerId,
+            claimed.session.projectId,
+            messages,
+            claimed.turn.userMessage,
+            controller.signal,
+          );
+          await this.repository.completeTurn(
+            ownerId,
+            id,
+            leaseId,
+            claimed.turn.id,
+            result,
+            this.config.model,
+            Date.now() - started,
+          );
+          logEvent(
+            result.stopReason === "final_answer" ? "info" : "warn",
+            "agent.turn_completed",
+            {
+              code: result.stopReason,
+              inputTokens: result.inputTokens,
+              outputTokens: result.outputTokens,
+              durationMs: Date.now() - started,
+            },
+          );
+        } catch (error) {
+          logEvent("error", "agent.turn_failed", errorFields(error));
+          // Failure after reservation must not leave a live lease or a permanently processing turn.
+          await this.repository.failTurn(ownerId, id, leaseId, claimed.turn.id);
+          throw error;
+        } finally {
+          clearTimeout(timer);
+        }
+        return this.getSession(ownerId, id);
+      },
+    );
   }
 
   async confirm(ownerId: string, id: string, draftId: string) {

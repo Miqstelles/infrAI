@@ -11,6 +11,11 @@ function assertUrl(value: string, name: string): void {
 export function validateEnvironment(
   environment: Record<string, unknown>,
 ): Record<string, unknown> {
+  if (
+    environment.LOG_LEVEL !== undefined &&
+    !["debug", "info", "warn", "error"].includes(String(environment.LOG_LEVEL))
+  )
+    throw new Error("LOG_LEVEL must be debug, info, warn or error");
   const port = Number(
     environment.PORT ?? environment.API_PORT ?? DEFAULT_API_PORT,
   );

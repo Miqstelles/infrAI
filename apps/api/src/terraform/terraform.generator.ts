@@ -10,6 +10,7 @@ import {
 } from "./generation-response.js";
 import type { DynamicArchitecture } from "./architecture.contracts.js";
 import { ALLOWED_HCL_FUNCTIONS } from "./function-policy.js";
+import { errorFields, logEvent } from "../observability/logging.js";
 
 @Injectable()
 export class TerraformGenerator {
@@ -94,6 +95,7 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
       ];
       let usage = 0;
       for (let attempt = 1; attempt <= 3; attempt++) {
+        logEvent("info", "terraform.attempt_started", { attempt });
         signal.throwIfAborted();
         if (
           Buffer.byteLength(JSON.stringify(messages)) + usage + 16000 >
@@ -137,6 +139,21 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
             },
           };
         } catch (error) {
+          logEvent("warn", "terraform.attempt_failed", {
+            ...errorFields(error),
+            attempt,
+            functionName:
+              error instanceof GenerationError
+                ? error.repairHint?.match(
+                    /^Função bloqueada: ([a-zA-Z0-9_:]{1,160})\./,
+                  )?.[1]
+                : undefined,
+            retryable:
+              error instanceof GenerationError &&
+              canRepairGeneration(error) &&
+              attempt < 3 &&
+              !signal.aborted,
+          });
           if (signal.aborted) throw error;
           if (!(error instanceof GenerationError))
             throw new GenerationError("VALIDATION_RUNTIME_FAILED");
