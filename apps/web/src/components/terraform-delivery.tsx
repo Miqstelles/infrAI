@@ -22,10 +22,12 @@ type Preview = {
 export function TerraformDelivery({
   projectId,
   recommendationId,
+  hasDraft = false,
   onInspected,
 }: {
   projectId: string;
   recommendationId?: string | null | undefined;
+  hasDraft?: boolean;
   onInspected: () => void;
 }) {
   const [inspection, setInspection] = useState<Inspection | null>(null);
@@ -135,18 +137,43 @@ export function TerraformDelivery({
           />
         </li>
         <li>
-          <h3>2. Gerar e validar Terraform</h3>
+          <h3>2. Gerar infra</h3>
           <p>
-            {recommendationId
-              ? "Arquitetura confirmada. O gerador suporta EC2, RDS PostgreSQL, S3 e CloudWatch. Rede e deploy da aplicação exigem configuração manual."
-              : "Após ler o código, peça uma arquitetura AWS ao consultor e confirme a proposta para habilitar a geração."}
+            Gera e valida o código Terraform para AWS. Não cria recursos na
+            nuvem nem faz deploy da aplicação.
           </p>
+          <div id="terraform-requirements" aria-live="polite">
+            <p>
+              {inspection
+                ? "Código indexado e disponível para geração."
+                : "Código ainda não disponível para geração. Aguarde a leitura ou conclua a inspeção na etapa 1."}
+            </p>
+            <p>
+              {recommendationId
+                ? "Arquitetura confirmada. A estimativa de custo não é obrigatória."
+                : hasDraft
+                  ? "Falta aprovar a proposta. Revise a arquitetura no painel do consultor e clique no botão de confirmação."
+                  : "Falta uma proposta confirmada nesta conversa. Peça uma arquitetura ao consultor e depois aprove no painel de revisão. A resposta em texto da IA não confirma a proposta."}
+            </p>
+          </div>
+          {!recommendationId && (
+            <p>
+              <a
+                href={hasDraft ? "#consultant-proposal" : "#consultant-message"}
+              >
+                {hasDraft
+                  ? "Revisar e aprovar proposta"
+                  : "Pedir proposta no consultor"}
+              </a>
+            </p>
+          )}
           <button
             className="secondary-action"
+            aria-describedby="terraform-requirements"
             disabled={!inspection || !recommendationId || !!busy}
             onClick={() => void action("prepare")}
           >
-            {busy === "prepare" ? "Gerando e validando…" : "Gerar arquivos AWS"}
+            {busy === "prepare" ? "Gerando infra…" : "Gerar infra"}
           </button>
         </li>
         <li>

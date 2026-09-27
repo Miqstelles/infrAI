@@ -210,6 +210,7 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
         <TerraformDelivery
           projectId={projectId}
           recommendationId={session?.confirmedRecommendationId}
+          hasDraft={!!session?.draft}
           onInspected={() =>
             setText(
               "Analise os arquivos inspecionados deste repositório, cite as evidências e proponha uma arquitetura AWS. Pergunte apenas o que não puder inferir do código.",
@@ -370,6 +371,8 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
             </div>
           </section>
           <aside
+            id="consultant-proposal"
+            tabIndex={-1}
             className="consultant-proposal"
             aria-label="Proposta para revisão"
           >

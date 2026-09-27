@@ -5,7 +5,7 @@
 No consultor de um projeto de base existente, a seção **Terraform e GitHub** oferece três etapas:
 
 1. Autorizar e clicar **Ler código do GitHub**. A API enfileira uma [inspeção assíncrona](inspecao-assincrona.md), fixa um commit SHA e indexa os arquivos elegíveis. Ao concluir, prepara uma mensagem para pedir análise AWS ao consultor; o usuário envia após conferir cobertura e arquivos.
-2. Conversar com o GLM, revisar e **confirmar perfil e arquitetura**. Depois clicar **Gerar arquivos AWS**. Com preços, o modelo escolhe serviços do catálogo; sem cotação, pode propor os recursos AWS permitidos com **custo não estimado**. O Terraform é gerado por templates controlados, não por execução de código do modelo. Veja [Terraform sem cotação](terraform-sem-cotacao.md).
+2. Conversar com o GLM, revisar e **confirmar perfil e arquitetura**. Depois clicar **Gerar infra**. Com preços, o modelo escolhe serviços do catálogo; sem cotação, pode propor os recursos AWS permitidos com **custo não estimado**. O Terraform é gerado por templates controlados, não por execução de código do modelo. Veja [Terraform sem cotação](terraform-sem-cotacao.md).
 3. Conferir todos os arquivos, marcar a aprovação e clicar **Aprovar arquivos e abrir PR**. É criado um PR em rascunho na branch `infrai/terraform-<generationId>`. Não há commit na branch principal, merge, apply ou deploy automático.
 
 Suporte inicial escolhido: AWS EC2 (1–10 instâncias), RDS PostgreSQL (uma instância), S3 e CloudWatch Logs. A geração rejeita outros serviços/provedores e repositórios com Terraform existente. Não há conversão implícita de GCP/Azure para AWS.

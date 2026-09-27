@@ -52,7 +52,6 @@ export class AgentRunner {
       outputTokens: 0,
       calls: [],
     };
-    let upperBoundSpent = 0;
     const seen = new Map<string, string>();
     const startedAt = Date.now();
     let modelCalls = 0;
@@ -84,7 +83,10 @@ export class AgentRunner {
         let requestMessages = finalize
           ? [...messages, finalInstruction]
           : messages;
-        // UTF-8 bytes are a conservative input-token upper bound; reserve the full output allowance.
+        // Completed requests use provider-reported usage. Only the NEXT request
+        // is reserved conservatively; accumulating byte estimates as spent tokens
+        // prematurely exhausts turns that retrieve source code.
+        const spentTokens = result.inputTokens + result.outputTokens;
         const estimate = () =>
           Buffer.byteLength(
             JSON.stringify({
@@ -96,7 +98,7 @@ export class AgentRunner {
         let inputBound = estimate();
         if (
           !finalize &&
-          upperBoundSpent + inputBound + this.config.maxOutput >
+          spentTokens + inputBound + this.config.maxOutput >
             this.config.turnBudget
         ) {
           finalize = true;
@@ -105,13 +107,21 @@ export class AgentRunner {
           inputBound = estimate();
         }
         if (
-          upperBoundSpent + inputBound + this.config.maxOutput >
+          spentTokens + inputBound + this.config.maxOutput >
           this.config.turnBudget
         ) {
+          // Tool validation already succeeded. A final prose-only model call
+          // is optional; do not discard a reviewable draft to generate prose.
+          if (result.draft) {
+            result.stopReason = "final_answer";
+            result.answer = result.draft.quote
+              ? "A proposta foi validada e está disponível no painel de revisão. Confira o perfil, os custos e as premissas antes de confirmar. Nenhuma infraestrutura foi criada."
+              : "A arquitetura AWS está disponível no painel de revisão, com custo não estimado. Confira os recursos e as premissas antes de aprovar. Nenhuma infraestrutura foi criada.";
+            return result;
+          }
           result.stopReason = "budget_exhausted";
           break;
         }
-        upperBoundSpent += inputBound + this.config.maxOutput;
         modelCalls++;
         const response = await this.provider.complete(
           requestMessages,
@@ -236,7 +246,9 @@ export class AgentRunner {
           ? "A análise atingiu o limite de tempo. Nenhuma proposta foi confirmada. Continue com uma pergunta específica sobre o projeto; você não precisa reconectar seu repositório."
           : result.stopReason === "step_limit"
             ? "A IA tentou continuar consultando após o limite deste turno. Nenhuma proposta foi confirmada. Informe qual parte da arquitetura deseja definir primeiro para continuarmos."
-            : "Não foi possível concluir este turno dentro dos limites ou houve uma falha na integração. Nenhuma proposta foi confirmada. Você pode tentar uma pergunta menor ou usar o formulário guiado.";
+            : result.stopReason === "budget_exhausted"
+              ? "O contexto e o uso acumulado atingiram o orçamento interno deste turno. A API interrompeu novas chamadas à IA; não há processamento em background. Nenhuma proposta foi confirmada. A indexação do repositório continua disponível."
+              : "Não foi possível concluir este turno dentro dos limites ou houve uma falha na integração. Nenhuma proposta foi confirmada. Você pode tentar uma pergunta menor ou usar o formulário guiado.";
     return result;
   }
 }

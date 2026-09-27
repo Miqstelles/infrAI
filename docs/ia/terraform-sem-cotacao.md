@@ -22,6 +22,6 @@ O consultor, dashboard, detalhe da recomendação e README gerado mostram **Cust
 1. Aplicar `20260926140000_unpriced_architecture` com `pnpm db:migrate:deploy`, usando a conexão do ambiente correto. A migration preserva preços e recomendações existentes; não executa seed.
 2. Publicar API e frontend compatíveis juntos. Executar `pnpm db:generate` no build.
 3. Na conversa anterior, pedir uma nova proposta: o histórico não é convertido automaticamente. O atalho “Preparar pedido de arquitetura sem cotação” preenche a mensagem para revisão e envio.
-4. Revisar e clicar em “Aprovar arquitetura sem estimativa de custo”; depois “Gerar arquivos AWS”. O formato é `main.tf.json`, aceito pelo Terraform, não HCL `.tf`.
+4. Revisar e clicar em “Aprovar arquitetura sem estimativa de custo”; depois “Gerar infra”. O formato é `main.tf.json`, aceito pelo Terraform, não HCL `.tf`. A seção de geração mostra separadamente se o código está disponível e se a proposta da conversa foi confirmada, com atalho para a revisão. Gerar infra não provisiona recursos na nuvem.
 
 O catálogo continua sendo uma consulta ao banco dentro do turno do chat, não um job em background. A ausência de preços não é resolvida esperando nem usando o seed de demonstração em produção.
