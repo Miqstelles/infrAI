@@ -330,9 +330,9 @@ test("should generate Terraform from a persisted approved architecture without p
   const { target } = generationFixture(t);
   const actual = await target.prepare("owner", "project", "recommendation");
   assert.equal(actual.valid, true);
-  assert.equal(
-    JSON.parse(actual.files[0].content).resource.aws_instance.app.count,
-    1,
+  assert.match(
+    actual.files.find((file) => file.path.endsWith("ec2.tf")).content,
+    /count\s*=\s*1\b/,
   );
   assert.match(
     actual.files.find((file) => file.path.endsWith("README.md")).content,

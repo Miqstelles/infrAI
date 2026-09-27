@@ -11,6 +11,8 @@
     "test:github": "pnpm build && node --test test/github-reconnection.test.mjs",
     "test:agent": "pnpm build && node --test test/agent.test.mjs test/agent-limits.test.mjs",
     "test:terraform": "pnpm build && node --test test/terraform.test.mjs",
+    "test:terraform:dynamic": "pnpm build && node --test test/dynamic-terraform.test.mjs",
+    "test:terraform:validate": "pnpm build && node test/dynamic-terraform-validation.mjs",
     "test:unpriced": "pnpm build && node --test test/unpriced-architecture.test.mjs",
     "test:terraform:db": "pnpm build && node --test test/terraform-persistence.test.mjs",
     "test:projects:db": "pnpm build && node --test test/project-deletion.test.mjs",
@@ -25,6 +27,7 @@
     "@nestjs/platform-express": "12.1.0",
     "@prisma/adapter-pg": "7.10.0",
     "@prisma/client": "7.10.0",
+    "@tree-sitter-grammars/tree-sitter-hcl": "1.2.0",
     "class-transformer": "0.5.1",
     "class-validator": "0.15.1",
     "cookie-parser": "1.4.7",
@@ -33,6 +36,7 @@
     "pg": "8.23.0",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
+    "web-tree-sitter": "0.25.10",
     "zod": "^4.6.5"
   },
   "devDependencies": {

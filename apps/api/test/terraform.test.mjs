@@ -11,6 +11,7 @@ import { GitHubPublisher } from "../dist/terraform/github-publisher.js";
 import { GitHubRequestError } from "../dist/github/github-api.service.js";
 import { TerraformService } from "../dist/terraform/terraform.service.js";
 import { TerraformController } from "../dist/terraform/terraform.controller.js";
+import { validArtifactFiles } from "../dist/terraform/artifact-files.js";
 
 const sha = "a".repeat(40);
 const treeSha = "b".repeat(40);
@@ -204,29 +205,46 @@ test("should deny inspection before calling GitHub for an unowned project", asyn
   assert.equal(mockApi.repositoryClient.mock.callCount(), 0);
 });
 test("should generate only controlled AWS resources without credentials or execution hooks", () => {
-  const main = JSON.parse(files[0].content);
-  assert.equal(
-    main.resource.aws_instance.app.associate_public_ip_address,
-    false,
+  const content = (name) =>
+    files.find((file) => file.path === `infra/terraform/${name}`).content;
+  assert.deepEqual(
+    files.map((file) => file.path),
+    [
+      "main.tf",
+      "variables.tf",
+      "ec2.tf",
+      "rds.tf",
+      "s3.tf",
+      "cloudwatch.tf",
+      ".gitignore",
+      "README.md",
+    ].map((name) => `infra/terraform/${name}`),
   );
-  assert.equal(
-    main.resource.aws_db_instance.postgres.publicly_accessible,
-    false,
+  assert.match(
+    content("main.tf"),
+    /provider "aws" \{\s+region = var.aws_region/,
   );
-  assert.equal(
-    main.resource.aws_db_instance.postgres.manage_master_user_password,
-    true,
+  assert.match(content("variables.tf"), /type = list\(string\)/);
+  assert.match(content("ec2.tf"), /associate_public_ip_address = false/);
+  assert.match(
+    content("ec2.tf"),
+    /metadata_options \{\s+http_tokens = "required"/,
   );
-  assert.equal(
-    main.resource.aws_s3_bucket_public_access_block.files.block_public_policy,
-    true,
+  assert.match(content("ec2.tf"), /root_block_device \{\s+encrypted = true/);
+  assert.match(
+    content("ec2.tf"),
+    /tags = \{ Name = "\$\{var.project_name\}-app" \}/,
   );
-  assert.equal(
-    main.resource.aws_cloudwatch_log_group.app.retention_in_days,
-    30,
+  assert.match(content("rds.tf"), /publicly_accessible = false/);
+  assert.match(content("rds.tf"), /manage_master_user_password = true/);
+  assert.match(content("rds.tf"), /lifecycle \{\s+prevent_destroy = true/);
+  assert.match(content("s3.tf"), /block_public_policy = true/);
+  assert.match(content("s3.tf"), /bucket = aws_s3_bucket.files.id/);
+  assert.match(
+    content("s3.tf"),
+    /rule \{\s+apply_server_side_encryption_by_default \{\s+sse_algorithm = "AES256"/,
   );
-  assert.equal(Object.hasOwn(main, "module"), false);
-  assert.equal(Object.hasOwn(main, "data"), false);
+  assert.match(content("cloudwatch.tf"), /retention_in_days = 30/);
   assert.equal(
     files.some((file) =>
       /provisioner|local-exec|remote-exec|access_key|secret_key/.test(
@@ -235,6 +253,60 @@ test("should generate only controlled AWS resources without credentials or execu
     ),
     false,
   );
+});
+test("should emit only selected resource files and their variables", () => {
+  // Arrange / Act
+  const target = awsTemplate([{ slug: "amazon-s3", quantity: 1 }], sha);
+  // Assert
+  assert.deepEqual(
+    target.map((file) => file.path),
+    ["main.tf", "variables.tf", "s3.tf", ".gitignore", "README.md"].map(
+      (name) => `infra/terraform/${name}`,
+    ),
+  );
+  assert.doesNotMatch(
+    target.find((file) => file.path.endsWith("variables.tf")).content,
+    /ami_id|db_storage_gb/,
+  );
+  assert.equal(validArtifactFiles(target, false), true);
+  assert.equal(validArtifactFiles(target, true), false);
+});
+test("should reject duplicate, unexpected, missing and mixed artifact files", () => {
+  // Arrange
+  const target = validArtifactFiles;
+  const legacy = [
+    "main.tf.json",
+    "README.md",
+    ".gitignore",
+    ".terraform.lock.hcl",
+  ].map((name) => ({ path: `infra/terraform/${name}`, content: "" }));
+  // Act / Assert
+  assert.equal(target(files, false), true);
+  assert.equal(target([...files, files[0]], false), false);
+  assert.equal(
+    target(
+      [...files, { path: "infra/terraform/../../evil.tf", content: "" }],
+      false,
+    ),
+    false,
+  );
+  assert.equal(
+    target(
+      files.filter((file) => !file.path.endsWith("main.tf")),
+      false,
+    ),
+    false,
+  );
+  assert.equal(
+    target(
+      files.filter((file) => !/\/(ec2|rds|s3|cloudwatch)\.tf$/.test(file.path)),
+      false,
+    ),
+    false,
+  );
+  assert.equal(target(legacy, true, true), true);
+  assert.equal(target(legacy, true), false);
+  assert.equal(target([...legacy, files[0]], true, true), false);
 });
 test("should reject unsupported services and invalid compute quantities", () => {
   assert.throws(

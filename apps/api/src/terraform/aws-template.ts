@@ -1,7 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import { createHash } from "node:crypto";
 
-export const TEMPLATE_VERSION = "aws@1.1.0";
+export const TEMPLATE_VERSION = "aws@2.0.0";
 export type ArtifactFile = { path: string; content: string };
 export const AWS_SERVICES = [
   "amazon-ec2",
@@ -11,6 +11,46 @@ export const AWS_SERVICES = [
 ];
 export function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+// Only serializes the controlled templates below, never arbitrary model output.
+const nestedBlocks = new Set([
+  "metadata_options",
+  "root_block_device",
+  "lifecycle",
+  "rule",
+  "apply_server_side_encryption_by_default",
+  "versioning_configuration",
+]);
+function hclValue(value: unknown): string {
+  if (typeof value === "string") {
+    const reference = /^\$\{((?:var|aws_[a-z0-9_]+)\.[a-z0-9_.]+)\}$/.exec(
+      value,
+    );
+    return reference ? reference[1]! : JSON.stringify(value);
+  }
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    return `{ ${Object.entries(value)
+      .map(([key, item]) => `${key} = ${hclValue(item)}`)
+      .join(", ")} }`;
+  }
+  return JSON.stringify(value);
+}
+function hclBody(values: object, indent = "  "): string {
+  return Object.entries(values)
+    .map(([key, value]) => {
+      if (nestedBlocks.has(key)) {
+        const blocks = Array.isArray(value) ? value : [value];
+        return blocks
+          .map(
+            (block) =>
+              `${indent}${key} {\n${hclBody(block, indent + "  ")}\n${indent}}`,
+          )
+          .join("\n");
+      }
+      return `${indent}${key} = ${hclValue(value)}`;
+    })
+    .join("\n");
 }
 export function awsTemplate(
   services: Array<{ slug: string; quantity: number }>,
@@ -151,25 +191,46 @@ export function awsTemplate(
         retention_in_days: 30,
       });
   }
-  const main = {
-    terraform: {
-      required_version: ">= 1.14.0, < 2.0.0",
-      required_providers: {
-        aws: { source: "hashicorp/aws", version: "~> 6.0" },
-      },
-    },
-    provider: { aws: { region: "${var.aws_region}" } },
-    variable,
-    resource,
-  };
+  const resourceFiles: Record<string, string> = {};
+  for (const [type, instances] of Object.entries(resource)) {
+    const filename =
+      type === "aws_instance"
+        ? "ec2.tf"
+        : type === "aws_db_instance"
+          ? "rds.tf"
+          : type.startsWith("aws_s3_")
+            ? "s3.tf"
+            : "cloudwatch.tf";
+    for (const [name, values] of Object.entries(instances)) {
+      resourceFiles[filename] =
+        (resourceFiles[filename] ?? "") +
+        `resource "${type}" "${name}" {\n${hclBody(values)}\n}\n\n`;
+    }
+  }
   const costNotice = unpriced
     ? "## Custo não estimado\n\nEsta arquitetura foi aprovada sem cotação. Não há total mensal calculado nem garantia de adequação ao orçamento. Estime os custos na região escolhida antes de qualquer provisionamento.\n\n"
     : "";
   const files = [
     {
-      path: "infra/terraform/main.tf.json",
-      content: JSON.stringify(main, null, 2) + "\n",
+      path: "infra/terraform/main.tf",
+      content: `terraform {\n  required_version = ">= 1.14.0, < 2.0.0"\n  required_providers {\n    aws = {\n      source = "hashicorp/aws"\n      version = "~> 6.0"\n    }\n  }\n}\n\nprovider "aws" {\n  region = var.aws_region\n}\n`,
     },
+    {
+      path: "infra/terraform/variables.tf",
+      content: Object.entries(variable)
+        .map(([name, value]) => {
+          const { type, description } = value as {
+            type: string;
+            description: string;
+          };
+          return `variable "${name}" {\n  type = ${type}\n  description = ${JSON.stringify(description)}\n}\n`;
+        })
+        .join("\n"),
+    },
+    ...Object.entries(resourceFiles).map(([name, content]) => ({
+      path: `infra/terraform/${name}`,
+      content: content.trimEnd() + "\n",
+    })),
     {
       path: "infra/terraform/.gitignore",
       content:
@@ -191,6 +252,14 @@ export function awsTemplate(
   ];
   const readme = files.find((file) => file.path.endsWith("README.md"))!;
   readme.content = readme.content
+    .replace(
+      "## Antes de usar",
+      "## Arquivos Terraform (HCL)\n\n`main.tf` configura o provider; `variables.tf` declara os parâmetros. Os recursos aprovados ficam em `ec2.tf`, `rds.tf`, `s3.tf` e/ou `cloudwatch.tf`. Todos fazem parte do mesmo módulo. Arquivos de serviços não selecionados não são gerados.\n\n## Antes de usar",
+    )
+    .replace(
+      "Execute terraform init",
+      "Execute terraform fmt -check, terraform init",
+    )
     .replace("## Antes de usar", `${costNotice}## Antes de usar`)
     .replace(
       "da sua conta e da cotação revisada",

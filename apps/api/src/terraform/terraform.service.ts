@@ -12,6 +12,10 @@ import { awsTemplate, digest } from "./aws-template.js";
 import { TerraformValidator } from "./terraform-validator.js";
 import { GitHubPublisher } from "./github-publisher.js";
 import { approvedArchitectureSchema } from "./architecture.contracts.js";
+import { validArtifactFiles } from "./artifact-files.js";
+import { dynamicArchitectureSchema } from "./architecture.contracts.js";
+import { validDynamicFiles } from "./dynamic-files.js";
+import { AgentConfig } from "../agent/agent.config.js";
 
 const reportSchema = z.object({
   valid: z.literal(true),
@@ -19,16 +23,16 @@ const reportSchema = z.object({
   files: z
     .array(
       z.object({
-        path: z.enum([
-          "infra/terraform/main.tf.json",
-          "infra/terraform/README.md",
-          "infra/terraform/.gitignore",
-          "infra/terraform/.terraform.lock.hcl",
-        ]),
+        path: z.string(),
         content: z.string().max(100000),
       }),
     )
-    .length(4),
+    .min(4)
+    .max(28)
+    .refine(
+      (files) =>
+        validArtifactFiles(files, true, true) || validDynamicFiles(files),
+    ),
 });
 @Injectable()
 export class TerraformService {
@@ -38,6 +42,7 @@ export class TerraformService {
     private readonly github: GitHubRepository,
     private readonly validator: TerraformValidator,
     private readonly publisher: GitHubPublisher,
+    private readonly agentConfig: AgentConfig,
   ) {}
   async prepare(ownerId: string, projectId: string, recommendationId: string) {
     const connection = await this.github.connectedProject(ownerId, projectId);
@@ -64,6 +69,39 @@ export class TerraformService {
       projectId,
       recommendationId,
     );
+    const spec = alternative.architectureSpec as {
+      provider?: string;
+      resources?: unknown;
+    } | null;
+    if (spec?.resources) {
+      this.agentConfig.requireKey();
+      if (process.env.TERRAFORM_WORKER_ENABLED === "false")
+        throw new ConflictException("Worker Terraform desabilitado na API.");
+      const parsed = dynamicArchitectureSchema.safeParse({
+        provider: spec.provider,
+        resources: spec.resources,
+      });
+      if (!parsed.success)
+        throw new ConflictException(
+          "Recursos inválidos. Peça e confirme uma nova arquitetura.",
+        );
+      const generation = await this.repository.enqueue(ownerId, projectId, {
+        alternativeId: alternative.id,
+        snapshotId: snapshot.id,
+        jobInput: {
+          ownerId,
+          projectId,
+          connectionId: connection.id,
+          repository: connection.fullName,
+          branch: snapshot.gitRef,
+          commitSha: snapshot.commitSha,
+          architecture: parsed.data,
+          summary: alternative.description,
+          assumptions: alternative.recommendation?.assumptions ?? [],
+        },
+      });
+      return this.get(ownerId, projectId, generation.id);
+    }
     if (
       alternative.items.some(
         (item) => item.cloudService.provider.slug !== "aws",
@@ -106,17 +144,36 @@ export class TerraformService {
   }
   async get(ownerId: string, projectId: string, id: string) {
     const generation = await this.repository.get(ownerId, projectId, id);
+    if (generation.status && generation.status !== "CONCLUIDA")
+      return {
+        id: generation.id,
+        valid: false,
+        contentHash: "",
+        files: [],
+        generationStatus: generation.status,
+        stage: generation.stage,
+        errorCode:
+          (generation.sanitizedError as { code?: string } | null)?.code ?? null,
+        baseCommitSha: generation.sourceSnapshot?.commitSha ?? "",
+        baseBranch: "",
+        headBranch: "",
+        status: generation.status,
+        pullRequestUrl: null,
+        expiresAt: null,
+      };
     const parsed = reportSchema.safeParse(generation.validationReport);
     if (
       !parsed.success ||
-      digest(parsed.data.files) !== parsed.data.contentHash ||
-      new Set(parsed.data.files.map((file) => file.path)).size !== 4
+      digest(parsed.data.files) !== parsed.data.contentHash
     )
       throw new ConflictException(
         "Artefato inválido ou de versão antiga. Gere novamente.",
       );
     return {
       id: generation.id,
+      generationStatus: "CONCLUIDA",
+      stage: "COMPLETED",
+      errorCode: null,
       ...parsed.data,
       baseCommitSha: generation.sourceSnapshot?.commitSha,
       baseBranch: generation.repositoryDelivery?.baseBranch,
@@ -133,7 +190,7 @@ export class TerraformService {
     contentHash: string,
   ) {
     const preview = await this.get(ownerId, projectId, id);
-    if (preview.contentHash !== contentHash)
+    if (!preview.valid || preview.contentHash !== contentHash)
       throw new ConflictException(
         "O conteúdo revisado não corresponde ao artefato.",
       );

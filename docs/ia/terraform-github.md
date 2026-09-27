@@ -1,5 +1,7 @@
 # Código → arquitetura → Terraform AWS → pull request
 
+**Atualização:** propostas com lista explícita `resources` usam o [gerador dinâmico assíncrono por IA](terraform-dinamico.md), inclusive ALB/ECS e outros tipos do provider AWS. As descrições de templates fixos abaixo se aplicam apenas à compatibilidade com propostas antigas sem essa lista.
+
 ## Uso
 
 No consultor de um projeto de base existente, a seção **Terraform e GitHub** oferece três etapas:
@@ -10,6 +12,8 @@ No consultor de um projeto de base existente, a seção **Terraform e GitHub** o
 
 Suporte inicial escolhido: AWS EC2 (1–10 instâncias), RDS PostgreSQL (uma instância), S3 e CloudWatch Logs. A geração rejeita outros serviços/provedores e repositórios com Terraform existente. Não há conversão implícita de GCP/Azure para AWS.
 
+O template `aws@2.0.0` gera HCL nativo em `infra/terraform/`: `main.tf` (provider), `variables.tf` e somente os arquivos dos serviços selecionados (`ec2.tf`, `rds.tf`, `s3.tf`, `cloudwatch.tf`). Inclui README, `.gitignore` e `.terraform.lock.hcl`. ECS ainda não tem template. Artefatos antigos em JSON continuam legíveis; após publicar a API, clique em **Gerar infra** novamente para obter a nova versão. Não há migration de banco para essa alteração.
+
 ## Limites importantes
 
 - Até 1.000 arquivos elegíveis, 256 KB por arquivo e 20 MB por inspeção, sem o corte antigo de 900 bytes. Árvores truncadas ou acima de 20 mil entradas são rejeitadas. Cobertura e lacunas são exibidas; indexação não equivale a auditoria integral da codebase.
@@ -17,7 +21,7 @@ Suporte inicial escolhido: AWS EC2 (1–10 instâncias), RDS PostgreSQL (uma ins
 - O resumo fica disponível em `consultar_projeto`; o GLM busca e lê arquivos por `buscar_codigo` e `ler_arquivo` enquanto a inspeção estiver válida. Não recebe installation tokens nem acesso direto ao GitHub.
 - Snapshot e artefato expiram logicamente em sete dias. Os registros não são automaticamente apagados: a rotina de expurgo continua pendente.
 - O Terraform exige variáveis explícitas de região, tamanho, rede e nomes. Não cria rede nem faz build/deploy da aplicação; não migra um banco existente. Serviços auxiliares podem acrescentar custos à estimativa do catálogo.
-- `terraform init -backend=false` e `terraform validate -json` são executados em diretório temporário isolado, somente com templates controlados. Nenhum arquivo do repositório é executado. A API não passa suas credenciais para esse processo; os arquivos temporários são removidos ao final. Uma validação por instância da API de cada vez.
+- `terraform fmt`, `terraform init -backend=false` e `terraform validate -json` são executados em diretório temporário isolado, somente com templates controlados. Todos os `.tf` são validados como um módulo, e o conteúdo formatado é salvo antes de calcular o hash de revisão. Nenhum arquivo do repositório é executado. A API não passa suas credenciais para esse processo; os arquivos temporários são removidos ao final. Uma validação por instância da API de cada vez.
 - Validação sintática e de schema não equivale a `terraform plan` na conta real, nem certifica segurança, custos ou ausência de conflitos com infraestrutura existente. Não executamos apply.
 - Workflows **já existentes** no repositório podem ser acionados pela criação de uma branch/PR; isso é avisado na confirmação. Nenhum workflow novo é criado pelo infrAI.
 
@@ -53,4 +57,4 @@ Há uma janela inevitável entre a última leitura da base e a criação do PR n
 - `pnpm --filter @infrai/api test:terraform:db`: exige o banco PostgreSQL descartável documentado em [Integração GLM](integracao-glm.md), com URL exata em `AGENT_TEST_DATABASE_URL`; não acessa GitHub ou GLM reais.
 - Não testar publicação usando repositórios de clientes sem autorização específica. Validação automatizada usa mocks para escritas externas.
 
-Referências: [Git trees](https://docs.github.com/en/rest/git/trees), [Pull requests](https://docs.github.com/en/rest/pulls/pulls), [Terraform JSON](https://developer.hashicorp.com/terraform/language/syntax/json).
+Referências: [Git trees](https://docs.github.com/en/rest/git/trees), [Pull requests](https://docs.github.com/en/rest/pulls/pulls), [Arquivos Terraform](https://developer.hashicorp.com/terraform/language/files).

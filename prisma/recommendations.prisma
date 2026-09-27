@@ -109,6 +109,11 @@ model ArtifactGeneration {
   createdAt            DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
   startedAt            DateTime?                @map("started_at") @db.Timestamptz(6)
   completedAt          DateTime?                @map("completed_at") @db.Timestamptz(6)
+  jobInput             Json?                    @map("job_input") @db.JsonB
+  stage                String?                  @db.VarChar(40)
+  attempts             Int                      @default(0)
+  leaseId              String?                  @map("lease_id") @db.Uuid
+  lockedUntil          DateTime?                @map("locked_until") @db.Timestamptz(6)
 
   infrastructurePlan InfrastructurePlan  @relation(fields: [infrastructurePlanId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   sourceSnapshot     SourceSnapshot?     @relation(fields: [sourceSnapshotId], references: [id], onDelete: Restrict, onUpdate: NoAction)

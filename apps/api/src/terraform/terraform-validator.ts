@@ -5,6 +5,7 @@ import { mkdtemp, writeFile, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ArtifactFile } from "./aws-template.js";
+import { validArtifactFiles } from "./artifact-files.js";
 
 const execute = promisify(execFile);
 @Injectable()
@@ -19,6 +20,8 @@ export class TerraformValidator {
     // Only our deterministic template is copied. No repository files or model-written programs are executed.
     let directory: string | undefined;
     try {
+      if (!validArtifactFiles(files, false))
+        throw new Error("Invalid artifact files");
       directory = await mkdtemp(join(tmpdir(), "infrai-terraform-"));
       const env = {
         PATH: process.env.PATH,
@@ -28,18 +31,20 @@ export class TerraformValidator {
         AWS_EC2_METADATA_DISABLED: "true",
       };
       await writeFile(join(directory, "terraform.rc"), "", { mode: 0o600 });
-      await writeFile(
-        join(directory, "main.tf.json"),
-        files.find((file) => file.path === "infra/terraform/main.tf.json")!
-          .content,
-        { mode: 0o600 },
-      );
+      for (const file of files.filter((file) => file.path.endsWith(".tf"))) {
+        await writeFile(
+          join(directory, file.path.slice("infra/terraform/".length)),
+          file.content,
+          { mode: 0o600 },
+        );
+      }
       const options = {
         cwd: directory,
         env,
         timeout: 90000,
         maxBuffer: 1_000_000,
       };
+      await execute("terraform", ["fmt", "-no-color"], options);
       await execute(
         "terraform",
         ["init", "-backend=false", "-input=false", "-no-color"],
@@ -55,14 +60,26 @@ export class TerraformValidator {
         join(directory, ".terraform.lock.hcl"),
         "utf8",
       );
+      const formatted = await Promise.all(
+        files.map(async (file) => ({
+          ...file,
+          content: file.path.endsWith(".tf")
+            ? await readFile(
+                join(directory!, file.path.slice("infra/terraform/".length)),
+                "utf8",
+              )
+            : file.content,
+        })),
+      );
       return {
         files: [
-          ...files,
+          ...formatted,
           { path: "infra/terraform/.terraform.lock.hcl", content: lock },
         ],
         validation: {
           valid: true,
           commands: [
+            "terraform fmt",
             "terraform init -backend=false",
             "terraform validate -json",
           ],

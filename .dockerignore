@@ -1,6 +1,7 @@
 .git
 .next
 node_modules
+**/node_modules
 apps/api/dist
 prisma/generated
 apps/web/src/generated

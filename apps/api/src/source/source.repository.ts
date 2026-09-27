@@ -11,6 +11,32 @@ import type { Prisma } from "../generated/prisma/client.js";
 @Injectable()
 export class SourceRepository {
   constructor(private readonly db: PrismaService) {}
+  async generationContext(
+    ownerId: string,
+    projectId: string,
+    snapshotId: string,
+  ) {
+    const snapshot = await this.latest(ownerId, projectId);
+    if (snapshot?.id !== snapshotId)
+      throw new ConflictException("SOURCE_CHANGED");
+    const files = await this.db.sourceInspectionFile.findMany({
+      where: {
+        skipped: false,
+        content: { not: null },
+        inspection: {
+          snapshotId,
+          projectId,
+          status: "CONCLUIDA",
+          expiresAt: { gt: new Date() },
+          project: { ownerId, archivedAt: null },
+        },
+      },
+      orderBy: { path: "asc" },
+      take: 1000,
+      select: { path: true, content: true },
+    });
+    return { snapshot, files };
+  }
   // Maintenance only: used by the guarded disposable-database test entrypoint.
   seedUpdateInspection(args: Prisma.SourceInspectionUpdateArgs) {
     return this.db.sourceInspection.update(args);

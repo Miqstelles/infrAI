@@ -387,6 +387,34 @@ export function AgentConsultant({ projectId }: { projectId: string }) {
             ) : (
               <>
                 <p>{draft.plan.summary}</p>
+                {draft.plan.resources && (
+                  <details open>
+                    <summary>
+                      Recursos Terraform para aprovação (
+                      {draft.plan.resources.length})
+                    </summary>
+                    <ul>
+                      {draft.plan.resources.map((resource) => (
+                        <li key={`${resource.type}.${resource.name}`}>
+                          <code>
+                            {resource.type}.{resource.name}
+                          </code>{" "}
+                          × {resource.quantity}
+                          <p>{resource.purpose}</p>
+                          {!!resource.dependsOn.length && (
+                            <small>
+                              Depende de: {resource.dependsOn.join(", ")}
+                            </small>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                    <p>
+                      A IA deverá gerar exatamente esses recursos. Novos
+                      recursos exigem outra proposta aprovada.
+                    </p>
+                  </details>
+                )}
                 <dl>
                   <div>
                     <dt>Stack</dt>

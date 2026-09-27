@@ -33,6 +33,7 @@ export class RecommendationsRepository {
             architectureSpec: {
               provider: plan.provider,
               services: plan.services,
+              ...(plan.resources ? { resources: plan.resources } : {}),
             },
           },
         },

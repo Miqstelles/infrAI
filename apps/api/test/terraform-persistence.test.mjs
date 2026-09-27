@@ -8,6 +8,9 @@ import { AgentConfig } from "../dist/agent/agent.config.js";
 import { AgentService } from "../dist/agent/agent.service.js";
 import { AgentTools } from "../dist/agent/agent.tools.js";
 import { TerraformService } from "../dist/terraform/terraform.service.js";
+import { TerraformWorker } from "../dist/terraform/terraform.worker.js";
+import { PROVIDER_HCL } from "../dist/terraform/dynamic-files.js";
+import { LlmError } from "../dist/agent/glm.provider.js";
 
 const url = process.env.AGENT_TEST_DATABASE_URL;
 assert.equal(
@@ -18,7 +21,7 @@ assert.equal(
 const { repositories: r, disconnect } = createMaintenanceContext(url);
 after(disconnect);
 const sha = "a".repeat(40);
-async function fixture(unpriced = false) {
+async function fixture(unpriced = false, dynamic = false) {
   const ownerId = randomUUID();
   await r.identity.upsertUser({
     id: ownerId,
@@ -80,6 +83,19 @@ async function fixture(unpriced = false) {
         services: [
           { slug: "amazon-ec2", quantity: 1, justification: "Uma instância" },
         ],
+        ...(dynamic
+          ? {
+              resources: [
+                {
+                  type: "aws_lb",
+                  name: "app",
+                  quantity: 1,
+                  purpose: "Balanceador",
+                  dependsOn: [],
+                },
+              ],
+            }
+          : {}),
       }
     : pricedPlan;
   const config = new AgentConfig(
@@ -179,6 +195,7 @@ async function fixture(unpriced = false) {
       }),
     },
     publisher,
+    config,
   );
   const confirmed = await agent.getSession(ownerId, session.id);
   return {
@@ -193,6 +210,167 @@ async function fixture(unpriced = false) {
     draftId: turn.draftId,
   };
 }
+
+test("should queue one durable dynamic generation for concurrent clicks", async () => {
+  // GIVEN: A confirmed resource graph and a pinned snapshot in real PostgreSQL.
+  const f = await fixture(true, true);
+  // WHEN: Two requests race.
+  const results = await Promise.all([
+    f.target.prepare(f.ownerId, f.projectId, f.recommendationId),
+    f.target.prepare(f.ownerId, f.projectId, f.recommendationId),
+  ]);
+  // THEN: Both observe one pending job; no generation or publication in the request.
+  assert.equal(results[0].id, results[1].id);
+  assert.equal(results[0].generationStatus, "PENDENTE");
+  assert.deepEqual(results[0].files, []);
+  assert.equal(f.published(), 0);
+  await assert.rejects(f.target.get(randomUUID(), f.projectId, results[0].id), {
+    status: 404,
+  });
+  await assert.rejects(
+    f.target.publish(f.ownerId, f.projectId, results[0].id, ""),
+    { status: 409 },
+  );
+  const job = await r.terraform.claimGeneration();
+  assert.equal(job.id, results[0].id);
+  await r.terraform.failGeneration(job.id, job.leaseId, "TEST_FINISHED");
+});
+
+test("should finish a queued job through the worker without opening a PR", async () => {
+  // GIVEN: A pending approved ALB generation and a fake LLM artifact, real repositories.
+  const f = await fixture(true, true);
+  const queued = await f.target.prepare(
+    f.ownerId,
+    f.projectId,
+    f.recommendationId,
+  );
+  const generated = {
+    files: [
+      { path: "infra/terraform/main.tf", content: PROVIDER_HCL },
+      {
+        path: "infra/terraform/variables.tf",
+        content: 'variable "aws_region" { type = string }\n',
+      },
+      {
+        path: "infra/terraform/alb.tf",
+        content: 'resource "aws_lb" "app" { internal = true }\n',
+      },
+      { path: "infra/terraform/README.md", content: "Review" },
+      { path: "infra/terraform/.gitignore", content: "*.tfstate" },
+      { path: "infra/terraform/.terraform.lock.hcl", content: "# test lock" },
+    ],
+    validation: { valid: true, applied: false },
+  };
+  const target = new TerraformWorker(
+    r.terraform,
+    r.source,
+    r.github,
+    {
+      generate: async (input, _signal, stage) => {
+        assert.equal(input.architecture.resources[0].type, "aws_lb");
+        await stage("GENERATING");
+        return generated;
+      },
+    },
+    new ConfigService(),
+    { enabled: true },
+  );
+  // WHEN: One worker claims and processes the job.
+  await target.tick();
+  // THEN: Exact reviewed files are persisted, no PR yet, and retry reuses the same artifact.
+  const actual = await f.target.get(f.ownerId, f.projectId, queued.id);
+  assert.equal(actual.generationStatus, "CONCLUIDA");
+  assert.deepEqual(actual.files, generated.files);
+  assert.equal(actual.valid, true);
+  assert.equal(f.published(), 0);
+  assert.equal(
+    (await f.target.prepare(f.ownerId, f.projectId, f.recommendationId)).id,
+    queued.id,
+  );
+});
+
+test("should fence a stale worker after its lease is reclaimed", async () => {
+  // GIVEN: A claimed job with an expired lease.
+  const f = await fixture(true, true);
+  const queued = await f.target.prepare(
+    f.ownerId,
+    f.projectId,
+    f.recommendationId,
+  );
+  const first = await r.terraform.claimGeneration();
+  await r.terraform.updateGenerationForMaintenance({
+    where: { id: queued.id },
+    data: { lockedUntil: new Date(Date.now() - 1000) },
+  });
+  // WHEN: A new worker reclaims it.
+  const second = await r.terraform.claimGeneration();
+  // THEN: Only the second lease can make progress; the first cannot mark it failed.
+  assert.equal(second.id, first.id);
+  assert.notEqual(second.leaseId, first.leaseId);
+  assert.equal(second.attempts, 2);
+  await assert.rejects(
+    r.terraform.generationStage(first.id, first.leaseId, "VALIDATING"),
+    { status: 409 },
+  );
+  assert.equal(
+    (await r.terraform.failGeneration(first.id, first.leaseId, "STALE")).count,
+    0,
+  );
+  await r.terraform.failGeneration(second.id, second.leaseId, "TEST_FINISHED");
+});
+
+test("should persist a provider failure without exposing unfinished artifacts", async () => {
+  // GIVEN: A pending job whose provider rate-limits the worker.
+  const f = await fixture(true, true);
+  const queued = await f.target.prepare(
+    f.ownerId,
+    f.projectId,
+    f.recommendationId,
+  );
+  const target = new TerraformWorker(
+    r.terraform,
+    r.source,
+    r.github,
+    {
+      generate: async () => {
+        throw new LlmError("PROVIDER_RATE_LIMIT");
+      },
+    },
+    new ConfigService(),
+    { enabled: true },
+  );
+  // WHEN: Processing fails.
+  await target.tick();
+  // THEN: The user sees a terminal reason, no files and no publication.
+  const actual = await f.target.get(f.ownerId, f.projectId, queued.id);
+  assert.equal(actual.generationStatus, "FALHOU");
+  assert.equal(actual.errorCode, "PROVIDER_RATE_LIMIT");
+  assert.deepEqual(actual.files, []);
+  assert.equal(f.published(), 0);
+});
+
+test("should cap dynamic generation attempts per owner including failures", async () => {
+  // GIVEN: Five failed jobs for the same owner, each with a distinct generation ID.
+  const f = await fixture(true, true);
+  const ids = new Set();
+  for (let i = 0; i < 5; i++) {
+    const queued = await f.target.prepare(
+      f.ownerId,
+      f.projectId,
+      f.recommendationId,
+    );
+    ids.add(queued.id);
+    const job = await r.terraform.claimGeneration();
+    await r.terraform.failGeneration(job.id, job.leaseId, "TEST_FINISHED");
+  }
+  // WHEN / THEN: A sixth job is rejected before making another model call.
+  assert.equal(ids.size, 5);
+  await assert.rejects(
+    f.target.prepare(f.ownerId, f.projectId, f.recommendationId),
+    { status: 429 },
+  );
+  assert.equal(f.published(), 0);
+});
 
 test("should confirm and generate an unpriced architecture with null cost and no priced items", async () => {
   // GIVEN: A separately confirmed unpriced draft in PostgreSQL
@@ -216,7 +394,7 @@ test("should confirm and generate an unpriced architecture with null cost and no
       { slug: "amazon-ec2", quantity: 1, justification: "Uma instância" },
     ],
   });
-  assert.equal(actual.files.length, 4);
+  assert.equal(actual.files.length, 6);
   assert.match(
     actual.files.find((file) => file.path.endsWith("README.md")).content,
     /Custo não estimado/,
@@ -260,7 +438,7 @@ test("should persist a validated preview without publishing to GitHub", async ()
   );
   // THEN: Artifact, delivery and integrity constraints are satisfied without publishing
   assert.equal(actual.status, "PENDENTE");
-  assert.equal(actual.files.length, 4);
+  assert.equal(actual.files.length, 6);
   assert.equal(actual.baseCommitSha, sha);
   assert.equal(actual.pullRequestUrl, null);
   assert.equal(f.published(), 0);

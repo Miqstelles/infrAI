@@ -112,7 +112,7 @@ export class TerraformController {
         }
       : null;
   }
-  @Post("prepare") prepare(
+  @Post("prepare") @HttpCode(202) prepare(
     @CurrentUser() user: AuthenticatedUser,
     @Param("projectId", ParseUUIDPipe) projectId: string,
     @Body() body: unknown,

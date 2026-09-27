@@ -60,6 +60,7 @@ export class GlmProvider {
     messages: LlmMessage[],
     signal: AbortSignal,
     availableTools = toolDefinitions,
+    options: { maxOutput?: number; maxContent?: number } = {},
   ) {
     signal.throwIfAborted();
     const response = await fetch(
@@ -79,7 +80,10 @@ export class GlmProvider {
             ? { tools: availableTools, tool_choice: "auto" }
             : {}),
           stream: false,
-          max_tokens: this.config.maxOutput,
+          max_tokens: Math.min(
+            options.maxOutput ?? this.config.maxOutput,
+            16000,
+          ),
           thinking: { type: "enabled", clear_thinking: false },
           ...(/^glm-5\.[23](?:-|$)/.test(this.config.model)
             ? { reasoning_effort: this.config.reasoningEffort }
@@ -112,7 +116,26 @@ export class GlmProvider {
         }
         chunks.push(value);
       }
-      const result = responseSchema.safeParse(
+      const schema = options.maxContent
+        ? responseSchema.extend({
+            choices: z
+              .array(
+                z.object({
+                  finish_reason: z.string(),
+                  message: z.object({
+                    role: z.literal("assistant"),
+                    content: z
+                      .string()
+                      .max(Math.min(options.maxContent, 220000))
+                      .nullable(),
+                    reasoning_content: z.string().max(150000).optional(),
+                  }),
+                }),
+              )
+              .length(1),
+          })
+        : responseSchema;
+      const result = schema.safeParse(
         JSON.parse(Buffer.concat(chunks).toString("utf8")),
       );
       if (!result.success) throw new LlmError("INVALID_RESPONSE");
@@ -121,7 +144,7 @@ export class GlmProvider {
         throw new LlmError("INCOMPLETE_RESPONSE");
       const { content, ...rest } = choice.message;
       return {
-        message: { ...rest, content: content ?? null } satisfies LlmMessage,
+        message: { ...rest, content: content ?? null } as LlmMessage,
         usage: result.data.usage,
       };
     } catch (error) {

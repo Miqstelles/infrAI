@@ -1,2 +1,6 @@
 packages:
   - "apps/*"
+
+# HCL policy loads the precompiled WASM, not the optional native Node binding.
+ignoredBuiltDependencies:
+  - "@tree-sitter-grammars/tree-sitter-hcl"

@@ -1,0 +1,74 @@
+# Geração dinâmica de Terraform
+
+Novas propostas sem cotação incluem `resources`: lista explícita de `type`, `name`, `quantity`, `purpose` e `dependsOn` (`type.name`). O consultor mostra a lista para aprovação. ALB, ECS, VPC, subnets, IAM e outros recursos do provider AWS não dependem de um novo template TypeScript. Tipos inexistentes no schema do provider são rejeitados.
+
+## Fluxo implementado
+
+1. O consultor propõe o grafo de recursos e o usuário confirma. Preços continuam fora da LLM; essa proposta tem custo **não estimado**.
+2. `POST /v1/projects/:id/terraform/prepare` retorna **202** com o estado da geração persistida. Não chama o GLM dentro da requisição para propostas dinâmicas.
+3. `TerraformWorker` consulta a fila PostgreSQL a cada cinco segundos, com claim transacional e lease. Não usa Redis nem WebSocket. O frontend consulta `GET .../terraform/latest` a cada 2,5 segundos enquanto o job estiver pendente/processando.
+4. O worker revalida proprietário, projeto ativo, conexão, branch e snapshot não expirado. Reúne o resumo aprovado, premissas, relatório da inspeção e trechos filtrados do mesmo snapshot (priorizados por configuração/manifestos, até 20.000 caracteres, até 4.000 por arquivo). Não envia toda a base nem afirma análise integral. O README registra a cobertura.
+5. Um diretório temporário recebe apenas a configuração de provider controlada pelo servidor. `terraform init -backend=false` instala **hashicorp/aws 6.0.0**; `terraform providers schema -json` fornece os schemas dos tipos aprovados ao modelo. A versão é fixa para reprodutibilidade; novos recursos de versões posteriores exigem atualizar e testar o pin.
+6. O GLM retorna `{ files: [{ path, content }] }`. O envelope HTTP é JSON; os arquivos entregues ao usuário são **HCL `.tf`**. O modelo escolhe nomes como `alb.tf`, `ecs.tf`, `network.tf`, `iam.tf`. `main.tf`, README, `.gitignore` e lockfile são controlados pelo backend.
+7. O parser HCL rejeita escopo incorreto antes de executar Terraform sobre o resultado. Depois executa `fmt` e `validate`. Erros limitados voltam ao modelo para correção, com até três chamadas por processamento. O hash e o preview usam os bytes formatados.
+8. Somente o job concluído apresenta arquivos para revisão. Abrir PR exige confirmação e hash exato, continua em branch separada/PR rascunho. Não há `plan`, `apply`, merge ou deploy automáticos.
+
+## Limites e recuperação
+
+- Máximo de 60 declarações, 100 instâncias no total, 20 por declaração, sem dependências cíclicas.
+- Até 24 arquivos gerados, 60.000 caracteres por arquivo e 200KB de HCL total. Schema selecionado limitado a 65KB.
+- Até 16.000 tokens de saída por chamada. Orçamento conservador de contexto/uso de 220.000 por processamento; não é uma garantia de custo em dinheiro. Usa `GLM_MODEL` e `GLM_API_KEY` existentes, sem ferramentas do consultor durante a geração.
+- Até cinco novos jobs por usuário em uma janela de 24 horas, incluindo falhas. Cliques duplicados em job ativo retornam o mesmo job. Artefato concluído vigente da mesma proposta/snapshot é reutilizado.
+- Prazo de processamento de dez minutos, lease de doze minutos. Após perda do processo, outro worker pode retomar até um segundo processamento (portanto até seis chamadas GLM se houver recuperação). Fencing impede o worker antigo de gravar. Jobs antigos/leases esgotados falham explicitamente. Erro normal do modelo/provider não gera loop infinito: é mostrado ao usuário.
+- Etapas: `QUEUED`, `CONTEXT`, `SCHEMA`, `GENERATING`, `REPAIRING`, `VALIDATING`, `COMPLETED` ou `FAILED`.
+
+## Barreiras e limitações de segurança
+
+O HCL é analisado por `web-tree-sitter@0.25.10` com a gramática `@tree-sitter-grammars/tree-sitter-hcl@1.2.0`, sem avaliar expressões. As regras próprias estão em `apps/api/src/terraform/hcl-policy.ts`. São permitidos apenas `resource`, `variable`, `locals` e `output`; provider/terraform são configuração confiável do servidor. Recursos e quantidades precisam coincidir com o grafo aprovado e `depends_on` deve corresponder à lista explícita. Referências implícitas adicionais continuam sujeitas à validação do Terraform e revisão humana.
+
+O parser produz uma árvore sintática (incluindo funções dentro de interpolações, heredocs, mapas e diretivas). Qualquer nó de erro/recuperação ou elemento faltante causa rejeição, assim como atributos duplicados. Não é um conversor JSON nem uma política baseada apenas em regex. `terraform validate` continua obrigatório: a gramática não substitui a semântica oficial do Terraform.
+
+São rejeitados módulos, data sources, provisioners, connection/dynamic blocks, funções fora da lista de funções puras, funções de provider, leitura de arquivos, user_data e atributos conhecidos de credenciais/segredos. Caminhos são limitados a arquivos simples em `infra/terraform/`, sem overrides. Nomes/tipos são verificados contra o provider real. A filtragem não é uma garantia de detecção de todos os segredos.
+
+O parser roda em subprocesso Node com ambiente mínimo, timeout de dez segundos, cancelamento, entrada/saída limitadas e heap V8 limitado a 128MB. Esse limite de heap não limita toda a memória do processo/WASM. O Terraform recebe ambiente mínimo sem chaves da API/AWS, HOME temporário, timeout, saída limitada e arquivos apagados ao final. **O diretório temporário não é uma sandbox de sistema operacional**: parser/provider são dependências confiáveis; para exposição pública com usuários hostis, recomenda-se executar o worker em runtime dedicado com isolamento de filesystem/rede/CPU/memória. Não há certificação de segurança AWS: IAM, exposição pública, criptografia, custos e configuração operacional exigem revisão humana. `validate` não consulta a conta AWS nem substitui `plan`.
+
+### Escolha da biblioteca
+
+- Tree-sitter foi escolhido pela árvore sintática completa e pelos casos locais de HCL moderno validados. Versões fixadas para manter o contrato da árvore estável; upgrades devem repetir os testes de política.
+- O pacote entrega a gramática **pré-compilada em WebAssembly**, carregada pelo Node. Todo o código próprio permanece TypeScript, sem scripts Python/Go/C, `pip`, venv ou compilação nativa. O hook opcional `node-gyp-build` do pacote está explicitamente desabilitado em `pnpm-workspace.yaml`; não usamos o binding nativo.
+- `hcl-parser-js@0.0.4` foi descartado na avaliação por rejeitar chaves de objetos entre aspas; `codemirror-lang-hcl@0.2.0` foi descartado por rejeitar chamadas de função em certos valores de mapas, incluindo `optional(number)`. Nenhum dos dois permanece nas dependências do projeto.
+- A biblioteca cuida da gramática; allowlists, escopo aprovado, quantidades, dependências e mensagens seguras continuam sob responsabilidade da API.
+
+## Publicação e desenvolvimento
+
+1. Aplicar `20260926180000_dynamic_terraform` no banco correto: `pnpm db:migrate:deploy`. A migration adiciona metadados de fila e amplia a especificação; preserva as recomendações existentes. Não executa seed.
+2. Publicar API usando o Dockerfile (Node + Terraform, parser instalado pelo pnpm) e frontend compatível. `AGENT_ENABLED=true`, `GLM_API_KEY` e `TERRAFORM_WORKER_ENABLED=true` (default do worker) são necessários. `SOURCE_WORKER_ENABLED` continua independente. `TERRAFORM_POLICY_PYTHON` não é mais usada e pode ser removida do ambiente.
+3. Para propostas anteriores sem `resources`, o gerador estático antigo permanece compatível. Para obter ALB/ECS ou geração por IA, pedir **nova proposta com a lista completa de recursos Terraform** e aprová-la; aprovações antigas não autorizam recursos extras.
+
+Localmente, basta instalar as dependências Node e manter Terraform no PATH:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter @infrai/api build
+```
+
+`pnpm --filter @infrai/api test:terraform:dynamic` cobre contratos, reparos e política HCL (somente Node, sem Terraform ou rede). `test:terraform:validate` valida ALB/ECS com Terraform/provider reais, sem LLM/AWS/GitHub; usa rede para baixar o provider. `test:terraform:db` usa o PostgreSQL descartável descrito em [Integração GLM](integracao-glm.md), incluindo concorrência, recuperação de lease e conclusão pelo worker com LLM simulada.
+
+Referências: [schema do provider](https://developer.hashicorp.com/terraform/cli/commands/providers/schema), [limites do validate](https://developer.hashicorp.com/terraform/cli/commands/validate), [gramática HCL](https://github.com/tree-sitter-grammars/tree-sitter-hcl), [runtime Node/WASM](https://github.com/tree-sitter/tree-sitter/tree/v0.25.10/lib/binding_web).
+
+## Verificação da implementação inicial (antes da substituição do parser)
+
+- 160 testes de contratos, serviços e política HCL passaram (GLM/GitHub simulados).
+- 42 testes de persistência passaram em PostgreSQL descartável com todas as migrations reais, incluindo concorrência, cota e fencing da fila. O banco local do usuário não foi alterado.
+- Builds API/Next, Prettier, Prisma validate e verificação de repositories passaram.
+- Imagem Docker construída; parser testado dentro da imagem sem rede. ALB/ECS passaram por Terraform/provider reais localmente e na imagem, sem avisos e sem `plan/apply`.
+- Não houve deploy, publicação de PR, chamada paga ao GLM ou teste visual no navegador. Homologação com o modelo real e revisão de segurança operacional continuam necessárias.
+
+## Verificação da substituição por TypeScript/Node
+
+- 184 testes passaram nas suítes de Terraform, arquitetura sem cotação, agente/limites, inspeção e reconexão GitHub. Incluem 56 testes do módulo dinâmico, com 24 casos adicionais de sintaxe, política, cancelamento e limite de 60 recursos. Não foi medida cobertura percentual.
+- `pnpm install --frozen-lockfile`, build da API, Prettier, `git diff --check` e verificação de repositories passaram.
+- Imagem `infrai-api:node-hcl-check` construída. Os 56 testes dinâmicos passaram nela com rede desabilitada; verificada a ausência de `python3`.
+- O teste `dynamic-terraform-validation.mjs` passou localmente e na imagem com Terraform 1.14.5/provider AWS 6.0.0, validando ALB/ECS com zero avisos, sem `plan` ou `apply`.
+- Containers de teste efêmeros foram removidos automaticamente. Nenhum banco, segredo, frontend, deploy, PR ou chamada real ao GLM foi alterado/executado nesta substituição. Testes de persistência da entrega inicial não foram repetidos.
+- Para publicar esta substituição, atualizar código/lockfile e fazer redeploy da API. A troca do parser não exige migration adicional.

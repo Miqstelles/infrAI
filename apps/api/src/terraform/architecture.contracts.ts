@@ -1,5 +1,60 @@
 import { z } from "zod";
 
+export const terraformResourcesSchema = z
+  .array(
+    z.strictObject({
+      type: z.string().regex(/^aws_[a-z0-9_]{1,100}$/),
+      name: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
+      quantity: z.number().int().min(1).max(20),
+      purpose: z.string().trim().min(1).max(500),
+      dependsOn: z
+        .array(z.string().regex(/^aws_[a-z0-9_]+\.[a-z][a-z0-9_]*$/))
+        .max(30),
+    }),
+  )
+  .min(1)
+  .max(60);
+
+export function validResources(
+  resources: z.infer<typeof terraformResourcesSchema>,
+) {
+  const addresses = new Set(
+    resources.map((item) => `${item.type}.${item.name}`),
+  );
+  if (
+    addresses.size !== resources.length ||
+    resources.reduce((n, item) => n + item.quantity, 0) > 100
+  )
+    return false;
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const visit = (address: string): boolean => {
+    if (visiting.has(address)) return false;
+    if (visited.has(address)) return true;
+    const item = resources.find(
+      (resource) => `${resource.type}.${resource.name}` === address,
+    );
+    if (!item) return false;
+    visiting.add(address);
+    if (!item.dependsOn.every(visit)) return false;
+    visiting.delete(address);
+    visited.add(address);
+    return true;
+  };
+  return resources.every((item) => visit(`${item.type}.${item.name}`));
+}
+
+export const dynamicArchitectureSchema = z
+  .strictObject({
+    provider: z.literal("aws"),
+    resources: terraformResourcesSchema,
+  })
+  .refine(
+    (input) => validResources(input.resources),
+    "Recursos duplicados, dependências inválidas/cíclicas ou limite excedido.",
+  );
+export type DynamicArchitecture = z.infer<typeof dynamicArchitectureSchema>;
+
 export const awsArchitectureSchema = z.strictObject({
   provider: z.literal("aws"),
   services: z

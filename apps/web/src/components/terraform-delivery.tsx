@@ -17,6 +17,9 @@ type Preview = {
   status: string;
   pullRequestUrl: string | null;
   valid: boolean;
+  generationStatus?: string;
+  stage?: string;
+  errorCode?: string | null;
 };
 
 export function TerraformDelivery({
@@ -38,6 +41,36 @@ export function TerraformDelivery({
   const epoch = useRef(0);
   const inFlight = useRef(false);
   const base = `/projects/${projectId}/terraform`;
+  const generating =
+    preview?.generationStatus === "PENDENTE" ||
+    preview?.generationStatus === "PROCESSANDO";
+  useEffect(() => {
+    if (!generating) return;
+    const current = epoch.current;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const result = await apiRequest<Preview | null>(`${base}/latest`);
+        if (!stopped && current === epoch.current) {
+          setPreview(result);
+          setError("");
+        }
+      } catch {
+        if (!stopped && current === epoch.current)
+          setError(
+            "Não foi possível atualizar o progresso. A geração continua no servidor; tentando novamente.",
+          );
+      }
+      if (!stopped && current === epoch.current)
+        timer = setTimeout(() => void poll(), 2500);
+    }
+    timer = setTimeout(() => void poll(), 2500);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [base, generating]);
   useEffect(() => {
     const current = ++epoch.current;
     setInspection(null);
@@ -170,15 +203,28 @@ export function TerraformDelivery({
           <button
             className="secondary-action"
             aria-describedby="terraform-requirements"
-            disabled={!inspection || !recommendationId || !!busy}
+            disabled={!inspection || !recommendationId || !!busy || generating}
             onClick={() => void action("prepare")}
           >
-            {busy === "prepare" ? "Gerando infra…" : "Gerar infra"}
+            {busy === "prepare" || generating
+              ? "Gerando infra…"
+              : "Gerar infra"}
           </button>
+          {generating && (
+            <p role="status">
+              {generationStage(preview?.stage)} Você pode sair e voltar: a
+              geração continua no servidor.
+            </p>
+          )}
+          {preview?.generationStatus === "FALHOU" && (
+            <p role="alert" className="consultant-error">
+              {generationError(preview.errorCode)} Nenhum PR foi criado.
+            </p>
+          )}
         </li>
         <li>
           <h3>3. Revisar e abrir PR</h3>
-          {preview ? (
+          {preview?.valid ? (
             <>
               <p>
                 Branch: <code>{preview.headBranch}</code>
@@ -250,5 +296,40 @@ export function TerraformDelivery({
         </p>
       )}
     </section>
+  );
+}
+
+function generationStage(stage?: string) {
+  const labels: Record<string, string> = {
+    QUEUED: "Na fila de geração.",
+    CONTEXT: "Preparando contexto do commit aprovado.",
+    SCHEMA: "Consultando schema do provider AWS.",
+    GENERATING: "A IA está escrevendo os arquivos Terraform.",
+    REPAIRING: "A IA está corrigindo os erros de validação.",
+    VALIDATING: "Verificando escopo, segurança e sintaxe do Terraform.",
+  };
+  return labels[stage ?? ""] ?? "Geração em andamento.";
+}
+function generationError(code?: string | null) {
+  const labels: Record<string, string> = {
+    PROVIDER_RATE_LIMIT:
+      "O provedor de IA atingiu o limite de requisições. Aguarde antes de tentar novamente.",
+    PROVIDER_AUTH: "A chave do provedor de IA precisa ser revisada na API.",
+    SOURCE_CHANGED:
+      "A inspeção mudou ou expirou. Atualize a leitura do repositório.",
+    CONNECTION_CHANGED: "A conexão com GitHub mudou. Faça uma nova inspeção.",
+    UNKNOWN_AWS_RESOURCE:
+      "A proposta contém um recurso desconhecido na versão do provider. Peça uma proposta corrigida.",
+    ARCHITECTURE_TOO_LARGE:
+      "A arquitetura excedeu o limite de contexto. Peça uma proposta menor.",
+    HCL_PARSER_UNAVAILABLE: "O validador HCL não está configurado na API.",
+    TERRAFORM_RUNTIME_UNAVAILABLE:
+      "Não foi possível preparar o Terraform/provider. Confira o binário e o acesso ao registry na API.",
+    GENERATION_EXPIRED:
+      "O prazo da geração expirou. Você pode tentar novamente.",
+  };
+  return (
+    labels[code ?? ""] ??
+    `A geração não passou pelas verificações (${code ?? "GENERATION_FAILED"}). Peça uma revisão da proposta ou tente novamente.`
   );
 }

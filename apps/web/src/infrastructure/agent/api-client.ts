@@ -103,6 +103,13 @@ export type AgentSession = {
         quantity: number;
         justification: string;
       }>;
+      resources?: Array<{
+        type: string;
+        name: string;
+        quantity: number;
+        purpose: string;
+        dependsOn: string[];
+      }>;
     };
     quote: null | {
       currency: string;
