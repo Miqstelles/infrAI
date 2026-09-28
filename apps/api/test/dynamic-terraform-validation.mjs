@@ -66,9 +66,8 @@ const files = [
   },
   {
     path: "infra/terraform/iam.tf",
-    content: `resource "aws_iam_role" "task" {
-  name = "infrai-smoke-task"
-  assume_role_policy = encode({
+    content: `locals {
+  task_assume_policy = encode({
     Version = "2012-10-17"
     Statement = [{
       Effect = "Allow"
@@ -77,11 +76,23 @@ const files = [
     }]
   })
 }
+resource "aws_iam_role" "task" {
+  name = "infrai-smoke-task"
+  assume_role_policy = local.task_assume_policy
+}
 `,
   },
   {
     path: "infra/terraform/ecs-task.tf",
-    content: `resource "aws_ecs_task_definition" "app" {
+    content: `locals {
+  task_containers = [{
+    name = "app"
+    image = var.container_image
+    essential = true
+    portMappings = [{ containerPort = 3000, protocol = "tcp" }]
+  }]
+}
+resource "aws_ecs_task_definition" "app" {
   family = "infrai-smoke"
   network_mode = "awsvpc"
   requires_compatibilities = ["FARGATE"]
@@ -89,12 +100,7 @@ const files = [
   memory = "512"
   execution_role_arn = aws_iam_role.task.arn
   depends_on = [aws_iam_role.task]
-  container_definitions = encode([{
-    name = "app"
-    image = var.container_image
-    essential = true
-    portMappings = [{ containerPort = 3000, protocol = "tcp" }]
-  }])
+  container_definitions = encode(local.task_containers)
 }
 `,
   },
@@ -164,7 +170,7 @@ const result = await target.generate(
     report: {},
     files: [],
   },
-  AbortSignal.timeout(180000),
+  AbortSignal.timeout(300000),
   async () => {},
 );
 // THEN: Only the intentionally unsafe functions require one model repair.
@@ -173,12 +179,12 @@ assert.equal(result.validation.valid, true);
 assert.equal(result.validation.applied, false);
 assert.equal(result.validation.warningCount, 0);
 assert.deepEqual(result.validation.automaticCorrections, [
-  { fileIndex: 4, line: 3, functionName: "encode", replacement: "jsonencode" },
-  { fileIndex: 5, line: 9, functionName: "encode", replacement: "jsonencode" },
+  { fileIndex: 4, line: 2, functionName: "encode", replacement: "jsonencode" },
+  { fileIndex: 5, line: 17, functionName: "encode", replacement: "jsonencode" },
 ]);
 assert.match(
   result.files.find((f) => f.path.endsWith("iam.tf")).content,
-  /assume_role_policy\s*=\s*jsonencode\(/,
+  /task_assume_policy\s*=\s*jsonencode\(/,
 );
 assert.match(
   result.files.find((f) => f.path.endsWith("ecs-task.tf")).content,

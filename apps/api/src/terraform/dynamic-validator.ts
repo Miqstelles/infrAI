@@ -150,17 +150,38 @@ export class DynamicValidator {
       );
       // Init only trusted config and one pinned official provider, never model config/modules.
       let stdout: string;
+      let runtimeStage = "INIT";
       try {
+        let stepStarted = performance.now();
+        logEvent("info", "terraform.runtime_step_started", {
+          stage: runtimeStage,
+        });
         await execute(
           "terraform",
           ["init", "-backend=false", "-input=false", "-no-color"],
           options,
         );
+        logEvent("info", "terraform.runtime_step_completed", {
+          stage: runtimeStage,
+          durationMs: Math.round(performance.now() - stepStarted),
+        });
+        runtimeStage = "PROVIDER_SCHEMA";
+        stepStarted = performance.now();
+        logEvent("info", "terraform.runtime_step_started", {
+          stage: runtimeStage,
+        });
         stdout = (
           await execute("terraform", ["providers", "schema", "-json"], options)
         ).stdout;
+        logEvent("info", "terraform.runtime_step_completed", {
+          stage: runtimeStage,
+          durationMs: Math.round(performance.now() - stepStarted),
+        });
       } catch (error) {
-        logEvent("error", "terraform.runtime_failed", errorFields(error));
+        logEvent("error", "terraform.runtime_failed", {
+          stage: runtimeStage,
+          ...errorFields(error),
+        });
         throw new GenerationError("TERRAFORM_RUNTIME_UNAVAILABLE");
       }
       const schema =

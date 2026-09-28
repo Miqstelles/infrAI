@@ -37,9 +37,11 @@ Exemplo ilustrativo de rejeição recuperável:
 
 Um erro intermediário não significa necessariamente falha final: consulte o evento final do job. `terraform.publish_started/completed/failed` cobre a publicação solicitada pelo usuário; registrar um log nunca cria PR ou provisiona recursos.
 
-Na geração Terraform, `terraform.attempt_failed` é `warn` enquanto há reparo e `error` na falha final. `terraform.function_rejected` registra cada função bloqueada separadamente, com `jobId`, `attempt`, `functionName` e `retryable`, também em `error` quando terminal. Assim `LOG_LEVEL=error` não esconde a função da falha final. Nunca são registrados seus argumentos ou código HCL.
+Na geração Terraform, `terraform.attempt_failed` é `warn` enquanto há reparo e `error` na falha final. `terraform.function_rejected` registra cada função bloqueada separadamente, com `jobId`, `attempt`, `functionName`, `fileIndex`, `line` e `retryable`, também em `error` quando terminal. `fileIndex` aponta para a posição na lista `files` devolvida pelo gerador e `line` para a linha antes de `terraform fmt`; não são gravados o caminho nem o conteúdo do arquivo. Assim `LOG_LEVEL=error` não esconde a localização da função na falha final. Hints antigos sem localização continuam registrando apenas o identificador. Nunca são registrados argumentos ou código HCL.
 
 `terraform.attempt_failed` também informa `repeatedOutput`: `true` significa que a IA repetiu uma resposta inválida já rejeitada, encerrando o ciclo sem publicar. `terraform.function_corrected` (`info`) mostra correções locais inequívocas de `encode` para `jsonencode`, com `functionName`, `replacement`, `fileIndex` e `line` da resposta original. Esse evento não indica geração concluída: ainda são obrigatórios `fmt`, `validate` e o evento final do job.
+
+`terraform.runtime_step_started/completed` separa `INIT` e `PROVIDER_SCHEMA` com duração; uma falha registra `stage` em `terraform.runtime_failed`. Isso distingue um atraso/cancelamento na inicialização do provider de rejeição dos arquivos da IA, sem registrar stdout/stderr do Terraform.
 
 Se não aparecerem logs novos, confirme que clicou **Gerar infra**. Reabrir a tela ou **Atualizar estado** apenas consulta `/latest` e pode mostrar uma falha anterior, sem iniciar processamento. Após redeploy da API, é necessário gerar novamente: logs novos não reconstroem diagnósticos de jobs antigos. Filtre por `terraform.function_rejected` ou `job.failed` nos Deploy Logs do serviço da API; `LOG_LEVEL=info` permite acompanhar também as tentativas recuperáveis.
 

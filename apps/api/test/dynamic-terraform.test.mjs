@@ -16,6 +16,7 @@ import {
   ALLOWED_HCL_FUNCTIONS,
   functionRepairHint,
   functionsRepairHint,
+  blockedFunctionLocations,
   blockedFunctionNames,
 } from "../dist/terraform/function-policy.js";
 import {
@@ -72,6 +73,14 @@ test("should report all blocked functions across files in one repair with safe l
     (error) => {
       assert.equal(error.code, "FUNCTION_NOT_ALLOWED");
       assert.deepEqual(blockedFunctionNames(error.repairHint), blocked);
+      assert.deepEqual(
+        blockedFunctionLocations(error.repairHint),
+        blocked.map((functionName, index) => ({
+          functionName,
+          fileIndex: index + 2,
+          line: 2,
+        })),
+      );
       assert.match(error.repairHint, /files\[2\], linha 2/);
       assert.match(error.repairHint, /files\[5\], linha 2/);
       assert.doesNotMatch(
@@ -81,6 +90,33 @@ test("should report all blocked functions across files in one repair with safe l
       assert.ok(Buffer.byteLength(error.repairHint) <= MAX_POLICY_HINT_BYTES);
       return true;
     },
+  );
+});
+
+test("should parse only bounded function locations from safe diagnostics", () => {
+  // Arrange
+  const target = blockedFunctionLocations;
+  const hint = functionsRepairHint([
+    { name: "encode", fileIndex: 2, line: 3 },
+    { name: "core::encode", fileIndex: 23, line: 60000 },
+  ]);
+
+  // Act
+  const actual = target(hint);
+
+  // Assert
+  assert.deepEqual(actual, [
+    { functionName: "encode", fileIndex: 2, line: 3 },
+    { functionName: "core::encode", fileIndex: 23, line: 60000 },
+  ]);
+  assert.deepEqual(target(functionRepairHint("encode")), []);
+  assert.deepEqual(
+    target("Função bloqueada: encode. Localização: files[24], linha 1."),
+    [],
+  );
+  assert.deepEqual(
+    target("Função bloqueada: encode. Localização: files[2], linha 60001."),
+    [],
   );
 });
 
@@ -323,6 +359,147 @@ test("should stop an identical rejected function artifact without publishing or 
   assert.equal(mockProvider.complete.mock.callCount(), 2);
   assert.equal(requests[1].length, 4);
   assert.match(requests[1][3].content, /Função bloqueada: file\./);
+});
+
+test("should log every blocked function location and mark repeated encode output terminal", async (t) => {
+  // Arrange
+  const records = [];
+  const previousLevel = process.env.LOG_LEVEL;
+  process.env.LOG_LEVEL = "info";
+  t.after(() => {
+    if (previousLevel === undefined) delete process.env.LOG_LEVEL;
+    else process.env.LOG_LEVEL = previousLevel;
+  });
+  const originalWrite = process.stdout.write.bind(process.stdout);
+  t.mock.method(process.stdout, "write", (chunk, ...args) => {
+    if (typeof chunk === "string" && chunk.startsWith('{"timestamp":')) {
+      records.push(JSON.parse(chunk));
+      return true;
+    }
+    return originalWrite(chunk, ...args);
+  });
+  const hint = functionsRepairHint([
+    { name: "encode", fileIndex: 2, line: 4 },
+    { name: "file", fileIndex: 3, line: 9 },
+  ]);
+  const mockProvider = {
+    complete: t.mock.fn(async () => ({
+      usage: { prompt_tokens: 1, completion_tokens: 1 },
+      message: {
+        role: "assistant",
+        content: JSON.stringify({ files }),
+      },
+    })),
+  };
+  const mockValidate = t.mock.fn(async () => {
+    throw new GenerationError("FUNCTION_NOT_ALLOWED", hint);
+  });
+  const target = new TerraformGenerator(mockProvider, {
+    workspace: (_signal, work) =>
+      work({ schemas: async () => ({}), validate: mockValidate }),
+  });
+
+  // Act
+  await assert.rejects(
+    target.generate(
+      generationInput,
+      new AbortController().signal,
+      async () => {},
+    ),
+    { code: "FUNCTION_NOT_ALLOWED", repairHint: undefined },
+  );
+
+  // Assert
+  assert.equal(mockProvider.complete.mock.callCount(), 2);
+  assert.equal(mockValidate.mock.callCount(), 2);
+  assert.deepEqual(
+    records
+      .filter(({ event }) => event === "terraform.attempt_failed")
+      .map(
+        ({
+          attempt,
+          functionName,
+          fileIndex,
+          line,
+          retryable,
+          repeatedOutput,
+          level,
+        }) => ({
+          attempt,
+          functionName,
+          fileIndex,
+          line,
+          retryable,
+          repeatedOutput,
+          level,
+        }),
+      ),
+    [
+      {
+        attempt: 1,
+        functionName: "encode",
+        fileIndex: 2,
+        line: 4,
+        retryable: true,
+        repeatedOutput: false,
+        level: "warn",
+      },
+      {
+        attempt: 2,
+        functionName: "encode",
+        fileIndex: 2,
+        line: 4,
+        retryable: false,
+        repeatedOutput: true,
+        level: "error",
+      },
+    ],
+  );
+  assert.deepEqual(
+    records
+      .filter(({ event }) => event === "terraform.function_rejected")
+      .map(({ attempt, functionName, fileIndex, line, retryable }) => ({
+        attempt,
+        functionName,
+        fileIndex,
+        line,
+        retryable,
+      })),
+    [
+      {
+        attempt: 1,
+        functionName: "encode",
+        fileIndex: 2,
+        line: 4,
+        retryable: true,
+      },
+      {
+        attempt: 1,
+        functionName: "file",
+        fileIndex: 3,
+        line: 9,
+        retryable: true,
+      },
+      {
+        attempt: 2,
+        functionName: "encode",
+        fileIndex: 2,
+        line: 4,
+        retryable: false,
+      },
+      {
+        attempt: 2,
+        functionName: "file",
+        fileIndex: 3,
+        line: 9,
+        retryable: false,
+      },
+    ],
+  );
+  assert.doesNotMatch(
+    JSON.stringify(records),
+    /secret-input|\.tf|resource "aws_lb"/,
+  );
 });
 
 const dependencyArchitecture = {

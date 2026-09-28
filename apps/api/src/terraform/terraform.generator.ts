@@ -12,6 +12,7 @@ import {
 import type { DynamicArchitecture } from "./architecture.contracts.js";
 import {
   ALLOWED_HCL_FUNCTIONS,
+  blockedFunctionLocations,
   blockedFunctionNames,
 } from "./function-policy.js";
 import { errorFields, logEvent } from "../observability/logging.js";
@@ -153,23 +154,38 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
             canRepairGeneration(error) &&
             !repeated &&
             !signal.aborted;
+          const locations =
+            error instanceof GenerationError
+              ? blockedFunctionLocations(error.repairHint)
+              : [];
+          const firstLocation = locations[0];
+          const functionNames =
+            error instanceof GenerationError
+              ? blockedFunctionNames(error.repairHint)
+              : [];
           logEvent(retryable ? "warn" : "error", "terraform.attempt_failed", {
             ...errorFields(error),
             attempt,
-            functionName:
-              error instanceof GenerationError
-                ? blockedFunctionNames(error.repairHint)[0]
-                : undefined,
+            functionName: firstLocation?.functionName ?? functionNames[0],
+            fileIndex: firstLocation?.fileIndex,
+            line: firstLocation?.line,
             retryable,
             repeatedOutput: repeated,
           });
           if (error instanceof GenerationError) {
-            for (const functionName of blockedFunctionNames(error.repairHint))
+            for (const location of locations)
               logEvent(
                 retryable ? "warn" : "error",
                 "terraform.function_rejected",
-                { code: error.code, attempt, functionName, retryable },
+                { code: error.code, attempt, ...location, retryable },
               );
+            if (!locations.length)
+              for (const functionName of functionNames)
+                logEvent(
+                  retryable ? "warn" : "error",
+                  "terraform.function_rejected",
+                  { code: error.code, attempt, functionName, retryable },
+                );
           }
           if (signal.aborted) throw error;
           if (!(error instanceof GenerationError))

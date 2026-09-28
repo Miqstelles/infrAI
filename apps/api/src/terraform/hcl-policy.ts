@@ -80,8 +80,140 @@ export type HclEncodingCorrection = {
   replacement: string;
 };
 
+type JsonShape = "object" | "tuple";
+
+// Parentheses are transparent only when they enclose exactly one expression.
+function unwrapped(expression: Node): Node | undefined {
+  if (expression.type !== "expression") return undefined;
+  const parts = children(expression);
+  if (parts.length === 1) return parts[0];
+  if (
+    parts.length === 3 &&
+    parts[0]?.type === "(" &&
+    parts[1]?.type === "expression" &&
+    parts[2]?.type === ")"
+  )
+    return unwrapped(parts[1]);
+  return undefined;
+}
+
+function soleArgument(call: Node): Node | undefined {
+  const args = child(call, "function_arguments");
+  if (!args) return undefined;
+  const parts = children(args);
+  const expressions = parts.filter((part) => part.type === "expression");
+  return expressions.length === 1 &&
+    parts.every((part) => part.type === "expression" || part.type === ",")
+    ? expressions[0]
+    : undefined;
+}
+
+function callNamed(expression: Node, name: string): Node | undefined {
+  const value = unwrapped(expression);
+  return value?.type === "function_call" &&
+    child(value, "identifier")?.text === name
+    ? value
+    : undefined;
+}
+
+function literalShape(expression: Node): JsonShape | undefined {
+  const value = unwrapped(expression);
+  if (value?.type !== "collection_value") return undefined;
+  const parts = children(value);
+  return parts.length === 1 &&
+    (parts[0]?.type === "object" || parts[0]?.type === "tuple")
+    ? parts[0].type
+    : undefined;
+}
+
+function directReference(
+  expression: Node,
+  namespace: "var" | "local",
+): { name: string; node: Node } | undefined {
+  // These two AST children correspond to `var.name` or `local.name` only.
+  // Indexing, nested attributes and templates are deliberately excluded.
+  let value = expression;
+  while (
+    value.type === "expression" &&
+    children(value).length === 3 &&
+    children(value)[0]?.type === "(" &&
+    children(value)[2]?.type === ")"
+  )
+    value = children(value)[1]!;
+  if (value.type !== "expression") return undefined;
+  const parts = children(value);
+  if (
+    parts.length !== 2 ||
+    parts[0]?.type !== "variable_expr" ||
+    child(parts[0], "identifier")?.text !== namespace ||
+    parts[1]?.type !== "get_attr"
+  )
+    return undefined;
+  const name = child(parts[1], "identifier")?.text;
+  return name ? { name, node: value } : undefined;
+}
+
+function declaredJsonShape(expression: Node): JsonShape | undefined {
+  const object = callNamed(expression, "object");
+  const objectArg = object && soleArgument(object);
+  if (objectArg && literalShape(objectArg) === "object") return "object";
+  const list = callNamed(expression, "list");
+  const listArg = list && soleArgument(list);
+  const listMember = listArg && callNamed(listArg, "object");
+  const listMemberArg = listMember && soleArgument(listMember);
+  if (listMemberArg && literalShape(listMemberArg) === "object") return "tuple";
+  const tuple = callNamed(expression, "tuple");
+  const tupleArg = tuple && soleArgument(tuple);
+  if (tupleArg && literalShape(tupleArg) === "tuple") {
+    const tupleValues = children(unwrapped(tupleArg)!)[0]!;
+    const items = children(tupleValues).filter(
+      (item) => item.type === "expression",
+    );
+    if (
+      items.length > 0 &&
+      items.every((item) => {
+        const member = callNamed(item, "object");
+        const argument = member && soleArgument(member);
+        return argument && literalShape(argument) === "object";
+      })
+    )
+      return "tuple";
+  }
+  return undefined;
+}
+
+function resourceIdentity(
+  block: Node,
+): { type: string; name: string } | undefined {
+  if (block.type !== "block" || child(block, "identifier")?.text !== "resource")
+    return undefined;
+  const labels = children(block)
+    .filter((item) => item.type === "identifier" || item.type === "string_lit")
+    .slice(1);
+  if (labels.length !== 2) return undefined;
+  const names = labels.map((label): string => {
+    if (label.type === "identifier") return label.text;
+    try {
+      return JSON.parse(label.text) as string;
+    } catch {
+      return fail("HCL_PARSE_ERROR");
+    }
+  });
+  return names[0] && names[1] ? { type: names[0], name: names[1] } : undefined;
+}
+
+function topLevelBlocksOf(tree: Tree): Node[] {
+  return children(tree.rootNode)
+    .filter((item) => item.type === "body")
+    .flatMap((body) => children(body).filter((item) => item.type === "block"));
+}
+
+function usageKey(fileIndex: number, node: Node) {
+  return `${fileIndex}:${node.startIndex}:${node.endIndex}`;
+}
+
 /**
- * Repair one unambiguous model typo, never evaluate HCL. Production callers must
+ * Repair only unambiguous JSON encoding typos, never evaluate HCL. Callers must
  * run this inside the policy subprocess and check the complete result afterwards.
  * `encode` remains forbidden everywhere in checkHclPolicy.
  */
@@ -96,11 +228,21 @@ export async function normalizeHclJsonEncoding(
       (resource) => `${resource.type}.${resource.name}`,
     ),
   );
-  const corrections: HclEncodingCorrection[] = [];
-  const normalized: ArtifactFile[] = [];
+  const trees: Tree[] = [];
+  const variables = new Map<string, JsonShape | null>();
+  const locals = new Map<
+    string,
+    {
+      shape: JsonShape | undefined;
+      encoder: Node | undefined;
+      fileIndex: number;
+    } | null
+  >();
+  const plannedEdits: Array<{ fileIndex: number; identifier: Node }> = [];
+  const allowedLocalUses = new Map<string, Set<string>>();
   try {
     parser.setLanguage(await loadLanguage());
-    for (const [fileIndex, file] of files.entries()) {
+    for (const file of files) {
       let tree: Tree | null;
       try {
         tree = parser.parse(file.content);
@@ -108,112 +250,202 @@ export async function normalizeHclJsonEncoding(
         fail("HCL_PARSE_ERROR");
       }
       if (!tree) fail("HCL_PARSE_ERROR");
-      const edits: Array<{ start: number; end: number; replacement: string }> =
-        [];
-      try {
-        if (tree.rootNode.hasError) fail("HCL_PARSE_ERROR");
-        for (const body of children(tree.rootNode)) {
-          if (body.type !== "body") continue;
-          for (const block of children(body)) {
-            if (
-              block.type !== "block" ||
-              child(block, "identifier")?.text !== "resource"
+      trees.push(tree);
+      if (tree.rootNode.hasError) fail("HCL_PARSE_ERROR");
+    }
+
+    // Terraform treats every top-level locals block as the same namespace.
+    // Duplicates are ambiguous, even when the duplicate is in another file.
+    for (const [fileIndex, tree] of trees.entries()) {
+      for (const block of topLevelBlocksOf(tree)) {
+        const kind = child(block, "identifier")?.text;
+        if (kind === "variable") {
+          const label = children(block).find(
+            (item) => item.type === "string_lit",
+          );
+          if (!label) continue;
+          let name: string;
+          try {
+            name = JSON.parse(label.text) as string;
+          } catch {
+            continue;
+          }
+          const type = attributes(block).get("type");
+          variables.set(
+            name,
+            variables.has(name)
+              ? null
+              : type
+                ? (declaredJsonShape(type) ?? null)
+                : null,
+          );
+        }
+        if (kind !== "locals") continue;
+        for (const [name, expression] of attributes(block)) {
+          const value = unwrapped(expression);
+          const identifier =
+            value?.type === "function_call" &&
+            ["encode", "core::encode"].includes(
+              child(value, "identifier")?.text ?? "",
             )
-              continue;
-            const labels = children(block)
-              .filter(
-                (item) =>
-                  item.type === "identifier" || item.type === "string_lit",
-              )
-              .slice(1);
-            if (labels.length !== 2) continue;
-            const names = labels.map((label): string => {
-              if (label.type === "identifier") return label.text;
-              try {
-                return JSON.parse(label.text) as string;
-              } catch {
-                return fail("HCL_PARSE_ERROR");
-              }
-            });
-            const [resourceType, resourceName] = names;
-            if (
-              !resourceType ||
-              !resourceName ||
-              !approved.has(`${resourceType}.${resourceName}`) ||
-              !Object.hasOwn(jsonDocumentAttributes, resourceType)
-            )
-              continue;
-            const expected = jsonDocumentAttributes[resourceType]!;
-            for (const [attribute, expression] of attributes(block)) {
-              if (!Object.hasOwn(expected, attribute)) continue;
-              const expressionParts = children(expression);
-              const call = expressionParts[0];
-              if (
-                expressionParts.length !== 1 ||
-                call?.type !== "function_call"
-              )
-                continue;
-              const identifier = child(call, "identifier");
-              if (
-                !identifier ||
-                !["encode", "core::encode"].includes(identifier.text)
-              )
-                continue;
-              const args = child(call, "function_arguments");
-              if (!args) continue;
-              const argumentParts = children(args);
-              const expressions = argumentParts.filter(
-                (item) => item.type === "expression",
-              );
-              // A trailing comma is harmless; argument expansion (...) is not.
-              if (
-                expressions.length !== 1 ||
-                argumentParts.some(
-                  (item) => !["expression", ","].includes(item.type),
-                )
-              )
-                continue;
-              const argument = children(expressions[0]!);
-              const collection = argument[0];
-              if (
-                argument.length !== 1 ||
-                collection?.type !== "collection_value"
-              )
-                continue;
-              const values = children(collection);
-              if (
-                values.length !== 1 ||
-                values[0]?.type !== expected[attribute]
-              )
-                continue;
-              const replacement = "jsonencode";
-              edits.push({
-                start: identifier.startIndex,
-                end: identifier.endIndex,
-                replacement,
-              });
-              corrections.push({
-                fileIndex,
-                line: identifier.startPosition.row + 1,
-                functionName: identifier.text,
-                replacement,
-              });
-            }
+              ? child(value, "identifier")
+              : undefined;
+          const argument = identifier && soleArgument(value!);
+          const shape = argument
+            ? literalShape(argument)
+            : literalShape(expression);
+          locals.set(
+            name,
+            locals.has(name) ? null : { shape, encoder: identifier, fileIndex },
+          );
+        }
+      }
+    }
+
+    function matchesJsonShape(argument: Node, expected: JsonShape) {
+      if (literalShape(argument) === expected) return true;
+      const variable = directReference(argument, "var");
+      if (variable) return variables.get(variable.name) === expected;
+      const local = directReference(argument, "local");
+      const definition = local && locals.get(local.name);
+      return Boolean(
+        definition && !definition.encoder && definition.shape === expected,
+      );
+    }
+
+    function safeEncodingBranches(
+      expression: Node,
+      expected: JsonShape,
+    ): Node[] | undefined {
+      const value = unwrapped(expression);
+      if (value?.type === "conditional") {
+        const branches = children(value).filter(
+          (part) => part.type === "expression",
+        );
+        if (branches.length !== 3) return undefined;
+        const yes = safeEncodingBranches(branches[1]!, expected);
+        const no = safeEncodingBranches(branches[2]!, expected);
+        return yes && no ? [...yes, ...no] : undefined;
+      }
+      if (value?.type !== "function_call") return undefined;
+      const identifier = child(value, "identifier");
+      if (
+        !identifier ||
+        !["encode", "core::encode", "jsonencode", "core::jsonencode"].includes(
+          identifier.text,
+        )
+      )
+        return undefined;
+      const argument = soleArgument(value);
+      if (!argument || !matchesJsonShape(argument, expected)) return undefined;
+      return identifier.text.endsWith("jsonencode") ? [] : [identifier];
+    }
+
+    for (const [fileIndex, tree] of trees.entries()) {
+      for (const block of topLevelBlocksOf(tree)) {
+        const identity = resourceIdentity(block);
+        if (
+          !identity ||
+          !approved.has(`${identity.type}.${identity.name}`) ||
+          !Object.hasOwn(jsonDocumentAttributes, identity.type)
+        )
+          continue;
+        const expected = jsonDocumentAttributes[identity.type]!;
+        for (const [attribute, expression] of attributes(block)) {
+          if (!Object.hasOwn(expected, attribute)) continue;
+          const shape = expected[attribute]!;
+          const edits = safeEncodingBranches(expression, shape);
+          if (edits)
+            plannedEdits.push(
+              ...edits.map((identifier) => ({ fileIndex, identifier })),
+            );
+          const local = directReference(expression, "local");
+          const definition = local && locals.get(local.name);
+          if (local && definition?.encoder && definition.shape === shape) {
+            const accepted = allowedLocalUses.get(local.name) ?? new Set();
+            accepted.add(usageKey(fileIndex, local.node));
+            allowedLocalUses.set(local.name, accepted);
           }
         }
-      } finally {
-        tree.delete();
       }
-      let content = file.content;
-      for (const edit of edits.sort((a, b) => b.start - a.start))
-        content =
-          content.slice(0, edit.start) +
-          edit.replacement +
-          content.slice(edit.end);
-      normalized.push({ ...file, content });
     }
+
+    // A local encoder is safe to fix only if EVERY reference to that local is
+    // a direct, compatible JSON document attribute. Templates, aliases, nested
+    // traversals and outputs disqualify it even if one valid sink also exists.
+    const observedLocalUses = new Map<string, Set<string>>();
+    let unknownLocalUse = false;
+    for (const [fileIndex, tree] of trees.entries()) {
+      const stack = [tree.rootNode];
+      while (stack.length) {
+        const node = stack.pop()!;
+        if (
+          node.type === "variable_expr" &&
+          child(node, "identifier")?.text === "local"
+        ) {
+          const expression = node.parent;
+          const parts =
+            expression?.type === "expression" ? children(expression) : [];
+          const attr = parts.find((part) => part.type === "get_attr");
+          const name = attr && child(attr, "identifier")?.text;
+          if (!name) unknownLocalUse = true;
+          else if (locals.get(name)?.encoder) {
+            const observed = observedLocalUses.get(name) ?? new Set();
+            observed.add(usageKey(fileIndex, expression!));
+            observedLocalUses.set(name, observed);
+          }
+        }
+        stack.push(...children(node));
+      }
+    }
+    if (!unknownLocalUse) {
+      for (const [name, definition] of locals) {
+        if (!definition?.encoder || !definition.shape) continue;
+        const observed = observedLocalUses.get(name);
+        const accepted = allowedLocalUses.get(name);
+        if (
+          !observed?.size ||
+          !accepted ||
+          [...observed].some((use) => !accepted.has(use))
+        )
+          continue;
+        plannedEdits.push({
+          fileIndex: definition.fileIndex,
+          identifier: definition.encoder,
+        });
+      }
+    }
+
+    const corrections: HclEncodingCorrection[] = [];
+    const editsByFile = new Map<
+      number,
+      Array<{ start: number; end: number }>
+    >();
+    for (const { fileIndex, identifier } of plannedEdits.sort(
+      (a, b) =>
+        a.fileIndex - b.fileIndex ||
+        a.identifier.startIndex - b.identifier.startIndex,
+    )) {
+      const edits = editsByFile.get(fileIndex) ?? [];
+      edits.push({ start: identifier.startIndex, end: identifier.endIndex });
+      editsByFile.set(fileIndex, edits);
+      corrections.push({
+        fileIndex,
+        line: identifier.startPosition.row + 1,
+        functionName: identifier.text,
+        replacement: "jsonencode",
+      });
+    }
+    const normalized = files.map((file, fileIndex) => {
+      let content = file.content;
+      for (const edit of (editsByFile.get(fileIndex) ?? []).reverse())
+        content =
+          content.slice(0, edit.start) + "jsonencode" + content.slice(edit.end);
+      return { ...file, content };
+    });
     return { files: normalized, corrections };
   } finally {
+    for (const tree of trees) tree.delete();
     parser.delete();
   }
 }

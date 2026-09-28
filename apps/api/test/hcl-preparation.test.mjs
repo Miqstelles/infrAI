@@ -3,7 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DynamicValidator } from "../dist/terraform/dynamic-validator.js";
 import { TerraformGenerator } from "../dist/terraform/terraform.generator.js";
-import { isAllowedHclFunction } from "../dist/terraform/function-policy.js";
+import {
+  ALLOWED_HCL_FUNCTIONS,
+  functionsRepairHint,
+  isAllowedHclFunction,
+} from "../dist/terraform/function-policy.js";
 import { safeLogFields } from "../dist/observability/logging.js";
 
 const architecture = {
@@ -30,6 +34,27 @@ const files = [
   },
 ];
 const signal = () => new AbortController().signal;
+
+test("should keep an encode-only repair focused and bounded", () => {
+  // Arrange
+  const target = functionsRepairHint;
+
+  // Act
+  const hint = target([{ name: "encode", fileIndex: 2, line: 7 }]);
+
+  // Assert
+  assert.match(
+    hint,
+    /Função bloqueada: encode\. Localização: files\[2\], linha 7\./,
+  );
+  assert.match(hint, /jsonencode/);
+  assert.match(hint, /Não use encode novamente/);
+  assert.equal(
+    hint.includes(ALLOWED_HCL_FUNCTIONS.join(", ").slice(0, 80)),
+    false,
+  );
+  assert.ok(hint.length < 1100);
+});
 
 test("should prepare and fully check an encode correction inside the isolated parser", async () => {
   // Arrange

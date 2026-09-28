@@ -150,8 +150,6 @@ for (const [name, expression] of [
   ["multiple arguments", "encode({}, {})"],
   ["expanded arguments", "encode([{}]...)"],
   ["nested encode", "jsonencode(encode({}))"],
-  ["conditional expression", "true ? encode({}) : encode({})"],
-  ["parenthesized expression", "(encode({}))"],
   [
     "for expression argument",
     "encode({ for key, value in var.items : key => value })",
@@ -175,6 +173,379 @@ for (const [name, expression] of [
     assert.deepEqual(result, { files: input.files, corrections: [] });
   });
 }
+
+test("should normalize a typed object variable in a JSON policy sink", async () => {
+  // Arrange
+  const target = normalizeHclJsonEncoding;
+  const input = fixture(
+    'variable "trust" { type = object({ Version = string, Statement = list(object({ Effect = string })) }) }\nresource "aws_iam_role" "app" { assume_role_policy = encode(var.trust) }',
+  );
+
+  // Act
+  const result = await target(input.files, input.architecture);
+
+  // Assert
+  assert.deepEqual(result.corrections, [
+    {
+      fileIndex: 0,
+      line: 2,
+      functionName: "encode",
+      replacement: "jsonencode",
+    },
+  ]);
+  assert.equal(
+    result.files[0].content,
+    input.files[0].content.replace(
+      "encode(var.trust)",
+      "jsonencode(var.trust)",
+    ),
+  );
+  assert.deepEqual(await checkHclPolicy(result.files, input.architecture), {
+    valid: true,
+    resources: { "aws_iam_role.app": 1 },
+  });
+});
+
+for (const declaration of [
+  'variable "containers" { type = list(object({ name = string, image = string })) }',
+  'variable "containers" { type = tuple([object({ name = string }), object({ image = string })]) }',
+]) {
+  test(`should normalize a structurally typed ECS variable: ${declaration}`, async () => {
+    // Arrange
+    const target = normalizeHclJsonEncoding;
+    const input = fixture(
+      `${declaration}\nresource "aws_ecs_task_definition" "app" { container_definitions = encode(var.containers) }`,
+      "aws_ecs_task_definition",
+    );
+
+    // Act
+    const result = await target(input.files, input.architecture);
+
+    // Assert
+    assert.deepEqual(result.corrections, [
+      {
+        fileIndex: 0,
+        line: 2,
+        functionName: "encode",
+        replacement: "jsonencode",
+      },
+    ]);
+    assert.equal(
+      result.files[0].content,
+      input.files[0].content.replace(
+        "encode(var.containers)",
+        "jsonencode(var.containers)",
+      ),
+    );
+    assert.deepEqual(await checkHclPolicy(result.files, input.architecture), {
+      valid: true,
+      resources: { "aws_ecs_task_definition.app": 1 },
+    });
+  });
+}
+
+test("should normalize encode(local.x) when the local is a compatible literal in another file", async () => {
+  // Arrange
+  const target = normalizeHclJsonEncoding;
+  const input = fixture(
+    'resource "aws_ecs_task_definition" "app" { container_definitions = encode(local.containers) }',
+    "aws_ecs_task_definition",
+  );
+  input.files.push({
+    path: "infra/terraform/locals.tf",
+    content: 'locals { containers = [{ name = "app", image = var.image }] }',
+  });
+
+  // Act
+  const result = await target(input.files, input.architecture);
+
+  // Assert
+  assert.deepEqual(result.corrections, [
+    {
+      fileIndex: 0,
+      line: 1,
+      functionName: "encode",
+      replacement: "jsonencode",
+    },
+  ]);
+  assert.equal(
+    result.files[0].content,
+    input.files[0].content.replace(
+      "encode(local.containers)",
+      "jsonencode(local.containers)",
+    ),
+  );
+  assert.equal(result.files[1].content, input.files[1].content);
+  assert.deepEqual(await checkHclPolicy(result.files, input.architecture), {
+    valid: true,
+    resources: { "aws_ecs_task_definition.app": 1 },
+  });
+});
+
+test("should normalize parenthesized direct calls and arguments", async () => {
+  // Arrange
+  const target = normalizeHclJsonEncoding;
+  const input = fixture(
+    'resource "aws_iam_role" "app" { assume_role_policy = (encode(({}))) }',
+  );
+
+  // Act
+  const result = await target(input.files, input.architecture);
+
+  // Assert
+  assert.deepEqual(result.corrections, [
+    {
+      fileIndex: 0,
+      line: 1,
+      functionName: "encode",
+      replacement: "jsonencode",
+    },
+  ]);
+  assert.equal(
+    result.files[0].content,
+    'resource "aws_iam_role" "app" { assume_role_policy = (jsonencode(({}))) }',
+  );
+});
+
+test("should normalize both safe conditional branches in a known JSON sink", async () => {
+  // Arrange
+  const target = normalizeHclJsonEncoding;
+  const input = fixture(
+    'resource "aws_iam_role" "app" { assume_role_policy = (var.flag ? encode({ Version = "A" }) : core::encode({ Version = "B" })) }',
+  );
+
+  // Act
+  const result = await target(input.files, input.architecture);
+
+  // Assert
+  assert.deepEqual(result.corrections, [
+    {
+      fileIndex: 0,
+      line: 1,
+      functionName: "encode",
+      replacement: "jsonencode",
+    },
+    {
+      fileIndex: 0,
+      line: 1,
+      functionName: "core::encode",
+      replacement: "jsonencode",
+    },
+  ]);
+  assert.equal(
+    result.files[0].content,
+    'resource "aws_iam_role" "app" { assume_role_policy = (var.flag ? jsonencode({ Version = "A" }) : jsonencode({ Version = "B" })) }',
+  );
+  assert.deepEqual(await checkHclPolicy(result.files, input.architecture), {
+    valid: true,
+    resources: { "aws_iam_role.app": 1 },
+  });
+});
+
+test("should normalize one safe conditional branch when the other already uses jsonencode", async () => {
+  // Arrange
+  const target = normalizeHclJsonEncoding;
+  const input = fixture(
+    'resource "aws_iam_role" "app" { assume_role_policy = var.flag ? encode({}) : jsonencode({}) }',
+  );
+
+  // Act
+  const result = await target(input.files, input.architecture);
+
+  // Assert
+  assert.deepEqual(result.corrections, [
+    {
+      fileIndex: 0,
+      line: 1,
+      functionName: "encode",
+      replacement: "jsonencode",
+    },
+  ]);
+  assert.equal(
+    result.files[0].content,
+    input.files[0].content.replace("? encode({})", "? jsonencode({})"),
+  );
+});
+
+test("should normalize an encoded local used only by an approved JSON sink", async () => {
+  // Arrange
+  const target = normalizeHclJsonEncoding;
+  const input = fixture(
+    'locals { trust = encode({ Version = "2012-10-17" }) }\nresource "aws_iam_role" "app" { assume_role_policy = local.trust }',
+  );
+
+  // Act
+  const result = await target(input.files, input.architecture);
+
+  // Assert
+  assert.deepEqual(result.corrections, [
+    {
+      fileIndex: 0,
+      line: 1,
+      functionName: "encode",
+      replacement: "jsonencode",
+    },
+  ]);
+  assert.equal(
+    result.files[0].content,
+    input.files[0].content.replace("trust = encode(", "trust = jsonencode("),
+  );
+  assert.deepEqual(await checkHclPolicy(result.files, input.architecture), {
+    valid: true,
+    resources: { "aws_iam_role.app": 1 },
+  });
+});
+
+test("should normalize a local consumed exclusively by compatible JSON sinks across files", async () => {
+  // Arrange
+  const target = normalizeHclJsonEncoding;
+  const input = fixture(
+    'resource "aws_iam_role" "app" { assume_role_policy = local.trust }',
+  );
+  input.files.push({
+    path: "infra/terraform/locals.tf",
+    content: 'locals { trust = core::encode({ Version = "2012-10-17" }) }',
+  });
+  input.files.push({
+    path: "infra/terraform/iam.tf",
+    content: 'resource "aws_iam_policy" "second" { policy = (local.trust) }',
+  });
+  input.architecture.resources.push({
+    type: "aws_iam_policy",
+    name: "second",
+    quantity: 1,
+    purpose: "Test",
+    dependsOn: [],
+  });
+
+  // Act
+  const result = await target(input.files, input.architecture);
+
+  // Assert
+  assert.deepEqual(result.corrections, [
+    {
+      fileIndex: 1,
+      line: 1,
+      functionName: "core::encode",
+      replacement: "jsonencode",
+    },
+  ]);
+  assert.equal(result.files[0].content, input.files[0].content);
+  assert.equal(
+    result.files[1].content,
+    input.files[1].content.replace("core::encode", "jsonencode"),
+  );
+  assert.equal(result.files[2].content, input.files[2].content);
+  assert.deepEqual(await checkHclPolicy(result.files, input.architecture), {
+    valid: true,
+    resources: { "aws_iam_role.app": 1, "aws_iam_policy.second": 1 },
+  });
+});
+
+for (const [name, declaration] of [
+  ["string", 'variable "trust" { type = string }'],
+  ["map", 'variable "trust" { type = map(string) }'],
+  ["untyped", 'variable "trust" {}'],
+  [
+    "wrong shape",
+    'variable "trust" { type = list(object({ Version = string })) }',
+  ],
+  ["dynamic type", 'variable "trust" { type = any }'],
+  [
+    "duplicate declaration",
+    'variable "trust" { type = object({ Version = string }) }\nvariable "trust" { type = object({ Version = string }) }',
+  ],
+]) {
+  test(`should leave encode(var.trust) unchanged for ${name} declaration`, async () => {
+    // Arrange
+    const target = normalizeHclJsonEncoding;
+    const input = fixture(
+      `${declaration}\nresource "aws_iam_role" "app" { assume_role_policy = encode(var.trust) }`,
+    );
+
+    // Act
+    const result = await target(input.files, input.architecture);
+
+    // Assert
+    assert.deepEqual(result, { files: input.files, corrections: [] });
+  });
+}
+
+for (const [name, extra] of [
+  ["description", "description = local.trust"],
+  ["nested traversal", "description = local.trust.Version"],
+  ["template", 'description = "${local.trust}"'],
+  ["alias", "locals { alias = local.trust }"],
+  ["output", 'output "trust" { value = local.trust }'],
+  [
+    "wrong JSON shape",
+    'resource "aws_ecs_task_definition" "second" { container_definitions = local.trust }',
+  ],
+]) {
+  test(`should not normalize a local with indirect or incompatible ${name} use`, async () => {
+    // Arrange
+    const target = normalizeHclJsonEncoding;
+    const input = fixture(
+      `locals { trust = encode({ Version = "2012-10-17" }) }\nresource "aws_iam_role" "app" { assume_role_policy = local.trust ${extra.startsWith("description") ? extra : ""} }\n${extra.startsWith("description") ? "" : extra}`,
+    );
+    if (name === "wrong JSON shape")
+      input.architecture.resources.push({
+        type: "aws_ecs_task_definition",
+        name: "second",
+        quantity: 1,
+        purpose: "Test",
+        dependsOn: [],
+      });
+
+    // Act
+    const result = await target(input.files, input.architecture);
+
+    // Assert
+    assert.deepEqual(result, { files: input.files, corrections: [] });
+  });
+}
+
+test("should leave an unused encoded local unchanged", async () => {
+  // Arrange
+  const target = normalizeHclJsonEncoding;
+  const input = fixture(
+    'locals { trust = encode({}) }\nresource "aws_iam_role" "app" { assume_role_policy = "{}" }',
+  );
+
+  // Act
+  const result = await target(input.files, input.architecture);
+
+  // Assert
+  assert.deepEqual(result, { files: input.files, corrections: [] });
+});
+
+test("should leave a duplicate local definition unchanged", async () => {
+  // Arrange
+  const target = normalizeHclJsonEncoding;
+  const input = fixture(
+    'locals { trust = encode({}) }\nlocals { trust = encode({}) }\nresource "aws_iam_role" "app" { assume_role_policy = local.trust }',
+  );
+
+  // Act
+  const result = await target(input.files, input.architecture);
+
+  // Assert
+  assert.deepEqual(result, { files: input.files, corrections: [] });
+});
+
+test("should not normalize a conditional if either branch is unstructured", async () => {
+  // Arrange
+  const target = normalizeHclJsonEncoding;
+  const input = fixture(
+    'resource "aws_iam_role" "app" { assume_role_policy = var.flag ? encode({}) : var.policy }',
+  );
+
+  // Act
+  const result = await target(input.files, input.architecture);
+
+  // Assert
+  assert.deepEqual(result, { files: input.files, corrections: [] });
+});
 
 for (const [name, content, type] of [
   [
