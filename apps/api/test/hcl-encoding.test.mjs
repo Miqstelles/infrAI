@@ -154,12 +154,40 @@ for (const [name, expression] of [
     "for expression argument",
     "encode({ for key, value in var.items : key => value })",
   ],
+]) {
+  test(`should normalize ${name} locally without a model retry`, async () => {
+    // Arrange
+    const target = normalizeHclJsonEncoding;
+    const input = fixture(
+      `resource "aws_iam_role" "app" {\n assume_role_policy = ${expression}\n}\n`,
+    );
+
+    // Act
+    const result = await target(input.files, input.architecture);
+
+    // Assert
+    assert.equal(
+      result.files[0].content,
+      input.files[0].content.replace(/(?<![a-z])encode\(/, "jsonencode("),
+    );
+    assert.deepEqual(result.corrections, [
+      {
+        fileIndex: 0,
+        line: 2,
+        functionName: "encode",
+        replacement: "jsonencode",
+      },
+    ]);
+  });
+}
+
+for (const [name, expression] of [
   ["provider namespace", "provider::aws::encode({})"],
   ["different namespace", "custom::encode({})"],
   ["different function", "base64encode({})"],
   ["existing JSON encoder", "jsonencode({})"],
 ]) {
-  test(`should leave ${name} unchanged instead of guessing an encoding`, async () => {
+  test(`should leave ${name} unchanged`, async () => {
     // Arrange
     const target = normalizeHclJsonEncoding;
     const input = fixture(
@@ -456,7 +484,7 @@ for (const [name, declaration] of [
     'variable "trust" { type = object({ Version = string }) }\nvariable "trust" { type = object({ Version = string }) }',
   ],
 ]) {
-  test(`should leave encode(var.trust) unchanged for ${name} declaration`, async () => {
+  test(`should normalize encode(var.trust) for ${name} declaration`, async () => {
     // Arrange
     const target = normalizeHclJsonEncoding;
     const input = fixture(
@@ -467,7 +495,21 @@ for (const [name, declaration] of [
     const result = await target(input.files, input.architecture);
 
     // Assert
-    assert.deepEqual(result, { files: input.files, corrections: [] });
+    assert.equal(
+      result.files[0].content,
+      input.files[0].content.replace(
+        "encode(var.trust)",
+        "jsonencode(var.trust)",
+      ),
+    );
+    assert.deepEqual(result.corrections, [
+      {
+        fileIndex: 0,
+        line: declaration.split("\n").length + 1,
+        functionName: "encode",
+        replacement: "jsonencode",
+      },
+    ]);
   });
 }
 
@@ -482,7 +524,7 @@ for (const [name, extra] of [
     'resource "aws_ecs_task_definition" "second" { container_definitions = local.trust }',
   ],
 ]) {
-  test(`should not normalize a local with indirect or incompatible ${name} use`, async () => {
+  test(`should normalize a local regardless of ${name} use`, async () => {
     // Arrange
     const target = normalizeHclJsonEncoding;
     const input = fixture(
@@ -501,11 +543,22 @@ for (const [name, extra] of [
     const result = await target(input.files, input.architecture);
 
     // Assert
-    assert.deepEqual(result, { files: input.files, corrections: [] });
+    assert.equal(
+      result.files[0].content,
+      input.files[0].content.replace("trust = encode(", "trust = jsonencode("),
+    );
+    assert.deepEqual(result.corrections, [
+      {
+        fileIndex: 0,
+        line: 1,
+        functionName: "encode",
+        replacement: "jsonencode",
+      },
+    ]);
   });
 }
 
-test("should leave an unused encoded local unchanged", async () => {
+test("should normalize an unused encoded local", async () => {
   // Arrange
   const target = normalizeHclJsonEncoding;
   const input = fixture(
@@ -516,10 +569,21 @@ test("should leave an unused encoded local unchanged", async () => {
   const result = await target(input.files, input.architecture);
 
   // Assert
-  assert.deepEqual(result, { files: input.files, corrections: [] });
+  assert.equal(
+    result.files[0].content,
+    input.files[0].content.replace("encode(", "jsonencode("),
+  );
+  assert.deepEqual(result.corrections, [
+    {
+      fileIndex: 0,
+      line: 1,
+      functionName: "encode",
+      replacement: "jsonencode",
+    },
+  ]);
 });
 
-test("should leave a duplicate local definition unchanged", async () => {
+test("should normalize duplicate local definitions but leave Terraform to reject duplicates", async () => {
   // Arrange
   const target = normalizeHclJsonEncoding;
   const input = fixture(
@@ -530,10 +594,27 @@ test("should leave a duplicate local definition unchanged", async () => {
   const result = await target(input.files, input.architecture);
 
   // Assert
-  assert.deepEqual(result, { files: input.files, corrections: [] });
+  assert.equal(
+    result.files[0].content,
+    input.files[0].content.replaceAll("encode(", "jsonencode("),
+  );
+  assert.deepEqual(result.corrections, [
+    {
+      fileIndex: 0,
+      line: 1,
+      functionName: "encode",
+      replacement: "jsonencode",
+    },
+    {
+      fileIndex: 0,
+      line: 2,
+      functionName: "encode",
+      replacement: "jsonencode",
+    },
+  ]);
 });
 
-test("should not normalize a conditional if either branch is unstructured", async () => {
+test("should normalize a conditional even if another branch is unstructured", async () => {
   // Arrange
   const target = normalizeHclJsonEncoding;
   const input = fixture(
@@ -544,7 +625,18 @@ test("should not normalize a conditional if either branch is unstructured", asyn
   const result = await target(input.files, input.architecture);
 
   // Assert
-  assert.deepEqual(result, { files: input.files, corrections: [] });
+  assert.equal(
+    result.files[0].content,
+    input.files[0].content.replace("encode(", "jsonencode("),
+  );
+  assert.deepEqual(result.corrections, [
+    {
+      fileIndex: 0,
+      line: 1,
+      functionName: "encode",
+      replacement: "jsonencode",
+    },
+  ]);
 });
 
 for (const [name, content, type] of [
@@ -586,7 +678,7 @@ for (const [name, content, type] of [
     "aws_ecs_task_definition",
   ],
 ]) {
-  test(`should not normalize ${name}`, async () => {
+  test(`should normalize ${name} without relaxing policy`, async () => {
     // Arrange
     const target = normalizeHclJsonEncoding;
     const input = fixture(content, type);
@@ -595,7 +687,25 @@ for (const [name, content, type] of [
     const result = await target(input.files, input.architecture);
 
     // Assert
-    assert.deepEqual(result, { files: input.files, corrections: [] });
+    assert.equal(
+      result.files[0].content,
+      input.files[0].content.replace("encode(", "jsonencode("),
+    );
+    assert.deepEqual(result.corrections, [
+      {
+        fileIndex: 0,
+        line: content.includes("\n") ? 2 : 1,
+        functionName: "encode",
+        replacement: "jsonencode",
+      },
+    ]);
+    if (
+      name === "unapproved resource name" ||
+      name === "unapproved resource type" ||
+      name === "data source"
+    ) {
+      await assert.rejects(checkHclPolicy(result.files, input.architecture));
+    }
   });
 }
 

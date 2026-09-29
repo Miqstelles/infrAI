@@ -6,7 +6,7 @@ import { PROVIDER_HCL } from "../dist/terraform/dynamic-files.js";
 import { TerraformGenerator } from "../dist/terraform/terraform.generator.js";
 import { functionArguments } from "./fixtures/hcl-function-examples.mjs";
 
-// GIVEN: Approved AWS resources and model output with unambiguous JSON encoding typos.
+// GIVEN: Approved AWS resources and model output with JSON encoding typos in known and generic contexts.
 const architecture = {
   provider: "aws",
   resources: [
@@ -104,6 +104,11 @@ resource "aws_ecs_task_definition" "app" {
 }
 `,
   },
+  {
+    path: "infra/terraform/outputs.tf",
+    content:
+      'output "generic_json" { value = encode({ sample = true }) }\noutput "alias_json" { value = core::encode(["a"]) }\n',
+  },
 ];
 const validator = new DynamicValidator();
 let attempts = 0;
@@ -181,6 +186,13 @@ assert.equal(result.validation.warningCount, 0);
 assert.deepEqual(result.validation.automaticCorrections, [
   { fileIndex: 4, line: 2, functionName: "encode", replacement: "jsonencode" },
   { fileIndex: 5, line: 17, functionName: "encode", replacement: "jsonencode" },
+  { fileIndex: 6, line: 1, functionName: "encode", replacement: "jsonencode" },
+  {
+    fileIndex: 6,
+    line: 2,
+    functionName: "core::encode",
+    replacement: "jsonencode",
+  },
 ]);
 assert.match(
   result.files.find((f) => f.path.endsWith("iam.tf")).content,
@@ -190,8 +202,15 @@ assert.match(
   result.files.find((f) => f.path.endsWith("ecs-task.tf")).content,
   /container_definitions\s*=\s*jsonencode\(/,
 );
+assert.match(
+  result.files.find((f) => f.path.endsWith("outputs.tf")).content,
+  /generic_json"\s*\{\s*value\s*=\s*jsonencode\(/,
+);
 assert.doesNotMatch(
-  result.files.map((file) => file.content).join("\n"),
+  result.files
+    .filter((file) => file.path.endsWith(".tf"))
+    .map((file) => file.content)
+    .join("\n"),
   /\bencode\s*\(/,
 );
 assert.equal(

@@ -177,7 +177,7 @@ for (const [description, content, code] of [
   });
 }
 
-test("should send an encode-specific repair for ambiguous contexts without guessing a format", async (t) => {
+test("should repair encode in locals without a second model call", async (t) => {
   // Arrange: locals have no provider attribute to establish JSON intent.
   const requests = [];
   const valid = [
@@ -198,7 +198,8 @@ test("should send an encode-specific repair for ambiguous contexts without guess
               ...valid,
               {
                 path: "infra/terraform/locals.tf",
-                content: `locals { document = ${requests.length === 1 ? "encode" : "jsonencode"}({ sample = "private-value-must-not-leak" }) }`,
+                content:
+                  'locals { document = encode({ sample = "private-value-must-not-leak" }) }',
               },
             ],
           }),
@@ -232,16 +233,17 @@ test("should send an encode-specific repair for ambiguous contexts without guess
   );
 
   // Assert
-  assert.equal(result.validation.attempts, 2);
-  assert.equal(mockProvider.complete.mock.callCount(), 2);
-  assert.equal(mockValidate.mock.callCount(), 2);
+  assert.equal(result.validation.attempts, 1);
+  assert.equal(mockProvider.complete.mock.callCount(), 1);
+  assert.equal(mockValidate.mock.callCount(), 1);
   assert.match(requests[0][0].content, /encode NÃO existe em Terraform/);
-  assert.match(requests[1][3].content, /encode NÃO existe em Terraform/);
-  assert.match(requests[1][3].content, /jsonencode\(\{\.\.\.\}\)/);
-  assert.doesNotMatch(requests[1][3].content, /private-value-must-not-leak/);
   assert.match(
     result.files.find((file) => file.path.endsWith("locals.tf")).content,
     /document = jsonencode\(/,
+  );
+  assert.match(
+    result.files.find((file) => file.path.endsWith("README.md")).content,
+    /encode.*jsonencode/,
   );
 });
 

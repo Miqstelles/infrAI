@@ -213,9 +213,10 @@ function usageKey(fileIndex: number, node: Node) {
 }
 
 /**
- * Repair only unambiguous JSON encoding typos, never evaluate HCL. Callers must
- * run this inside the policy subprocess and check the complete result afterwards.
- * `encode` remains forbidden everywhere in checkHclPolicy.
+ * Treat the model's nonexistent encode(...) as a JSON encoding request. This
+ * prototype-wide assumption is intentionally permissive; the generated HCL
+ * still passes the complete policy and Terraform validation afterwards.
+ * Only parsed function identifiers are changed, never strings or comments.
  */
 export async function normalizeHclJsonEncoding(
   files: ArtifactFile[],
@@ -413,6 +414,33 @@ export async function normalizeHclJsonEncoding(
           fileIndex: definition.fileIndex,
           identifier: definition.encoder,
         });
+      }
+    }
+
+    // The contextual pass above catches certain JSON documents with proof of
+    // shape. For the prototype, repair every other exact encode call as well
+    // so an otherwise useful artifact does not need a paid model retry.
+    const plannedKeys = new Set(
+      plannedEdits.map(({ fileIndex, identifier }) =>
+        usageKey(fileIndex, identifier),
+      ),
+    );
+    for (const [fileIndex, tree] of trees.entries()) {
+      const stack = [tree.rootNode];
+      while (stack.length) {
+        const node = stack.pop()!;
+        if (node.type === "function_call") {
+          const identifier = child(node, "identifier");
+          if (
+            identifier &&
+            ["encode", "core::encode"].includes(identifier.text) &&
+            !plannedKeys.has(usageKey(fileIndex, identifier))
+          ) {
+            plannedEdits.push({ fileIndex, identifier });
+            plannedKeys.add(usageKey(fileIndex, identifier));
+          }
+        }
+        stack.push(...children(node));
       }
     }
 
