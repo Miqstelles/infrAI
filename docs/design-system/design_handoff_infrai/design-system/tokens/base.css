@@ -1,0 +1,6 @@
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--bg-app);color:var(--text-primary);font-family:var(--font-body);font-size:var(--text-base);line-height:var(--leading-normal);-webkit-font-smoothing:antialiased}
+a{color:var(--text-link);text-decoration:none}a:hover{color:var(--brand-press);text-decoration:underline}
+h1,h2,h3,h4{font-family:var(--font-display);letter-spacing:var(--tracking-heading);line-height:var(--leading-tight);margin:0}
+code,pre{font-family:var(--font-mono)}
+::selection{background:var(--terra-100)}

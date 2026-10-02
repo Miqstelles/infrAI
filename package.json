@@ -14,6 +14,7 @@
     "dev": "pnpm --parallel --filter @infrai/web --filter @infrai/api dev",
     "dev:web": "pnpm --filter @infrai/web dev",
     "dev:api": "pnpm --filter @infrai/api dev",
+    "demo": "node scripts/demo/run.mjs",
     "build": "pnpm db:generate && pnpm --filter @infrai/web build && pnpm --filter @infrai/api build",
     "build:web": "pnpm db:generate && pnpm --filter @infrai/web build",
     "build:api": "pnpm db:generate && pnpm --filter @infrai/api build",

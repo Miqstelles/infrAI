@@ -1,0 +1,30 @@
+.rich {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.rich ul,
+.rich ol {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rich code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--sunken);
+  font-size: 0.9em;
+}
+
+.rich strong {
+  font-weight: 600;
+}
+
+.heading {
+  font-weight: 600;
+}

@@ -1,0 +1,17 @@
+<!-- @dsCard group="Components" viewport="700x200" name="Navegação" -->
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><link rel="stylesheet" href="../../styles.css">
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js"></script>
+<script src="../../ds-loader.js"></script></head>
+<body style="background:var(--surface-card);padding:24px"><div id="root"></div>
+<script type="text/babel">
+const DS=window.DS;
+const {Tabs,Stepper}=DS;
+function App(){const [t,setT]=React.useState('arq');const [p,setP]=React.useState('m');return <div style={{display:'flex',flexDirection:'column',gap:28}}>
+<Stepper steps={['Ponto de partida','Produto','Requisitos','Revisão']} current={2}/>
+<Tabs value={t} onChange={setT} items={[{id:'arq',label:'Arquitetura'},{id:'custo',label:'Custos'},{id:'tf',label:'Terraform',count:6}]}/>
+<Tabs variant="pill" value={p} onChange={setP} items={[{id:'m',label:'Mensal'},{id:'a',label:'Anual'}]}/>
+</div>;}
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script></body></html>

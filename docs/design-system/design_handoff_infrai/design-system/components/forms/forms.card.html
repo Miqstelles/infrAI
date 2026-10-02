@@ -1,0 +1,26 @@
+<!-- @dsCard group="Components" viewport="700x440" name="Formulários" -->
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><link rel="stylesheet" href="../../styles.css">
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js"></script>
+<script src="../../ds-loader.js"></script></head>
+<body style="background:var(--surface-card);padding:24px"><div id="root"></div>
+<script type="text/babel">
+const DS=window.DS;
+const {Input,Select,Checkbox,Radio,Switch}=DS;
+function App(){const [r,setR]=React.useState('ideia');return <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:20}}>
+<div style={{display:'flex',flexDirection:'column',gap:14}}>
+<Input label="Nome do projeto" placeholder="ex.: loja-online"/>
+<Input label="Repositório" icon="github" mono defaultValue="enzo/loja-online"/>
+<Input label="Branch" icon="git-branch" mono defaultValue="develop" error="Branch não encontrada"/>
+<Select label="Público estimado" options={['Até 1 mil usuários/mês','1 mil a 10 mil','10 mil a 100 mil']}/>
+</div>
+<div style={{display:'flex',flexDirection:'column',gap:12}}>
+<Radio card checked={r==='ideia'} onChange={()=>setR('ideia')} label="Tenho uma ideia" description="Gerar um novo projeto com Better-T-Stack"/>
+<Radio card checked={r==='codigo'} onChange={()=>setR('codigo')} label="Já tenho código" description="Analisar um repositório existente"/>
+<Checkbox label="Banco de dados relacional" description="PostgreSQL ou MySQL" defaultChecked/>
+<Checkbox label="Armazenamento de arquivos"/>
+<Switch label="Abrir pull request automaticamente" defaultChecked/>
+</div></div>;}
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script></body></html>

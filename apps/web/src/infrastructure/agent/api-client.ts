@@ -12,9 +12,10 @@ export async function apiRequest<T>(
   if (!data.session) throw new Error("Entre na sua conta para continuar.");
   const timeout =
     timeoutMs === null ? undefined : AbortSignal.timeout(timeoutMs);
-  const response = await fetch(
-    `${(process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001").replace(/\/$/, "")}/v1${path}`,
-    {
+  const url = `${apiBaseUrl()}/v1${path}`;
+  let response: Response;
+  try {
+    response = await fetch(url, {
       ...init,
       cache: "no-store",
       signal: timeout
@@ -27,23 +28,75 @@ export async function apiRequest<T>(
         ...init.headers,
         Authorization: `Bearer ${data.session.access_token}`,
       },
-    },
-  );
+    });
+  } catch (cause) {
+    if (init.signal?.aborted) throw cause;
+    if (cause instanceof DOMException && cause.name === "TimeoutError")
+      throw new ApiError(
+        "A API do infrAI demorou demais para responder. Tente de novo em instantes.",
+        0,
+      );
+    throw new ApiError(
+      "Não conseguimos falar com a API do infrAI. Confira a conexão e se a API está no ar.",
+      0,
+    );
+  }
   const body = await response.json().catch(() => null);
   if (!response.ok)
-    throw new Error(
+    throw new ApiError(
       typeof body?.message === "string"
         ? body.message
-        : `A API respondeu com status ${response.status}.`,
+        : Array.isArray(body?.message)
+          ? body.message.join(" ")
+          : `A API respondeu com status ${response.status}.`,
+      response.status,
+      typeof body?.code === "string" ? body.code : undefined,
     );
   return body as T;
 }
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
+export function apiBaseUrl(): string {
+  return (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001").replace(
+    /\/$/,
+    "",
+  );
+}
+
+export function errorMessage(cause: unknown, fallback: string): string {
+  return cause instanceof Error && cause.message ? cause.message : fallback;
+}
+
+export type TerraformResource = {
+  type: string;
+  name: string;
+  quantity: number;
+  purpose: string;
+  dependsOn: string[];
+};
+
+export type ProjectSummary = {
+  id: string;
+  name: string;
+  description: string;
+  origin: "GREENFIELD" | "EXISTING_CODEBASE" | (string & {});
+  updatedAt?: string;
+};
 
 export type ProjectDetail = {
   id: string;
   name: string;
   description: string;
-  origin: string;
+  origin: "GREENFIELD" | "EXISTING_CODEBASE" | (string & {});
   demandProfiles: Array<{
     productType: string;
     estimatedUsers: number;
@@ -65,22 +118,29 @@ export type ProjectDetail = {
         estimatedMonthlyCost: string | null;
         architectureSpec?: {
           provider: "aws";
-          services: Array<{
+          services?: Array<{
             slug: string;
             quantity: number;
             justification: string;
           }>;
+          resources?: TerraformResource[];
         } | null;
         items: Array<{
           id: string;
           justification: string;
           estimatedMonthlyCost: string;
           configuration: unknown;
+          quantity?: string | number;
           cloudService: {
             name: string;
+            slug?: string;
             category: string;
             provider: { name: string; slug: string };
           };
+          appliedPrice?: {
+            billingUnit?: string;
+            region?: string;
+          } | null;
         }>;
       }>;
     }>;
@@ -108,13 +168,7 @@ export type AgentSession = {
         quantity: number;
         justification: string;
       }>;
-      resources?: Array<{
-        type: string;
-        name: string;
-        quantity: number;
-        purpose: string;
-        dependsOn: string[];
-      }>;
+      resources?: TerraformResource[];
     };
     quote: null | {
       currency: string;
@@ -139,7 +193,7 @@ export type AgentSession = {
     id: string;
     userMessage: string;
     answer: string | null;
-    status: string;
+    status: "PROCESSING" | "COMPLETED" | "FAILED" | (string & {});
     stopReason: string | null;
     inputTokens: number;
     outputTokens: number;

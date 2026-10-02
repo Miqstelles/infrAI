@@ -1,0 +1,21 @@
+<!-- @dsCard group="Components" viewport="700x470" name="Exibição" -->
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><link rel="stylesheet" href="../../styles.css">
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js"></script>
+<script src="../../ds-loader.js"></script></head>
+<body style="background:var(--surface-card);padding:24px"><div id="root"></div>
+<script type="text/babel">
+const DS=window.DS;
+const {Card,Badge,Tag,CodeBlock,IconButton}=DS;
+const tf='# Banco de dados gerenciado\nresource "aws_db_instance" "main" {\n  engine         = "postgres"\n  instance_class = "db.t4g.micro"\n}';
+ReactDOM.createRoot(document.getElementById('root')).render(<div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+<div style={{display:'flex',flexDirection:'column',gap:14}}>
+<Card title="Banco de dados" subtitle="Amazon RDS · db.t4g.micro" actions={<Badge tone="brand">Recomendado</Badge>}>
+<div style={{fontFamily:'var(--font-display)',fontSize:24,fontWeight:600}}>US$ 14,60<span style={{fontSize:13,color:'var(--text-muted)',fontFamily:'var(--font-body)',fontWeight:400}}> /mês</span></div></Card>
+<div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Badge>Rascunho</Badge><Badge tone="success" dot>Validado</Badge><Badge tone="warning">Estimativa</Badge><Badge tone="danger" dot>Falhou</Badge><Badge tone="info">Beta</Badge><Badge tone="dark">AWS</Badge></div>
+<div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Tag icon="layers">Next.js</Tag><Tag selected>PostgreSQL</Tag><Tag onRemove={()=>{}}>Redis</Tag></div>
+</div>
+<CodeBlock filename="infra/database.tf" code={tf}/>
+</div>);
+</script></body></html>

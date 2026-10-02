@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/lucide-static@0.460.0/font/lucide.css">
+<style>
+html,body{margin:0;height:100%}
+body{font-family:'IBM Plex Sans',sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#AC4430;text-decoration:none}a:hover{color:#8B3526}
+[data-theme]{--bg:#F7F3F0;--bg-soft:#FCFAF8;--side:#F2EDEA;--card:#FFFFFF;--sunken:#EFE9E5;--hover:#E7E0DC;--line:#E2D9D4;--line-soft:#EFE9E5;--line-strong:#CBBFB9;--ink:#2A1D1A;--ink-2:#4A3F3B;--ink-3:#665A54;--ink-4:#857770;--ink-5:#A89A93;--brand:#C8553D;--brand-ink:#AC4430;--brand-soft:#FBF1EE;--brand-soft-line:#EDBDAF;--brand-soft-ink:#8B3526;--avatar:#F6DFD8;--avatar-ink:#8B3526;--success:#2F8A5B;--success-bg:#EAF5EF;--success-ink:#1F6442;--warn-bg:#FBF3E4;--warn-ink:#855712;--danger-bg:#FBECEC;--danger-ink:#8A1F2A;--btn-dark:#2A1D1A;--btn-dark-ink:#FFFFFF;--panel:#C8553D;--panel-cloud:#D46A52;--panel-ink:#8B3526;--panel-sub:#FBE3DC;--shadow:rgba(42,29,26,.08);--ring:rgba(200,85,61,.18);--overlay:rgba(34,23,21,.45);--grid:#E2D9D4;--code-bg:#221715;--code-line:#3D2E2A;--code-fg:#F3E9E4;--code-comment:#8F7F78;--code-key:#E57A62;--code-str:#E3B26A}
+[data-theme="dark"]{--bg:#1A1210;--bg-soft:#1E1513;--side:#160F0D;--card:#251B18;--sunken:#2E2320;--hover:#342825;--line:#3A2D29;--line-soft:#2E2320;--line-strong:#54443F;--ink:#F3ECE8;--ink-2:#DCD1CC;--ink-3:#B3A59F;--ink-4:#94857E;--ink-5:#75665F;--brand:#C8553D;--brand-ink:#E57A62;--brand-soft:#3A211B;--brand-soft-line:#6A2E22;--brand-soft-ink:#F0A592;--avatar:#3A211B;--avatar-ink:#F0A592;--success:#4CC48A;--success-bg:#15291F;--success-ink:#7FD1A6;--warn-bg:#2E2414;--warn-ink:#E3B26A;--danger-bg:#331A1C;--danger-ink:#F0959C;--btn-dark:#F3ECE8;--btn-dark-ink:#1A1210;--panel:#8B3526;--panel-cloud:#97402F;--panel-ink:#8B3526;--panel-sub:#F3CFC4;--shadow:rgba(0,0,0,.35);--ring:rgba(229,122,98,.22);--overlay:rgba(0,0,0,.6);--grid:#2E2320;--code-bg:#120C0B;--code-line:#2E2320}
+[data-theme] input::placeholder,[data-theme] textarea::placeholder{color:var(--ink-5)}
+[data-theme] input,[data-theme] textarea,[data-theme] button{font-family:inherit}
+</style>
+</helmet>
+<svg width="0" height="0" style="position:absolute"><symbol id="cloud" viewBox="0 0 64 64"><circle cx="22" cy="32" r="12" fill="currentColor"></circle><circle cx="37" cy="25" r="15" fill="currentColor"></circle><rect x="6" y="32" width="52" height="18" rx="9" fill="currentColor"></rect><rect x="4" y="33" width="56" height="3.5" fill="var(--cut, #fff)"></rect><rect x="4" y="41" width="56" height="3.5" fill="var(--cut, #fff)"></rect></symbol></svg>
+<div data-theme="{{ theme }}" style="width:100%;height:{{ rootH }};background:var(--bg);color:var(--ink);font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex">
+
+<sc-if value="{{ isLogin }}" hint-placeholder-val="{{ true }}">
+  <div data-screen-label="Login" style="flex:1;display:flex;min-width:0">
+    <div style="width:44%;max-width:620px;flex:none;background:var(--panel);padding:48px 56px;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;position:relative">
+      <svg width="520" height="520" style="position:absolute;right:-140px;top:-70px;color:var(--panel-cloud);--cut:var(--panel)"><use href="#cloud"></use></svg>
+      <div style="position:relative;display:flex;align-items:center;gap:8px"><svg width="30" height="30" style="color:#fff;--cut:var(--panel)"><use href="#cloud"></use></svg><span style="font:600 21px 'Sora';letter-spacing:-0.035em;color:#fff">infr<span style="color:var(--panel-sub)">AI</span></span></div>
+      <div style="position:relative;display:flex;flex-direction:column;gap:28px">
+        <h2 style="margin:0;font:600 38px/1.15 'Sora';letter-spacing:-0.03em;color:#fff;text-wrap:pretty">Três passos até a sua infraestrutura.</h2>
+        <div style="display:flex;flex-direction:column;gap:18px">
+          <div style="display:flex;gap:14px;align-items:flex-start"><span style="width:30px;height:30px;flex:none;border-radius:50%;background:#fff;color:var(--panel-ink);display:flex;align-items:center;justify-content:center;font:600 14px 'Sora'">1</span><div style="display:flex;flex-direction:column;gap:2px;color:#fff"><span style="font-size:16px;font-weight:600">Conte sobre o produto</span><span style="font-size:14px;color:var(--panel-sub)">Uma ideia em texto ou um repositório do GitHub.</span></div></div>
+          <div style="display:flex;gap:14px;align-items:flex-start"><span style="width:30px;height:30px;flex:none;border-radius:50%;background:#fff;color:var(--panel-ink);display:flex;align-items:center;justify-content:center;font:600 14px 'Sora'">2</span><div style="display:flex;flex-direction:column;gap:2px;color:#fff"><span style="font-size:16px;font-weight:600">Revise a proposta</span><span style="font-size:14px;color:var(--panel-sub)">Arquitetura, recursos e custo mensal estimado.</span></div></div>
+          <div style="display:flex;gap:14px;align-items:flex-start"><span style="width:30px;height:30px;flex:none;border-radius:50%;background:#fff;color:var(--panel-ink);display:flex;align-items:center;justify-content:center;font:600 14px 'Sora'">3</span><div style="display:flex;flex-direction:column;gap:2px;color:#fff"><span style="font-size:16px;font-weight:600">Aprove e receba o Terraform</span><span style="font-size:14px;color:var(--panel-sub)">Validado, pronto para baixar ou abrir pull request.</span></div></div>
+        </div>
+      </div>
+    </div>
+    <div style="flex:1;display:flex;flex-direction:column;padding:32px 48px;background:var(--card);min-width:0;min-height:0;overflow:auto">
+      <div style="display:flex;justify-content:flex-end;align-items:center;gap:16px">
+        <span style="font-size:14px;color:var(--ink-3)">{{ switchQ }} <a onClick="{{ toggleAuth }}" style="font-weight:600;cursor:pointer;color:var(--brand-ink)">{{ switchLink }}</a></span>
+        <button type="button" onClick="{{ toggleTheme }}" title="Alternar tema" style="width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink-3);display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:16px"><i class="{{ themeIcon }}"></i></button>
+      </div>
+      <div style="flex:1;display:flex;align-items:center;justify-content:center;padding:16px 0">
+        <div style="width:100%;max-width:420px;display:flex;flex-direction:column;gap:18px">
+          <div style="display:flex;flex-direction:column;gap:6px"><h1 style="margin:0;font:600 32px 'Sora';letter-spacing:-0.025em">{{ authTitle }}</h1><span style="font-size:15px;color:var(--ink-3)">{{ authSub }}</span></div>
+          <button type="button" onClick="{{ enter }}" style="height:46px;border-radius:10px;border:none;background:var(--btn-dark);color:var(--btn-dark-ink);display:flex;align-items:center;justify-content:center;gap:10px;font-size:15px;font-weight:600;cursor:pointer"><i class="icon-github" style="font-size:18px"></i>{{ ghLabel }}</button>
+          <div style="display:flex;align-items:center;gap:12px;font-size:12px;color:var(--ink-4)"><span style="flex:1;height:1px;background:var(--line)"></span>ou preencha<span style="flex:1;height:1px;background:var(--line)"></span></div>
+          <sc-if value="{{ isSignup }}" hint-placeholder-val="{{ true }}">
+            <label style="display:flex;flex-direction:column;gap:6px"><span style="font-size:13px;font-weight:600">Nome</span><input placeholder="Seu nome" style="height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font-size:15px;background:var(--card);color:var(--ink);outline:none"></label>
+          </sc-if>
+          <label style="display:flex;flex-direction:column;gap:6px"><span style="font-size:13px;font-weight:600">E-mail</span><input placeholder="voce@email.com" style="height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font-size:15px;background:var(--card);color:var(--ink);outline:none"></label>
+          <label style="display:flex;flex-direction:column;gap:6px"><span style="display:flex;justify-content:space-between;font-size:13px;font-weight:600">Senha<sc-if value="{{ isLoginTab }}"><a style="font-weight:500;color:var(--brand-ink);cursor:pointer">Esqueci a senha</a></sc-if></span><input type="password" placeholder="Mínimo de 8 caracteres" style="height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font-size:15px;background:var(--card);color:var(--ink);outline:none"></label>
+          <sc-if value="{{ isSignup }}" hint-placeholder-val="{{ true }}">
+            <div style="display:flex;gap:10px;align-items:flex-start;font-size:14px;color:var(--ink-2)"><span style="width:18px;height:18px;flex:none;margin-top:1px;border-radius:5px;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px"><i class="icon-check"></i></span><span>Li e aceito os <a style="color:var(--brand-ink)">Termos de uso</a> e a <a style="color:var(--brand-ink)">Política de privacidade</a></span></div>
+          </sc-if>
+          <button type="button" onClick="{{ enter }}" style="height:48px;border-radius:10px;border:none;background:var(--brand);color:#fff;font-size:15px;font-weight:600;cursor:pointer">{{ submitLabel }}</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</sc-if>
+
+<sc-if value="{{ isHome }}" hint-placeholder-val="{{ false }}">
+  <div data-screen-label="Inicial" style="flex:1;display:flex;min-width:0">
+    <aside style="width:264px;flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:16px 12px;gap:20px">
+      <div style="display:flex;align-items:center;gap:8px;padding:4px 8px"><svg width="26" height="26" style="color:var(--brand);--cut:var(--side)"><use href="#cloud"></use></svg><span style="font:600 19px 'Sora';letter-spacing:-0.035em">infr<span style="color:var(--brand-ink)">AI</span></span></div>
+      <button type="button" onClick="{{ goHome }}" style="height:40px;border-radius:10px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:0 12px;font-size:14px;font-weight:600;color:var(--ink);cursor:pointer"><i class="icon-square-pen" style="color:var(--brand-ink);font-size:16px"></i>Nova recomendação</button>
+      <div style="display:flex;flex-direction:column;gap:2px">
+        <span style="font:500 11px 'IBM Plex Mono';letter-spacing:0.08em;text-transform:uppercase;color:var(--ink-4);padding:0 10px 6px">Recentes</span>
+        <sc-for list="{{ recents }}" as="r" hint-placeholder-count="4">
+          <button type="button" onClick="{{ r.open }}" style="height:36px;display:flex;align-items:center;padding:0 10px;border-radius:8px;border:none;background:transparent;font-size:14px;color:var(--ink-2);cursor:pointer;text-align:left" style-hover="background:var(--hover)">{{ r.name }}</button>
+        </sc-for>
+      </div>
+      <div style="margin-top:auto;display:flex;align-items:center;gap:10px;padding:10px 8px 0;border-top:1px solid var(--line)">
+        <span style="width:32px;height:32px;border-radius:50%;background:var(--avatar);color:var(--avatar-ink);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600">ER</span>
+        <div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:600;white-space:nowrap">Enzo Rodrigues</div><div style="font-size:12px;color:var(--ink-4)">Plano gratuito</div></div>
+        <button type="button" onClick="{{ toggleTheme }}" title="Alternar tema" style="width:32px;height:32px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink-3);display:flex;align-items:center;justify-content:center;cursor:pointer"><i class="{{ themeIcon }}"></i></button>
+        <button type="button" onClick="{{ logout }}" title="Sair" style="width:32px;height:32px;border-radius:8px;border:none;background:transparent;color:var(--ink-4);display:flex;align-items:center;justify-content:center;cursor:pointer"><i class="icon-log-out"></i></button>
+      </div>
+    </aside>
+    <main style="flex:1;display:flex;flex-direction:column;min-width:0;background:var(--bg-soft)">
+      <sc-if value="{{ homeIdle }}" hint-placeholder-val="{{ true }}">
+        <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 48px 80px;gap:28px;overflow:auto;min-height:0">
+          <div style="display:flex;align-items:center;gap:16px"><svg width="44" height="44" style="color:var(--brand);--cut:var(--bg-soft)"><use href="#cloud"></use></svg><h1 style="margin:0;font:600 40px 'Sora';letter-spacing:-0.03em">Boa tarde, Enzo</h1></div>
+          <div style="width:100%;max-width:720px;background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:0 10px 28px var(--shadow);padding:16px 16px 14px;display:flex;flex-direction:column;gap:14px">
+            <textarea rows="3" value="{{ homeText }}" onChange="{{ onHomeText }}" onKeyDown="{{ onHomeKey }}" placeholder="Descreva o que você quer colocar no ar…" style="border:none;outline:none;resize:none;background:transparent;color:var(--ink);font-size:17px;line-height:1.5;padding:4px"></textarea>
+            <div style="display:flex;align-items:center;justify-content:space-between">
+              <div style="display:flex;gap:6px"><span style="width:36px;height:36px;border-radius:10px;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;color:var(--ink-3)"><i class="icon-paperclip"></i></span><button type="button" onClick="{{ goCode }}" style="height:36px;border-radius:10px;border:1px solid var(--line);background:transparent;display:flex;align-items:center;gap:8px;padding:0 12px;font-size:13px;font-weight:500;color:var(--ink-2);cursor:pointer"><i class="icon-github"></i>Conectar repositório</button></div>
+              <button type="button" onClick="{{ sendHome }}" style="width:38px;height:38px;border-radius:50%;border:none;background:{{ sendBg }};color:{{ sendFg }};display:flex;align-items:center;justify-content:center;cursor:pointer"><i class="icon-arrow-up" style="font-size:18px"></i></button>
+            </div>
+          </div>
+          <div style="width:100%;max-width:720px;display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
+            
+            <button type="button" onClick="{{ goCode }}" style="height:40px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);display:flex;align-items:center;gap:8px;padding:0 16px;font-size:14px;font-weight:500;cursor:pointer" style-hover="border-color:var(--brand)"><i class="icon-folder-git-2" style="color:var(--brand-ink)"></i>Já tenho o código</button>
+            <button type="button" onClick="{{ openFirst }}" style="height:40px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink-3);display:flex;align-items:center;gap:8px;padding:0 16px;font-size:14px;font-weight:500;cursor:pointer"><i class="icon-history"></i>Retomar loja-online</button>
+          </div>
+          <span style="font-size:13px;color:var(--ink-4)">Nada é provisionado sem a sua aprovação.</span>
+        </div>
+      </sc-if>
+      <sc-if value="{{ homeSent }}" hint-placeholder-val="{{ false }}">
+        <div style="height:60px;flex:none;display:flex;align-items:center;padding:0 28px;border-bottom:1px solid var(--line-soft)"><span style="font-size:15px;font-weight:600">Nova recomendação</span></div>
+        <div style="flex:1;display:flex;flex-direction:column;align-items:center;padding:40px 32px;gap:28px;overflow:auto">
+          <div style="width:100%;max-width:760px;display:flex;justify-content:flex-end"><div style="max-width:520px;background:var(--sunken);border-radius:18px 18px 4px 18px;padding:14px 18px;font-size:15px;line-height:1.55">{{ sentText }}</div></div>
+          <div style="width:100%;max-width:760px;display:flex;gap:14px">
+            <svg width="30" height="30" style="flex:none;color:var(--brand);--cut:var(--bg-soft)"><use href="#cloud"></use></svg>
+            <div style="flex:1;display:flex;flex-direction:column;gap:16px;padding-top:4px">
+              <p style="margin:0;font-size:15px;line-height:1.6">Boa ideia. Quer que eu escolha a stack ou prefere definir você mesmo?</p>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px">
+                <button type="button" onClick="{{ decideAi }}" style="text-align:left;cursor:pointer;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;display:flex;gap:14px;align-items:flex-start" style-hover="border-color:var(--brand);background:var(--brand-soft)">
+                  <span style="width:20px;height:20px;flex:none;margin-top:2px;border-radius:50%;border:1.5px solid var(--line-strong);background:var(--card);box-sizing:border-box"></span>
+                  <span style="display:flex;flex-direction:column;gap:4px"><span style="font-size:16px;font-weight:600;display:flex;gap:8px;align-items:center"><i class="icon-sparkles" style="color:var(--brand-ink)"></i>Deixar a IA decidir</span><span style="font-size:14px;color:var(--ink-3);line-height:1.5">Escolho tudo com base na descrição e explico cada escolha na proposta.</span></span>
+                </button>
+                <button type="button" onClick="{{ goIdea }}" style="text-align:left;cursor:pointer;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;display:flex;gap:14px;align-items:flex-start" style-hover="border-color:var(--brand);background:var(--brand-soft)">
+                  <span style="width:20px;height:20px;flex:none;margin-top:2px;border-radius:50%;border:1.5px solid var(--line-strong);background:var(--card);box-sizing:border-box"></span>
+                  <span style="display:flex;flex-direction:column;gap:4px"><span style="font-size:16px;font-weight:600;display:flex;gap:8px;align-items:center"><i class="icon-sliders-horizontal" style="color:var(--brand-ink)"></i>Escolher minha stack</span><span style="font-size:14px;color:var(--ink-3);line-height:1.5">Você define cada camada. Pode deixar alguma para a IA.</span></span>
+                </button>
+              </div>
+              <span style="font-size:13px;color:var(--ink-4)">Já tem código? <a onClick="{{ goCode }}" style="color:var(--brand-ink);font-weight:600;cursor:pointer">Importar repositório do GitHub</a></span>
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:center;padding:0 32px 28px">
+          <div style="width:100%;max-width:760px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:12px 12px 12px 18px;display:flex;align-items:center;gap:12px"><input value="{{ homeText }}" onChange="{{ onHomeText }}" onKeyDown="{{ onHomeKey }}" placeholder="Responda “decida por mim” ou “quero escolher”" style="flex:1;border:none;outline:none;background:transparent;color:var(--ink);font-size:15px"><button type="button" onClick="{{ sendHome }}" style="width:36px;height:36px;border-radius:50%;border:none;background:{{ sendBg }};color:{{ sendFg }};display:flex;align-items:center;justify-content:center;cursor:pointer"><i class="icon-arrow-up"></i></button></div>
+        </div>
+      </sc-if>
+    </main>
+  </div>
+</sc-if>
+
+<sc-if value="{{ isIdea }}" hint-placeholder-val="{{ false }}">
+  <div data-screen-label="Tenho uma ideia" style="flex:1;display:flex;flex-direction:column;min-width:0">
+    <div style="height:68px;flex:none;display:flex;align-items:center;gap:40px;padding:0 32px;border-bottom:1px solid var(--line);background:var(--bg-soft)">
+      <button type="button" onClick="{{ goHome }}" style="border:none;background:transparent;display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--ink);padding:0"><svg width="26" height="26" style="color:var(--brand);--cut:var(--bg-soft)"><use href="#cloud"></use></svg><span style="font:600 19px 'Sora';letter-spacing:-0.035em">infr<span style="color:var(--brand-ink)">AI</span></span></button>
+      <div style="flex:1;display:flex;align-items:center;gap:10px;max-width:760px">
+        <sc-for list="{{ ideaSteps }}" as="s" hint-placeholder-count="4">
+          <div style="display:flex;align-items:center;gap:10px;flex:{{ s.flex }}">
+            <span style="width:24px;height:24px;flex:none;border-radius:50%;background:{{ s.bg }};color:{{ s.fg }};border:{{ s.bd }};box-sizing:border-box;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600"><sc-if value="{{ s.done }}"><i class="icon-check"></i></sc-if><sc-if value="{{ s.notDone }}">{{ s.n }}</sc-if></span>
+            <span style="font-size:13px;font-weight:{{ s.fw }};color:{{ s.lc }};white-space:nowrap">{{ s.label }}</span>
+            <sc-if value="{{ s.hasLine }}"><span style="flex:1;height:1px;background:{{ s.lineBg }}"></span></sc-if>
+          </div>
+        </sc-for>
+      </div>
+      <div style="margin-left:auto;display:flex;align-items:center;gap:12px">
+        <button type="button" onClick="{{ toggleTheme }}" title="Alternar tema" style="width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink-3);display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:16px"><i class="{{ themeIcon }}"></i></button>
+        <button type="button" onClick="{{ goHome }}" style="border:none;background:transparent;font-size:14px;color:var(--ink-3);display:flex;gap:6px;align-items:center;cursor:pointer"><i class="icon-x"></i>Sair</button>
+      </div>
+    </div>
+    <sc-if value="{{ isStackPhase }}" hint-placeholder-val="{{ true }}">
+      <div style="flex:1;overflow:auto;display:flex;flex-direction:column;align-items:center;padding:36px 32px 28px;gap:22px">
+        <div style="width:100%;max-width:1080px;display:flex;flex-direction:column;gap:6px"><h1 style="margin:0;font:600 30px 'Sora';letter-spacing:-0.025em">Como definir a stack?</h1><span style="font-size:15px;color:var(--ink-3)">{{ ideaDesc }}</span></div>
+        <div style="width:100%;max-width:1080px;display:grid;grid-template-columns:1fr 1fr;gap:14px">
+          <button type="button" onClick="{{ setModeAi }}" style="text-align:left;cursor:pointer;color:var(--ink);background:{{ modeAi.bg }};border:{{ modeAi.bd }};border-radius:16px;padding:20px;display:flex;gap:14px;align-items:flex-start">
+            <span style="width:20px;height:20px;flex:none;margin-top:2px;border-radius:50%;border:{{ modeAi.ring }};background:var(--card);box-sizing:border-box;display:flex;align-items:center;justify-content:center"><sc-if value="{{ modeAi.on }}"><span style="width:9px;height:9px;border-radius:50%;background:var(--brand)"></span></sc-if></span>
+            <span style="display:flex;flex-direction:column;gap:4px"><span style="font-size:16px;font-weight:600;display:flex;gap:8px;align-items:center"><i class="icon-sparkles" style="color:var(--brand-ink)"></i>Deixar a IA decidir</span><span style="font-size:14px;color:var(--ink-3);line-height:1.5">Escolho tudo com base na descrição e explico cada escolha na proposta.</span></span>
+          </button>
+          <button type="button" onClick="{{ setModeCustom }}" style="text-align:left;cursor:pointer;color:var(--ink);background:{{ modeCustom.bg }};border:{{ modeCustom.bd }};border-radius:16px;padding:20px;display:flex;gap:14px;align-items:flex-start">
+            <span style="width:20px;height:20px;flex:none;margin-top:2px;border-radius:50%;border:{{ modeCustom.ring }};background:var(--card);box-sizing:border-box;display:flex;align-items:center;justify-content:center"><sc-if value="{{ modeCustom.on }}"><span style="width:9px;height:9px;border-radius:50%;background:var(--brand)"></span></sc-if></span>
+            <span style="display:flex;flex-direction:column;gap:4px"><span style="font-size:16px;font-weight:600;display:flex;gap:8px;align-items:center"><i class="icon-sliders-horizontal" style="color:var(--brand-ink)"></i>Escolher minha stack</span><span style="font-size:14px;color:var(--ink-3);line-height:1.5">Você define cada camada. Pode deixar alguma para a IA.</span></span>
+          </button>
+        </div>
+        <sc-if value="{{ isCustom }}" hint-placeholder-val="{{ true }}">
+          <div style="width:100%;max-width:1080px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px">
+            <sc-for list="{{ cats }}" as="cat" hint-placeholder-count="6">
+              <div style="background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px">
+                <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:14px;font-weight:600;display:flex;gap:8px;align-items:center"><i class="{{ cat.icon }}" style="color:var(--brand-ink)"></i>{{ cat.label }}</span><span style="font-size:12px;color:var(--ink-4)">{{ cat.value }}</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px">
+                  <sc-for list="{{ cat.opts }}" as="o" hint-placeholder-count="4">
+                    <button type="button" onClick="{{ o.pick }}" style="height:30px;display:inline-flex;align-items:center;gap:5px;padding:0 11px;border-radius:7px;cursor:pointer;font-size:13px;background:{{ o.bg }};border:{{ o.bd }};color:{{ o.fg }};font-weight:{{ o.fw }}"><sc-if value="{{ o.isAi }}"><i class="icon-sparkles" style="font-size:12px"></i></sc-if>{{ o.label }}</button>
+                  </sc-for>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+        <sc-if value="{{ isAiMode }}" hint-placeholder-val="{{ false }}">
+          <div style="width:100%;max-width:1080px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:14px">
+            <span style="font-size:15px;font-weight:600;display:flex;gap:8px;align-items:center"><i class="icon-sparkles" style="color:var(--brand-ink)"></i>A IA vai definir todas as camadas</span>
+            <span style="font-size:14px;line-height:1.55;color:var(--ink-3)">Frontend, backend, runtime, banco de dados, ORM e autenticação serão escolhidos a partir da descrição. As escolhas aparecem na proposta e podem ser alteradas antes da aprovação.</span>
+          </div>
+        </sc-if>
+      </div>
+      <div style="height:76px;flex:none;border-top:1px solid var(--line);background:var(--bg-soft);display:flex;align-items:center;justify-content:center;padding:0 32px"><div style="width:100%;max-width:1080px;display:flex;justify-content:space-between;align-items:center"><button type="button" onClick="{{ goHome }}" style="height:42px;border:none;background:transparent;display:flex;align-items:center;gap:8px;padding:0 14px;font-size:14px;font-weight:600;color:var(--ink-2);cursor:pointer"><i class="icon-arrow-left"></i>Voltar</button><button type="button" onClick="{{ startAnalysis }}" style="height:42px;border-radius:10px;border:none;background:var(--brand);color:#fff;display:flex;align-items:center;gap:8px;padding:0 18px;font-size:14px;font-weight:600;cursor:pointer">Continuar para análise<i class="icon-arrow-right"></i></button></div></div>
+    </sc-if>
+    <sc-if value="{{ isAnalysisPhase }}" hint-placeholder-val="{{ false }}">
+      <div style="flex:1;display:flex;align-items:center;justify-content:center;padding:32px">
+        <div style="width:100%;max-width:640px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:36px;display:flex;flex-direction:column;gap:22px">
+          <div style="display:flex;align-items:center;gap:14px"><svg width="44" height="44" style="color:var(--brand);--cut:var(--card)"><use href="#cloud"></use></svg><div style="display:flex;flex-direction:column;gap:4px"><h1 style="margin:0;font:600 24px 'Sora';letter-spacing:-0.02em">Analisando seu projeto</h1><span style="font-size:14px;color:var(--ink-3)">Leva menos de um minuto.</span></div></div>
+          <div style="height:6px;border-radius:3px;background:var(--sunken)"><div style="width:{{ analysisPct }};height:6px;border-radius:3px;background:var(--brand);transition:width 400ms"></div></div>
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <sc-for list="{{ analysisList }}" as="a" hint-placeholder-count="4">
+              <span style="display:flex;gap:10px;align-items:center;font-size:15px;color:{{ a.fg }};font-weight:{{ a.fw }}"><i class="{{ a.icon }}" style="color:{{ a.ic }};font-size:18px"></i>{{ a.label }}</span>
+            </sc-for>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:1px solid var(--line-soft)">
+            <sc-for list="{{ stackSummary }}" as="t" hint-placeholder-count="6"><span style="height:28px;display:inline-flex;align-items:center;padding:0 10px;border-radius:7px;border:1px solid var(--line);font-size:13px;font-weight:500;margin-top:12px">{{ t }}</span></sc-for>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+  </div>
+</sc-if>
+
+<sc-if value="{{ isCode }}" hint-placeholder-val="{{ false }}">
+  <div data-screen-label="Já tenho o código" style="flex:1;display:flex;flex-direction:column;min-width:0">
+    <div style="height:68px;flex:none;display:flex;align-items:center;gap:16px;padding:0 32px;border-bottom:1px solid var(--line);background:var(--bg-soft)">
+      <button type="button" onClick="{{ goHome }}" style="border:none;background:transparent;display:flex;align-items:center;cursor:pointer;padding:0"><svg width="26" height="26" style="color:var(--brand);--cut:var(--bg-soft)"><use href="#cloud"></use></svg></button>
+      <sc-if value="{{ isIndexing }}"><span style="font:500 15px 'IBM Plex Mono'">{{ repo }}</span><span style="height:26px;border:1px solid var(--line);border-radius:7px;display:flex;align-items:center;gap:6px;padding:0 8px;font:500 12px 'IBM Plex Mono';background:var(--card)"><i class="icon-git-branch"></i>main</span></sc-if>
+      <sc-if value="{{ isPick }}"><span style="font-size:15px;font-weight:600">Importar repositório</span></sc-if>
+      <div style="margin-left:auto;display:flex;align-items:center;gap:12px">
+        <button type="button" onClick="{{ toggleTheme }}" title="Alternar tema" style="width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink-3);display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:16px"><i class="{{ themeIcon }}"></i></button>
+        <button type="button" onClick="{{ goHome }}" style="border:none;background:transparent;font-size:14px;color:var(--ink-3);cursor:pointer">Cancelar</button>
+      </div>
+    </div>
+    <sc-if value="{{ isPick }}" hint-placeholder-val="{{ true }}">
+      <div style="flex:1;display:flex;justify-content:center;padding:48px 32px;overflow:auto">
+        <div style="width:100%;max-width:720px;display:flex;flex-direction:column;gap:20px">
+          <div style="display:flex;flex-direction:column;gap:6px"><h1 style="margin:0;font:600 30px 'Sora';letter-spacing:-0.025em">Escolha o repositório</h1><span style="font-size:15px;color:var(--ink-3)">Vou indexar toda a codebase e seguir direto para a proposta de infraestrutura.</span></div>
+          <div style="background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line-soft)"><span style="font-size:13px;display:flex;gap:8px;align-items:center;color:var(--ink-2)"><i class="icon-github"></i>Conectado como <b>enzo-rodrigues</b></span><span style="font-size:13px;color:var(--brand-ink);font-weight:600">Gerenciar acesso</span></div>
+            <div style="padding:12px 16px"><div style="height:38px;border:1px solid var(--line);border-radius:9px;display:flex;align-items:center;gap:8px;padding:0 12px;font-size:14px;color:var(--ink-5)"><i class="icon-search"></i><input placeholder="Buscar repositório" style="flex:1;border:none;outline:none;background:transparent;color:var(--ink);font-size:14px"></div></div>
+            <sc-for list="{{ repos }}" as="r" hint-placeholder-count="3">
+              <button type="button" onClick="{{ r.pick }}" style="width:100%;border:none;border-top:1px solid var(--line-soft);display:flex;align-items:center;gap:12px;padding:13px 16px;background:{{ r.bg }};color:var(--ink);cursor:pointer;text-align:left">
+                <span style="width:18px;height:18px;flex:none;border-radius:50%;border:{{ r.ring }};background:var(--card);box-sizing:border-box;display:flex;align-items:center;justify-content:center"><sc-if value="{{ r.sel }}"><span style="width:8px;height:8px;border-radius:50%;background:var(--brand)"></span></sc-if></span>
+                <span style="flex:1;font:500 14px 'IBM Plex Mono'">{{ r.name }}</span><span style="font-size:12px;color:var(--ink-3)">{{ r.meta }}</span>
+              </button>
+            </sc-for>
+            <div style="display:flex;align-items:center;gap:12px;padding:12px 16px;border-top:1px solid var(--line-soft);background:var(--bg-soft)"><span style="font-size:13px;color:var(--ink-3)">Branch</span><span style="height:34px;border:1px solid var(--line);background:var(--card);border-radius:8px;display:flex;align-items:center;gap:8px;padding:0 10px;font:500 13px 'IBM Plex Mono'"><i class="icon-git-branch" style="color:var(--ink-4)"></i>main<i class="icon-chevron-down" style="color:var(--ink-4)"></i></span><button type="button" onClick="{{ startIndex }}" style="margin-left:auto;height:40px;border-radius:10px;border:none;background:var(--brand);color:#fff;display:flex;align-items:center;gap:8px;padding:0 16px;font-size:14px;font-weight:600;cursor:pointer">Indexar repositório<i class="icon-arrow-right"></i></button></div>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+    <sc-if value="{{ isIndexing }}" hint-placeholder-val="{{ false }}">
+      <div style="flex:1;display:flex;gap:24px;padding:28px 32px;min-height:0">
+        <div style="width:360px;flex:none;background:var(--card);border:1px solid var(--line);border-radius:16px;display:flex;flex-direction:column;overflow:hidden">
+          <div style="padding:14px 18px;border-bottom:1px solid var(--line-soft);display:flex;justify-content:space-between"><span style="font-size:14px;font-weight:600">Arquivos</span><span style="font:500 12px 'IBM Plex Mono';color:var(--ink-4)">{{ filesRead }} / 1.284</span></div>
+          <div style="padding:10px;display:flex;flex-direction:column;font:400 13px/1 'IBM Plex Mono'">
+            <sc-for list="{{ files }}" as="f" hint-placeholder-count="10">
+              <span style="height:30px;display:flex;align-items:center;gap:8px;padding:0 8px 0 {{ f.pad }};border-radius:6px;background:{{ f.bg }};color:{{ f.fg }}"><i class="{{ f.icon }}"></i>{{ f.n }}<i class="{{ f.st }}" style="margin-left:auto;color:{{ f.stc }}"></i></span>
+            </sc-for>
+          </div>
+        </div>
+        <div style="flex:1;display:flex;flex-direction:column;gap:20px;min-width:0">
+          <div style="background:var(--card);border:1px solid var(--line);border-radius:16px;padding:28px;display:flex;flex-direction:column;gap:16px">
+            <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px"><div style="display:flex;flex-direction:column;gap:6px"><h1 style="margin:0;font:600 28px 'Sora';letter-spacing:-0.025em">{{ indexTitle }}</h1><span style="font-size:15px;color:var(--ink-3)">{{ indexSub }}</span></div><span style="font:600 36px 'Sora';letter-spacing:-0.03em;color:var(--brand-ink)">{{ progressPct }}</span></div>
+            <div style="height:8px;border-radius:4px;background:var(--sunken)"><div style="width:{{ progressPct }};height:8px;border-radius:4px;background:var(--brand)"></div></div>
+            <div style="display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line-soft);padding-top:16px">
+              <sc-for list="{{ idxSteps }}" as="s" hint-placeholder-count="4"><div style="display:flex;gap:10px;align-items:center;font-size:14px;color:{{ s.fg }};font-weight:{{ s.fw }}"><i class="{{ s.icon }}" style="color:{{ s.ic }};font-size:18px"></i>{{ s.label }}</div></sc-for>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;flex:1;min-height:0">
+            <div style="background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:14px"><span style="font:600 16px 'Sora';letter-spacing:-0.015em">Stack detectada</span>
+              <sc-if value="{{ showStack }}"><div style="display:flex;flex-wrap:wrap;gap:6px"><span style="height:30px;display:inline-flex;align-items:center;padding:0 11px;border-radius:7px;border:1px solid var(--line);font-size:13px;font-weight:500">Next.js 15</span><span style="height:30px;display:inline-flex;align-items:center;padding:0 11px;border-radius:7px;border:1px solid var(--line);font-size:13px;font-weight:500">Hono</span><span style="height:30px;display:inline-flex;align-items:center;padding:0 11px;border-radius:7px;border:1px solid var(--line);font-size:13px;font-weight:500">Prisma</span><span style="height:30px;display:inline-flex;align-items:center;padding:0 11px;border-radius:7px;border:1px solid var(--line);font-size:13px;font-weight:500">PostgreSQL</span><span style="height:30px;display:inline-flex;align-items:center;padding:0 11px;border-radius:7px;border:1px solid var(--line);font-size:13px;font-weight:500">Redis</span><span style="height:30px;display:inline-flex;align-items:center;padding:0 11px;border-radius:7px;border:1px solid var(--line);font-size:13px;font-weight:500">Turborepo</span></div></sc-if>
+              <sc-if value="{{ noStack }}"><span style="font-size:14px;color:var(--ink-4)">Lendo package.json e arquivos de configuração…</span></sc-if>
+            </div>
+            <div style="background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:12px"><span style="font:600 16px 'Sora';letter-spacing:-0.015em">Sinais para a infra</span>
+              <sc-if value="{{ showSignals }}">
+                <span style="font-size:14px;line-height:1.5;display:flex;gap:10px"><i class="icon-webhook" style="color:var(--brand-ink);margin-top:3px"></i>Webhook de pagamento em apps/api: precisa de endpoint público estável.</span>
+                <span style="font-size:14px;line-height:1.5;display:flex;gap:10px"><i class="icon-image" style="color:var(--brand-ink);margin-top:3px"></i>Upload de imagens de produto: armazenamento de objetos.</span>
+                <span style="font-size:14px;line-height:1.5;display:flex;gap:10px"><i class="icon-clock" style="color:var(--brand-ink);margin-top:3px"></i>Fila de e-mails com Redis: worker separado.</span>
+              </sc-if>
+              <sc-if value="{{ noSignals }}"><span style="font-size:14px;color:var(--ink-4)">Procurando dependências externas, filas e uploads…</span></sc-if>
+            </div>
+          </div>
+          <sc-if value="{{ indexDone }}"><div style="display:flex;justify-content:flex-end"><button type="button" onClick="{{ goApproveCode }}" style="height:44px;border-radius:10px;border:none;background:var(--brand);color:#fff;display:flex;align-items:center;gap:8px;padding:0 18px;font-size:14px;font-weight:600;cursor:pointer">Ver proposta de infra<i class="icon-arrow-right"></i></button></div></sc-if>
+        </div>
+      </div>
+    </sc-if>
+  </div>
+</sc-if>
+
+<sc-if value="{{ isApprove }}" hint-placeholder-val="{{ false }}">
+  <div data-screen-label="Aprovar infra" style="flex:1;display:flex;min-width:0">
+    <div style="width:clamp(300px,34vw,440px);flex:none;background:var(--bg-soft);border-right:1px solid var(--line);display:flex;flex-direction:column">
+      <div style="height:60px;flex:none;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line-soft)">
+        <button type="button" onClick="{{ goHome }}" title="Início" style="width:32px;height:32px;border-radius:8px;border:none;background:transparent;color:var(--ink-3);display:flex;align-items:center;justify-content:center;cursor:pointer"><i class="icon-arrow-left"></i></button>
+        <svg width="24" height="24" style="color:var(--brand);--cut:var(--bg-soft)"><use href="#cloud"></use></svg>
+        <span style="font:500 15px 'IBM Plex Mono'">{{ project }}</span>
+        <button type="button" onClick="{{ toggleTheme }}" title="Alternar tema" style="margin-left:auto;width:32px;height:32px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink-3);display:flex;align-items:center;justify-content:center;cursor:pointer"><i class="{{ themeIcon }}"></i></button>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:18px;padding:20px;overflow:auto">
+        <sc-for list="{{ msgs }}" as="m" hint-placeholder-count="1">
+          <sc-if value="{{ m.isUser }}"><div style="display:flex;justify-content:flex-end"><div style="max-width:320px;background:var(--sunken);border-radius:16px 16px 4px 16px;padding:12px 14px;font-size:14px;line-height:1.5">{{ m.text }}</div></div></sc-if>
+          <sc-if value="{{ m.isAi }}"><div style="display:flex;gap:12px"><svg width="26" height="26" style="flex:none;color:var(--brand);--cut:var(--bg-soft)"><use href="#cloud"></use></svg><div style="flex:1;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.6"><span>{{ m.text }}</span><sc-if value="{{ m.hasText2 }}"><span style="font-weight:600">{{ m.text2 }}</span></sc-if>
+            <sc-if value="{{ m.hasDiff }}"><div style="background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px;font:400 13px 'IBM Plex Mono'"><sc-for list="{{ m.diff }}" as="d"><span style="display:flex;justify-content:space-between;gap:12px;color:{{ d.fg }};background:{{ d.bg }};border-radius:5px;padding:4px 8px"><span>{{ d.sign }} {{ d.label }}</span><span>{{ d.cost }}</span></span></sc-for></div></sc-if>
+            <sc-if value="{{ m.hasNote }}"><span style="font-size:13px;color:var(--ink-3)">{{ m.note }}</span></sc-if></div></div></sc-if>
+        </sc-for>
+        <sc-if value="{{ pending }}"><div style="display:flex;gap:12px;align-items:center"><svg width="26" height="26" style="flex:none;color:var(--brand);--cut:var(--bg-soft)"><use href="#cloud"></use></svg><span style="font-size:14px;color:var(--ink-4)">Ajustando a proposta…</span></div></sc-if>
+      </div>
+      <div style="padding:14px 16px 18px;display:flex;flex-direction:column;gap:10px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><sc-for list="{{ sugg }}" as="s" hint-placeholder-count="3"><button type="button" onClick="{{ s.run }}" style="height:28px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:12px;font-weight:500;cursor:pointer" style-hover="border-color:var(--brand)"><i class="icon-sparkles" style="color:var(--brand-ink);font-size:11px"></i>{{ s.label }}</button></sc-for></div>
+        <div style="background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 10px 10px 14px;display:flex;align-items:center;gap:10px"><input value="{{ draft }}" onChange="{{ onDraft }}" onKeyDown="{{ onDraftKey }}" placeholder="Pedir mudança à IA…" style="flex:1;border:none;outline:none;background:transparent;color:var(--ink);font-size:14px"><button type="button" onClick="{{ sendDraft }}" style="width:32px;height:32px;border-radius:50%;border:none;background:{{ draftBg }};color:{{ draftFg }};display:flex;align-items:center;justify-content:center;cursor:pointer"><i class="icon-arrow-up"></i></button></div>
+      </div>
+    </div>
+    <div style="flex:1;display:flex;flex-direction:column;min-width:0">
+      <div style="height:60px;flex:none;display:flex;align-items:flex-end;gap:24px;padding:0 28px;border-bottom:1px solid var(--line);background:var(--bg-soft)">
+        <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="3"><button type="button" onClick="{{ t.pick }}" style="border:none;background:transparent;padding:0 0 16px;margin-bottom:-1px;border-bottom:{{ t.bd }};font-size:14px;font-weight:{{ t.fw }};color:{{ t.fg }};cursor:pointer;display:flex;gap:6px;align-items:center">{{ t.label }}<sc-if value="{{ t.hasCount }}"><span style="font-size:11px;font-weight:600;background:var(--sunken);border-radius:999px;padding:2px 6px">{{ t.count }}</span></sc-if></button></sc-for>
+        <span style="margin-left:auto;margin-bottom:16px;font-size:12px;font-weight:600;background:{{ statusBg }};color:{{ statusFg }};border-radius:999px;padding:3px 9px;white-space:nowrap">{{ statusLabel }}</span>
+      </div>
+      <sc-if value="{{ tabDiagram }}" hint-placeholder-val="{{ true }}">
+        <div style="flex:1;position:relative;background-image:radial-gradient(var(--grid) 1px,transparent 1px);background-size:20px 20px;overflow:auto;display:flex">
+          <div style="position:relative;width:880px;height:540px;flex:none;margin:auto">
+            <div style="position:absolute;left:430px;top:80px;width:440px;height:{{ vpcH }};border:1.5px dashed var(--line-strong);border-radius:16px"><span style="position:absolute;left:14px;top:-11px;background:var(--bg);padding:0 6px;font:500 12px 'IBM Plex Mono';color:var(--ink-4)">VPC · sa-east-1</span></div>
+            <div style="position:absolute;left:200px;top:259px;width:40px;height:2px;background:var(--line-strong)"></div>
+            <div style="position:absolute;left:410px;top:259px;width:40px;height:2px;background:var(--line-strong)"></div>
+            <div style="position:absolute;left:620px;top:259px;width:25px;height:2px;background:var(--line-strong)"></div>
+            <div style="position:absolute;left:644px;top:146px;width:2px;height:182px;background:var(--line-strong)"></div>
+            <div style="position:absolute;left:645px;top:146px;width:25px;height:2px;background:var(--line-strong)"></div>
+            <div style="position:absolute;left:645px;top:326px;width:25px;height:2px;background:var(--line-strong)"></div>
+            <div style="position:absolute;left:324px;top:296px;width:2px;height:151px;background:var(--line-strong)"></div>
+            <div style="position:absolute;left:325px;top:445px;width:125px;height:2px;background:var(--line-strong)"></div>
+            <sc-if value="{{ staging }}"><div style="position:absolute;left:644px;top:328px;width:2px;height:118px;background:var(--line-strong)"></div><div style="position:absolute;left:645px;top:445px;width:25px;height:2px;background:var(--line-strong)"></div>
+              <div style="position:absolute;left:670px;top:410px;width:170px;height:72px;background:var(--card);border:1.5px solid var(--brand);box-shadow:0 0 0 4px var(--ring);border-radius:12px;display:flex;align-items:center;gap:10px;padding:0 12px;box-sizing:border-box"><span style="width:36px;height:36px;border-radius:9px;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-size:18px"><i class="icon-flask-conical"></i></span><div><div style="font-size:13px;font-weight:600;white-space:nowrap">Staging</div><div style="font:500 11px 'IBM Plex Mono';color:var(--ink-4);white-space:nowrap">desliga à noite</div></div><span style="position:absolute;top:-10px;right:10px;font-size:11px;font-weight:600;background:var(--brand);color:#fff;border-radius:999px;padding:2px 8px">novo</span></div></sc-if>
+            <div style="position:absolute;left:30px;top:224px;width:170px;height:72px;background:var(--card);border:1px solid var(--line);border-radius:12px;display:flex;align-items:center;gap:10px;padding:0 12px;box-sizing:border-box"><span style="width:36px;height:36px;border-radius:9px;background:var(--sunken);color:var(--ink-2);display:flex;align-items:center;justify-content:center;font-size:18px"><i class="icon-users"></i></span><div><div style="font-size:13px;font-weight:600;white-space:nowrap">Usuários</div><div style="font:500 11px 'IBM Plex Mono';color:var(--ink-4);white-space:nowrap">web · mobile</div></div></div>
+            <div style="position:absolute;left:240px;top:224px;width:170px;height:72px;background:var(--card);border:1px solid var(--line);border-radius:12px;display:flex;align-items:center;gap:10px;padding:0 12px;box-sizing:border-box"><span style="width:36px;height:36px;border-radius:9px;background:var(--brand-soft);color:var(--brand-ink);display:flex;align-items:center;justify-content:center;font-size:18px"><i class="icon-globe"></i></span><div><div style="font-size:13px;font-weight:600;white-space:nowrap">CloudFront</div><div style="font:500 11px 'IBM Plex Mono';color:var(--ink-4);white-space:nowrap">CDN + Route 53</div></div></div>
+            <div style="position:absolute;left:450px;top:224px;width:170px;height:72px;background:var(--card);border:{{ app.bd }};box-shadow:{{ app.sh }};border-radius:12px;display:flex;align-items:center;gap:10px;padding:0 12px;box-sizing:border-box"><span style="width:36px;height:36px;border-radius:9px;background:{{ app.ib }};color:{{ app.ifg }};display:flex;align-items:center;justify-content:center;font-size:18px"><i class="{{ app.icon }}"></i></span><div><div style="font-size:13px;font-weight:600;white-space:nowrap">{{ app.name }}</div><div style="font:500 11px 'IBM Plex Mono';color:var(--ink-4);white-space:nowrap">{{ app.spec }}</div></div><sc-if value="{{ app.changed }}"><span style="position:absolute;top:-10px;right:10px;font-size:11px;font-weight:600;background:var(--brand);color:#fff;border-radius:999px;padding:2px 8px">alterado</span></sc-if></div>
+            <div style="position:absolute;left:670px;top:110px;width:170px;height:72px;background:var(--card);border:{{ db.bd }};box-shadow:{{ db.sh }};border-radius:12px;display:flex;align-items:center;gap:10px;padding:0 12px;box-sizing:border-box"><span style="width:36px;height:36px;border-radius:9px;background:{{ db.ib }};color:{{ db.ifg }};display:flex;align-items:center;justify-content:center;font-size:18px"><i class="icon-database"></i></span><div><div style="font-size:13px;font-weight:600;white-space:nowrap">RDS PostgreSQL</div><div style="font:500 11px 'IBM Plex Mono';color:var(--ink-4);white-space:nowrap">{{ db.spec }}</div></div><sc-if value="{{ db.changed }}"><span style="position:absolute;top:-10px;right:10px;font-size:11px;font-weight:600;background:var(--brand);color:#fff;border-radius:999px;padding:2px 8px">alterado</span></sc-if></div>
+            <div style="position:absolute;left:670px;top:290px;width:170px;height:72px;background:var(--card);border:1px solid var(--line);border-radius:12px;display:flex;align-items:center;gap:10px;padding:0 12px;box-sizing:border-box"><span style="width:36px;height:36px;border-radius:9px;background:var(--brand-soft);color:var(--brand-ink);display:flex;align-items:center;justify-content:center;font-size:18px"><i class="icon-key-round"></i></span><div><div style="font-size:13px;font-weight:600;white-space:nowrap">Secrets Manager</div><div style="font:500 11px 'IBM Plex Mono';color:var(--ink-4);white-space:nowrap">4 segredos</div></div></div>
+            <div style="position:absolute;left:450px;top:410px;width:170px;height:72px;background:var(--card);border:1px solid var(--line);border-radius:12px;display:flex;align-items:center;gap:10px;padding:0 12px;box-sizing:border-box"><span style="width:36px;height:36px;border-radius:9px;background:var(--brand-soft);color:var(--brand-ink);display:flex;align-items:center;justify-content:center;font-size:18px"><i class="icon-hard-drive"></i></span><div><div style="font-size:13px;font-weight:600;white-space:nowrap">S3</div><div style="font:500 11px 'IBM Plex Mono';color:var(--ink-4);white-space:nowrap">imagens · 50 GB</div></div></div>
+          </div>
+        </div>
+      </sc-if>
+      <sc-if value="{{ tabRes }}" hint-placeholder-val="{{ false }}">
+        <div style="flex:1;overflow:auto;padding:24px 28px">
+          <div style="background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden">
+            <div style="display:grid;grid-template-columns:150px 200px minmax(0,1fr) 90px;gap:12px;padding:12px 20px;background:var(--bg-soft);border-bottom:1px solid var(--line-soft);font:500 11px 'IBM Plex Mono';letter-spacing:0.08em;text-transform:uppercase;color:var(--ink-4)"><span>Recurso</span><span>Serviço</span><span>Configuração</span><span style="text-align:right">US$/mês</span></div>
+            <sc-for list="{{ resources }}" as="r" hint-placeholder-count="7">
+              <div style="display:grid;grid-template-columns:150px 200px minmax(0,1fr) 90px;gap:12px;padding:13px 20px;border-bottom:1px solid var(--line-soft);font-size:14px;align-items:center"><span style="font-weight:600;display:flex;gap:6px;align-items:center">{{ r.name }}<sc-if value="{{ r.hasTag }}"><span style="font-size:10px;font-weight:600;background:var(--brand-soft);color:var(--brand-soft-ink);border-radius:999px;padding:2px 6px">{{ r.tag }}</span></sc-if></span><span>{{ r.svc }}</span><span style="color:var(--ink-3)">{{ r.spec }}</span><span style="text-align:right;font-family:'IBM Plex Mono'">{{ r.costStr }}</span></div>
+            </sc-for>
+          </div>
+        </div>
+      </sc-if>
+      <sc-if value="{{ tabTf }}" hint-placeholder-val="{{ false }}">
+        <div style="flex:1;overflow:auto;padding:24px 28px">
+          <div style="background:var(--code-bg);border-radius:16px;overflow:hidden">
+            <div style="padding:10px 16px;border-bottom:1px solid var(--code-line);display:flex;justify-content:space-between;align-items:center"><span style="font:500 12px 'IBM Plex Mono';color:var(--code-comment);display:flex;gap:8px;align-items:center"><i class="icon-file-code"></i>infra/main.tf</span><span style="font-size:12px;color:var(--code-fg);display:flex;gap:6px;align-items:center"><i class="icon-copy"></i>Copiar</span></div>
+            <div style="padding:16px;font:400 13px/1.7 'IBM Plex Mono';color:var(--code-fg)">
+              <sc-for list="{{ tfLines }}" as="l" hint-placeholder-count="12"><div style="display:flex;gap:16px;white-space:pre"><span style="color:var(--code-comment);min-width:20px;text-align:right">{{ l.n }}</span><span style="color:{{ l.c }}">{{ l.t }}</span></div></sc-for>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+      <div style="min-height:88px;flex:none;border-top:1px solid var(--line);background:var(--card);display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding:14px 28px;box-sizing:border-box">
+        <div style="display:flex;flex-direction:column;gap:2px;flex:none"><span style="font-size:12px;color:var(--ink-3);white-space:nowrap">Custo mensal estimado</span><div style="display:flex;align-items:baseline;gap:10px"><span style="font:600 28px 'Sora';letter-spacing:-0.03em;white-space:nowrap">{{ totalStr }}</span><sc-if value="{{ hasDelta }}"><span style="font-size:13px;font-weight:600;color:{{ deltaColor }};white-space:nowrap">{{ deltaStr }}</span><span style="font-size:13px;color:var(--ink-5);text-decoration:line-through;white-space:nowrap">US$ 47,00</span></sc-if></div></div>
+        <span style="margin-left:auto;min-width:0;font-size:13px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ resCount }}</span>
+        <button type="button" onClick="{{ approve }}" style="height:46px;border-radius:10px;border:none;background:var(--brand);color:#fff;display:flex;align-items:center;gap:8px;padding:0 20px;font-size:15px;font-weight:600;cursor:pointer;flex:none;white-space:nowrap"><i class="icon-check"></i>Aprovar infraestrutura</button>
+      </div>
+    </div>
+  </div>
+  <sc-if value="{{ approved }}" hint-placeholder-val="{{ false }}">
+    <div style="position:absolute;inset:0;background:var(--overlay);display:flex;align-items:center;justify-content:center;z-index:20;padding:24px">
+      <div style="width:100%;max-width:480px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:18px;box-shadow:0 20px 44px rgba(0,0,0,.25);color:var(--ink)">
+        <span style="width:48px;height:48px;border-radius:50%;background:var(--success-bg);color:var(--success-ink);display:flex;align-items:center;justify-content:center;font-size:24px"><i class="icon-circle-check"></i></span>
+        <div style="display:flex;flex-direction:column;gap:6px"><span style="font:600 22px 'Sora';letter-spacing:-0.02em">Infraestrutura aprovada</span><span style="font-size:14px;color:var(--ink-3)">{{ project }} · {{ totalStr }} por mês</span></div>
+        <div style="display:flex;flex-direction:column;gap:10px;padding:14px;background:var(--bg-soft);border:1px solid var(--line-soft);border-radius:12px">
+          <sc-for list="{{ doneChecks }}" as="c" hint-placeholder-count="3"><span style="display:flex;gap:10px;align-items:center;font-size:14px"><i class="icon-check" style="color:var(--success)"></i>{{ c }}</span></sc-for>
+        </div>
+        <sc-if value="{{ hasDoneMsg }}"><span style="font-size:14px;line-height:1.5;color:var(--success-ink);background:var(--success-bg);border-radius:10px;padding:10px 12px">{{ doneMsg }}</span></sc-if>
+        <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+          <button type="button" onClick="{{ doSecondary }}" style="height:42px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 16px;font-size:14px;font-weight:600;cursor:pointer;display:flex;gap:8px;align-items:center"><i class="icon-download"></i>{{ secLabel }}</button>
+          <button type="button" onClick="{{ doPrimary }}" style="height:42px;border-radius:10px;border:none;background:var(--brand);color:#fff;padding:0 16px;font-size:14px;font-weight:600;cursor:pointer;display:flex;gap:8px;align-items:center"><i class="{{ primIcon }}"></i>{{ primLabel }}</button>
+        </div>
+        <button type="button" onClick="{{ goHome }}" style="border:none;background:transparent;color:var(--brand-ink);font-size:14px;font-weight:600;cursor:pointer;align-self:center">Voltar ao início</button>
+      </div>
+    </div>
+  </sc-if>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;light&quot;,&quot;dark&quot;],&quot;default&quot;:&quot;light&quot;,&quot;tsType&quot;:&quot;'light' | 'dark'&quot;},&quot;start&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;login&quot;,&quot;home&quot;,&quot;home-chat&quot;,&quot;idea&quot;,&quot;idea-analysis&quot;,&quot;code&quot;,&quot;code-index&quot;,&quot;approve&quot;,&quot;approve-changed&quot;],&quot;default&quot;:&quot;login&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;embedded&quot;:{&quot;editor&quot;:null,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;},&quot;frozen&quot;:{&quot;editor&quot;:null,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;}}">
+const fmt = n => n.toFixed(2).replace('.', ',');
+const CATS = [
+  { id: 'frontend', label: 'Frontend', icon: 'icon-monitor', opts: ['Next.js', 'TanStack Router', 'React Router', 'Nuxt', 'SvelteKit'], ai: 'Next.js' },
+  { id: 'backend', label: 'Backend', icon: 'icon-server', opts: ['Hono', 'Express', 'Fastify', 'Elysia', 'API do Next'], ai: 'Hono' },
+  { id: 'runtime', label: 'Runtime', icon: 'icon-cpu', opts: ['Node.js', 'Bun', 'Workers'], ai: 'Node.js' },
+  { id: 'db', label: 'Banco de dados', icon: 'icon-database', opts: ['PostgreSQL', 'MySQL', 'SQLite', 'MongoDB'], ai: 'PostgreSQL' },
+  { id: 'orm', label: 'ORM', icon: 'icon-layers', opts: ['Drizzle', 'Prisma'], ai: 'Drizzle' },
+  { id: 'auth', label: 'Autenticação', icon: 'icon-key-round', opts: ['Better Auth', 'Nenhuma'], ai: 'Better Auth' }
+];
+const REPOS = [
+  { name: 'enzo-rodrigues/loja-online', meta: 'TypeScript · há 2 h' },
+  { name: 'enzo-rodrigues/api-agendamentos', meta: 'TypeScript · há 3 dias' },
+  { name: 'miqueias-telles/bot-discord', meta: 'JavaScript · há 2 semanas' }
+];
+const FILES = [
+  { n: 'apps/web', d: 0, folder: 1, at: 6 }, { n: 'next.config.ts', d: 1, at: 12 }, { n: 'app/', d: 1, folder: 1, at: 20 },
+  { n: 'apps/api', d: 0, folder: 1, at: 30 }, { n: 'src/routes/pix-webhook.ts', d: 1, at: 40 }, { n: 'src/jobs/emails.ts', d: 1, at: 50 },
+  { n: 'packages/db', d: 0, folder: 1, at: 60 }, { n: 'prisma/schema.prisma', d: 1, at: 68 }, { n: 'package.json', d: 0, at: 76 },
+  { n: '.env.example', d: 0, at: 84 }, { n: 'turbo.json', d: 0, at: 90 }
+];
+const SUGG = [
+  { key: 'cheaper', label: 'Deixar mais barato', text: 'Dá para deixar mais barato? O tráfego no começo vai ser baixo.' },
+  { key: 'staging', label: 'Adicionar staging', text: 'Quero um ambiente de staging para testar antes de publicar.' },
+  { key: 'backup', label: 'Backup diário do banco', text: 'Adicione backup diário do banco de dados.' }
+];
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.timers = [];
+    this.state = this.buildState(props.start || 'login', props);
+  }
+  componentDidMount() {
+    if (this.props.frozen) return;
+    if (this.state.screen === 'code' && this.state.codePhase === 'index') this.runIndex();
+    if (this.state.screen === 'idea' && this.state.ideaPhase === 'analysis') this.runAnalysis();
+  }
+  componentWillUnmount() { this.clear(); }
+  clear() { this.timers.forEach(t => { clearTimeout(t); clearInterval(t); }); this.timers = []; }
+  later(fn, ms) { this.timers.push(setTimeout(fn, ms)); }
+
+  baseMsgs(project) {
+    return [{ role: 'ai', text: `Proposta pronta para ${project}. Web e API ficam em um serviço gerenciado, o banco PostgreSQL fica dentro da VPC e as imagens no S3 com CDN.`, text2: 'Total estimado: US$ 47,00 por mês. Peça qualquer ajuste antes de aprovar.' }];
+  }
+  buildState(s, props) {
+    const st = { screen: 'login', theme: null, authTab: 'signup', homeText: '', homeSent: false, sentText: '', ideaMode: 'custom',
+      stack: { frontend: 'Next.js', backend: 'Hono', runtime: 'Node.js', db: 'PostgreSQL', orm: 'ai', auth: 'Better Auth' },
+      ideaPhase: 'stack', analysisStep: 0, codePhase: 'pick', repo: REPOS[0].name, progress: 0, origin: 'idea', project: 'loja-online',
+      changes: { cheaper: false, staging: false, backup: false }, msgs: [], draft: '', pending: false, tab: 'diagram', approved: false, doneMsg: '' };
+    if (s === 'home') st.screen = 'home';
+    if (s === 'home-chat') { st.screen = 'home'; st.homeSent = true; st.sentText = 'Quero colocar no ar uma loja virtual de produtos artesanais, com catálogo, carrinho e pagamento via Pix.'; }
+    if (s === 'idea') st.screen = 'idea';
+    if (s === 'idea-analysis') { st.screen = 'idea'; st.ideaPhase = 'analysis'; st.analysisStep = 2; }
+    if (s === 'code') st.screen = 'code';
+    if (s === 'code-index') { st.screen = 'code'; st.codePhase = 'index'; st.progress = props.frozen ? 64 : 0; }
+    if (s === 'approve' || s === 'approve-changed') { st.screen = 'approve'; st.msgs = this.baseMsgs(st.project); }
+    if (s === 'approve-changed') {
+      st.changes = { cheaper: true, staging: false, backup: false };
+      st.msgs = [...st.msgs, { role: 'user', text: 'Dá para baratear o serviço da aplicação? O tráfego no começo vai ser baixo.' }, this.changeMsg('cheaper', { cheaper: false })];
+    }
+    return st;
+  }
+  changeMsg(key, c) {
+    if (key === 'cheaper') return { role: 'ai', text: 'Troquei o App Runner por ECS Fargate com 0,25 vCPU e escala de 1 a 2 tarefas.', diff: [['−', 'App Runner · 1 vCPU', '25,00'], ['+', 'ECS Fargate · 0,25 vCPU', '9,80']], note: 'Economia de US$ 15,20 por mês. Para o tráfego inicial o desempenho é equivalente.' };
+    if (key === 'staging') return { role: 'ai', text: 'Adicionei um ambiente de staging com a mesma arquitetura em tamanho reduzido. Ele desliga fora do horário comercial.', diff: [['+', 'Staging · desliga à noite', fmt(c.cheaper ? 4.9 : 12.5)]], note: 'O Terraform usa uma variável de ambiente para criar os dois.' };
+    return { role: 'ai', text: 'Ativei backup diário do banco com retenção de 30 dias.', diff: [['−', 'RDS · backup 7 dias', '14,60'], ['+', 'RDS · backup 30 dias', '16,90']], note: 'Você consegue restaurar o banco para qualquer ponto dos últimos 30 dias.' };
+  }
+  resources(c) {
+    const r = [];
+    r.push(c.cheaper ? { name: 'Aplicação', svc: 'Amazon ECS Fargate', spec: 'web + api · 0,25 vCPU · 1–2 tarefas', cost: 9.8, tag: 'alterado' } : { name: 'Aplicação', svc: 'AWS App Runner', spec: 'web + api · 1 vCPU · 2 GB', cost: 25 });
+    r.push(c.backup ? { name: 'Banco de dados', svc: 'Amazon RDS PostgreSQL', spec: 'db.t4g.micro · 20 GB · backup 30 dias', cost: 16.9, tag: 'alterado' } : { name: 'Banco de dados', svc: 'Amazon RDS PostgreSQL', spec: 'db.t4g.micro · 20 GB · backup 7 dias', cost: 14.6 });
+    r.push({ name: 'Arquivos e CDN', svc: 'S3 + CloudFront', spec: '50 GB de saída por mês', cost: 4.1 });
+    if (c.staging) r.push({ name: 'Staging', svc: c.cheaper ? 'ECS Fargate + RDS' : 'App Runner + RDS', spec: 'tamanho reduzido · desliga à noite', cost: c.cheaper ? 4.9 : 12.5, tag: 'novo' });
+    r.push({ name: 'Logs', svc: 'CloudWatch Logs', spec: '5 GB por mês', cost: 2 });
+    r.push({ name: 'Segredos', svc: 'Secrets Manager', spec: '4 segredos', cost: 0.8 });
+    r.push({ name: 'DNS', svc: 'Route 53', spec: '1 zona hospedada', cost: 0.5 });
+    r.push({ name: 'Rede', svc: 'VPC', spec: '2 sub-redes privadas', cost: 0 });
+    return r;
+  }
+  tf(project, c) {
+    const L = [
+      `# infrAI · ${project} · gerado em 02/10/2026`, '# Nada é aplicado automaticamente na sua conta.', 'terraform {', '  required_providers {',
+      '    aws = { source = "hashicorp/aws", version = "~> 5.0" }', '  }', '}', '', 'provider "aws" {', '  region = "sa-east-1"', '}', '',
+      'module "app" {', c.cheaper ? '  source = "./modules/ecs_fargate"' : '  source = "./modules/app_runner"', c.cheaper ? '  cpu    = 256' : '  cpu    = 1024', c.cheaper ? '  max    = 2' : '  memory = 2048', '}', '',
+      'resource "aws_db_instance" "main" {', '  engine                  = "postgres"', '  instance_class          = "db.t4g.micro"', `  backup_retention_period = ${c.backup ? 30 : 7}`, '}', '',
+      'resource "aws_s3_bucket" "assets" {', `  bucket = "${project}-assets"`, '}'
+    ];
+    if (c.staging) L.push('', 'module "staging" {', '  source   = "./modules/staging"', '  schedule = "business_hours"', '}');
+    return L.map((t, i) => ({ n: i + 1, t: t || ' ', c: t.startsWith('#') ? 'var(--code-comment)' : /^(resource|module|provider|terraform)/.test(t) ? 'var(--code-key)' : /"/.test(t) ? 'var(--code-str)' : 'var(--code-fg)' }));
+  }
+
+  goHome = () => { this.clear(); this.setState({ screen: 'home', homeSent: false, homeText: '', approved: false }); };
+  goIdea = () => { this.clear(); this.setState({ screen: 'idea', ideaMode: 'custom', ideaPhase: 'stack', analysisStep: 0, project: 'loja-online' }); };
+  decideAi = () => { this.clear(); this.setState({ screen: 'idea', ideaMode: 'ai', ideaPhase: 'analysis', analysisStep: 0, project: 'loja-online' }); if (!this.props.frozen) this.runAnalysis(); };
+  goCode = () => { this.clear(); this.setState({ screen: 'code', codePhase: 'pick', progress: 0 }); };
+  goApprove(origin, project) {
+    this.clear();
+    const p = project || (origin === 'code' ? this.state.repo.split('/')[1] : this.state.project);
+    this.setState({ screen: 'approve', origin, project: p, changes: { cheaper: false, staging: false, backup: false }, msgs: this.baseMsgs(p), tab: 'diagram', approved: false, doneMsg: '', pending: false, draft: '' });
+  }
+  sendHome = () => {
+    const t = this.state.homeText.trim();
+    if (!t) return;
+    if (this.state.homeSent) { if (/c[óo]digo|repo|github/i.test(t)) this.goCode(); else if (/decid|ia escolh|tanto faz/i.test(t)) this.decideAi(); else this.goIdea(); return; }
+    this.setState({ homeSent: true, sentText: t, homeText: '' });
+  };
+  startIndex = () => { this.setState({ codePhase: 'index', progress: 0 }); if (!this.props.frozen) this.runIndex(); };
+  runIndex() {
+    const iv = setInterval(() => {
+      const p = Math.min(100, this.state.progress + 2);
+      this.setState({ progress: p });
+      if (p >= 100) { clearInterval(iv); this.later(() => { if (this.state.screen === 'code') this.goApprove('code'); }, 1600); }
+    }, 110);
+    this.timers.push(iv);
+  }
+  startAnalysis = () => { this.setState({ ideaPhase: 'analysis', analysisStep: 0 }); if (!this.props.frozen) this.runAnalysis(); };
+  runAnalysis() {
+    const iv = setInterval(() => {
+      const n = this.state.analysisStep + 1;
+      this.setState({ analysisStep: n });
+      if (n >= 4) { clearInterval(iv); this.later(() => { if (this.state.screen === 'idea') this.goApprove('idea'); }, 700); }
+    }, 850);
+    this.timers.push(iv);
+  }
+  send(text) {
+    text = (text || '').trim();
+    if (!text || this.state.pending) return;
+    const l = text.toLowerCase();
+    let key = null;
+    if (/barat|custo|econom|caro|menos|reduz/.test(l)) key = 'cheaper';
+    else if (/staging|homolog|teste/.test(l)) key = 'staging';
+    else if (/backup|snapshot|restaur/.test(l)) key = 'backup';
+    this.setState(s => ({ msgs: [...s.msgs, { role: 'user', text }], draft: '', pending: true }));
+    this.later(() => {
+      this.setState(s => {
+        if (key && !s.changes[key]) return { pending: false, msgs: [...s.msgs, this.changeMsg(key, s.changes)], changes: { ...s.changes, [key]: true } };
+        const msg = key ? { role: 'ai', text: 'Essa mudança já está aplicada na proposta atual.' } : { role: 'ai', text: 'Nesta versão consigo ajustar custo, ambientes e backups. Tente uma das sugestões abaixo ou descreva o ajuste com outras palavras.' };
+        return { pending: false, msgs: [...s.msgs, msg] };
+      });
+    }, 1000);
+  }
+
+  renderVals() {
+    const s = this.state;
+    const theme = s.theme || this.props.theme || 'light';
+    const signup = s.authTab === 'signup';
+    const hasText = s.homeText.trim().length > 0;
+    const stepIdx = s.ideaPhase === 'stack' ? 1 : 2;
+    const ideaSteps = ['Ideia', 'Stack', 'Análise', 'Aprovação'].map((label, i) => {
+      const done = i < stepIdx, on = i === stepIdx;
+      return { n: i + 1, label, done, notDone: !done, flex: i < 3 ? '1' : 'none',
+        bg: done ? 'var(--brand)' : on ? 'var(--ink)' : 'var(--card)', fg: done ? '#fff' : on ? 'var(--bg)' : 'var(--ink-4)',
+        bd: done || on ? 'none' : '1px solid var(--line)', fw: on ? 600 : 500, lc: on ? 'var(--ink)' : 'var(--ink-3)',
+        hasLine: i < 3, lineBg: i < stepIdx ? 'var(--brand)' : 'var(--line)' };
+    });
+    const mode = on => ({ on, bg: on ? 'var(--brand-soft)' : 'var(--card)', bd: on ? '1.5px solid var(--brand)' : '1px solid var(--line)', ring: on ? '1.5px solid var(--brand)' : '1.5px solid var(--line-strong)' });
+    const cats = CATS.map(c => {
+      const v = s.stack[c.id];
+      const opts = [...c.opts, 'ai'].map(o => {
+        const sel = v === o, isAi = o === 'ai';
+        return { label: isAi ? 'IA decide' : o, isAi,
+          bg: sel ? 'var(--brand-soft)' : 'transparent', bd: sel ? '1.5px solid var(--brand)' : isAi ? '1px dashed var(--line-strong)' : '1px solid var(--line)',
+          fg: sel ? 'var(--brand-soft-ink)' : isAi ? 'var(--ink-3)' : 'var(--ink)', fw: sel ? 600 : 500,
+          pick: () => this.setState(st => ({ stack: { ...st.stack, [c.id]: o } })) };
+      });
+      return { ...c, value: v === 'ai' ? 'IA decide' : v, opts };
+    });
+    const stackSummary = CATS.map(c => (s.ideaMode === 'ai' || s.stack[c.id] === 'ai') ? c.ai : s.stack[c.id]);
+    const aLabels = ['Lendo a descrição do produto', 'Definindo as camadas marcadas como “IA decide”', 'Dimensionando recursos para o público estimado', 'Calculando custo e montando o diagrama'];
+    const analysisList = aLabels.map((label, i) => {
+      const done = i < s.analysisStep, on = i === s.analysisStep;
+      return { label, icon: done ? 'icon-circle-check' : on ? 'icon-loader-circle' : 'icon-circle', ic: done ? 'var(--success)' : on ? 'var(--brand-ink)' : 'var(--ink-5)', fg: done || on ? 'var(--ink)' : 'var(--ink-4)', fw: on ? 600 : 400 };
+    });
+    const p = s.progress;
+    const files = FILES.map(f => {
+      const done = p >= 100 || p >= f.at + 8, on = !done && p >= f.at;
+      return { n: f.n, pad: (8 + f.d * 24) + 'px', icon: f.folder ? 'icon-folder' : 'icon-file-code', bg: on ? 'var(--brand-soft)' : 'transparent',
+        fg: on ? 'var(--brand-soft-ink)' : done ? 'var(--ink)' : 'var(--ink-5)', st: done ? 'icon-check' : on ? 'icon-loader-circle' : '', stc: done ? 'var(--success)' : 'var(--brand-ink)' };
+    });
+    const thr = [['Clonar', 10], ['Detectar stack', 30], ['Indexar arquivos', 100], ['Propor infra', 101]];
+    let firstOpen = thr.findIndex(t => p < t[1]);
+    const idxSteps = thr.map((t, i) => {
+      const done = p >= t[1], on = i === firstOpen;
+      return { label: t[0], icon: done ? 'icon-circle-check' : on ? 'icon-loader-circle' : 'icon-circle', ic: done ? 'var(--success)' : on ? 'var(--brand-ink)' : 'var(--ink-5)', fg: done || on ? 'var(--ink)' : 'var(--ink-4)', fw: on ? 600 : 400 };
+    });
+    const c = s.changes;
+    const res = this.resources(c);
+    const total = res.reduce((a, r) => a + r.cost, 0);
+    const delta = total - 47;
+    const node = ch => ({ changed: ch, bd: ch ? '1.5px solid var(--brand)' : '1px solid var(--line)', sh: ch ? '0 0 0 4px var(--ring)' : 'none', ib: ch ? 'var(--brand)' : 'var(--brand-soft)', ifg: ch ? '#fff' : 'var(--brand-ink)' });
+    const isCodeOrigin = s.origin === 'code';
+    return {
+      theme, rootH: this.props.embedded ? '100%' : '100vh', themeIcon: theme === 'dark' ? 'icon-sun' : 'icon-moon',
+      toggleTheme: () => this.setState({ theme: theme === 'dark' ? 'light' : 'dark' }),
+      isLogin: s.screen === 'login', isHome: s.screen === 'home', isIdea: s.screen === 'idea', isCode: s.screen === 'code', isApprove: s.screen === 'approve',
+      isSignup: signup, isLoginTab: !signup, authTitle: signup ? 'Criar conta' : 'Entrar', authSub: signup ? 'Grátis para projetos pessoais e acadêmicos.' : 'Acesse suas recomendações e repositórios.',
+      ghLabel: signup ? 'Cadastrar com GitHub' : 'Continuar com GitHub', submitLabel: signup ? 'Criar conta' : 'Entrar',
+      switchQ: signup ? 'Já tem conta?' : 'Novo por aqui?', switchLink: signup ? 'Entrar' : 'Criar conta',
+      toggleAuth: () => this.setState({ authTab: signup ? 'login' : 'signup' }), enter: () => this.setState({ screen: 'home' }),
+      logout: () => { this.clear(); this.setState({ screen: 'login', authTab: 'login' }); },
+      recents: ['loja-online', 'api-agendamentos', 'portfolio-joaquin', 'bot-discord'].map(name => ({ name, open: () => this.goApprove('recent', name) })),
+      openFirst: () => this.goApprove('recent', 'loja-online'),
+      goHome: this.goHome, goIdea: this.goIdea, goCode: this.goCode, decideAi: this.decideAi,
+      homeIdle: !s.homeSent, homeSent: s.homeSent, sentText: s.sentText, homeText: s.homeText,
+      onHomeText: e => this.setState({ homeText: e.target.value }),
+      onHomeKey: e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.sendHome(); } },
+      sendHome: this.sendHome, sendBg: hasText ? 'var(--brand)' : 'var(--sunken)', sendFg: hasText ? '#fff' : 'var(--ink-5)',
+      ideaSteps, isStackPhase: s.ideaPhase === 'stack', isAnalysisPhase: s.ideaPhase === 'analysis',
+      ideaDesc: s.sentText || 'Loja virtual de produtos artesanais com catálogo, carrinho e pagamento via Pix.',
+      modeAi: mode(s.ideaMode === 'ai'), modeCustom: mode(s.ideaMode === 'custom'),
+      setModeAi: () => this.setState({ ideaMode: 'ai' }), setModeCustom: () => this.setState({ ideaMode: 'custom' }),
+      isCustom: s.ideaMode === 'custom', isAiMode: s.ideaMode === 'ai', cats, startAnalysis: this.startAnalysis,
+      analysisList, analysisPct: (s.analysisStep / 4 * 100) + '%', stackSummary,
+      isPick: s.codePhase === 'pick', isIndexing: s.codePhase === 'index', repo: s.repo,
+      repos: REPOS.map(r => ({ ...r, sel: r.name === s.repo, bg: r.name === s.repo ? 'var(--brand-soft)' : 'transparent', ring: r.name === s.repo ? '1.5px solid var(--brand)' : '1.5px solid var(--line-strong)', pick: () => this.setState({ repo: r.name }) })),
+      startIndex: this.startIndex, files, filesRead: Math.round(1284 * p / 100).toLocaleString('pt-BR'), progressPct: p + '%', idxSteps,
+      indexTitle: p >= 100 ? 'Indexação concluída' : 'Indexando a codebase', indexSub: p >= 100 ? 'Abrindo a proposta de infraestrutura…' : 'Ao terminar, seguimos direto para a proposta de infraestrutura.',
+      showStack: p >= 30, noStack: p < 30, showSignals: p >= 60, noSignals: p < 60, indexDone: p >= 100, goApproveCode: () => this.goApprove('code'),
+      project: s.project,
+      msgs: s.msgs.map(m => ({ isUser: m.role === 'user', isAi: m.role === 'ai', text: m.text, hasText2: !!m.text2, text2: m.text2, hasDiff: !!m.diff, hasNote: !!m.note, note: m.note,
+        diff: (m.diff || []).map(d => ({ sign: d[0], label: d[1], cost: d[2], bg: d[0] === '+' ? 'var(--success-bg)' : 'var(--danger-bg)', fg: d[0] === '+' ? 'var(--success-ink)' : 'var(--danger-ink)' })) })),
+      pending: s.pending, sugg: SUGG.filter(x => !c[x.key]).map(x => ({ label: x.label, run: () => this.send(x.text) })),
+      draft: s.draft, onDraft: e => this.setState({ draft: e.target.value }), onDraftKey: e => { if (e.key === 'Enter') { e.preventDefault(); this.send(s.draft); } },
+      sendDraft: () => this.send(s.draft), draftBg: s.draft.trim() ? 'var(--brand)' : 'var(--sunken)', draftFg: s.draft.trim() ? '#fff' : 'var(--ink-5)',
+      tabs: [['diagram', 'Diagrama'], ['res', 'Recursos', res.length], ['tf', 'Terraform']].map(([id, label, count]) => ({ label, count, hasCount: !!count,
+        bd: s.tab === id ? '2px solid var(--brand)' : '2px solid transparent', fw: s.tab === id ? 600 : 500, fg: s.tab === id ? 'var(--ink)' : 'var(--ink-3)', pick: () => this.setState({ tab: id }) })),
+      tabDiagram: s.tab === 'diagram', tabRes: s.tab === 'res', tabTf: s.tab === 'tf',
+      statusLabel: s.approved ? 'Aprovada' : 'Aguardando aprovação', statusBg: s.approved ? 'var(--success-bg)' : 'var(--warn-bg)', statusFg: s.approved ? 'var(--success-ink)' : 'var(--warn-ink)',
+      app: { ...node(c.cheaper), name: c.cheaper ? 'ECS Fargate' : 'App Runner', spec: c.cheaper ? '0,25 vCPU · 1–2' : 'web + api · 1 vCPU', icon: c.cheaper ? 'icon-container' : 'icon-server' },
+      db: { ...node(c.backup), spec: c.backup ? 'backup 30 dias' : 'db.t4g.micro' },
+      staging: c.staging, vpcH: c.staging ? '420px' : '300px',
+      resources: res.map(r => ({ ...r, hasTag: !!r.tag, costStr: fmt(r.cost) })), tfLines: this.tf(s.project, c),
+      totalStr: 'US$ ' + fmt(total), hasDelta: Math.abs(delta) > 0.001, deltaStr: (delta < 0 ? '−' : '+') + fmt(Math.abs(delta)), deltaColor: delta < 0 ? 'var(--success-ink)' : 'var(--warn-ink)',
+      resCount: `${res.length} recursos · nada é aplicado na sua conta`,
+      approve: () => this.setState({ approved: true, doneMsg: '' }), approved: s.approved,
+      doneChecks: [`Terraform gerado · ${c.staging ? 5 : 4} arquivos em infra/`, 'terraform fmt e validate sem erros', isCodeOrigin ? 'Dockerfile gerado para apps/web e apps/api' : 'Projeto inicial gerado com Better-T-Stack'],
+      primLabel: isCodeOrigin ? 'Abrir pull request' : 'Baixar projeto', primIcon: isCodeOrigin ? 'icon-git-pull-request' : 'icon-download',
+      secLabel: isCodeOrigin ? 'Baixar ZIP' : 'Só o Terraform',
+      doPrimary: () => this.setState({ doneMsg: isCodeOrigin ? `Pull request #12 aberto em ${s.repo} na branch infrai/terraform.` : `Download iniciado: ${s.project}.zip com o projeto e a pasta infra/.` }),
+      doSecondary: () => this.setState({ doneMsg: `Download iniciado: ${s.project}-terraform.zip.` }),
+      hasDoneMsg: !!s.doneMsg, doneMsg: s.doneMsg
+    };
+  }
+}
+</script>
+</body>
+</html>

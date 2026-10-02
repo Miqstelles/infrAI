@@ -1,7 +1,4 @@
-import { AppShell } from "../../../components/app-shell";
-import { NewProjectWizard } from "../../../components/new-project-wizard";
-
-export const metadata = { title: "Novo projeto" };
+import { redirect } from "next/navigation";
 
 type NewProjectPageProps = Readonly<{
   searchParams: Promise<{
@@ -10,6 +7,7 @@ type NewProjectPageProps = Readonly<{
   }>;
 }>;
 
+/** Old entry point of the guided form; GitHub callbacks still land here. */
 export default async function NewProjectPage({
   searchParams,
 }: NewProjectPageProps) {
@@ -18,16 +16,10 @@ export default async function NewProjectPage({
   const account = Array.isArray(query.account)
     ? query.account[0]
     : query.account;
-
-  return (
-    <AppShell>
-      <NewProjectWizard
-        resumeGitHub={github === "resume" || github === "connected"}
-        githubCallback={{
-          connected: github === "connected",
-          ...(account ? { account } : {}),
-        }}
-      />
-    </AppShell>
-  );
+  if (github === "connected" || github === "resume") {
+    const params = new URLSearchParams({ github });
+    if (account) params.set("account", account);
+    redirect(`/projetos/novo/codigo?${params.toString()}`);
+  }
+  redirect("/");
 }

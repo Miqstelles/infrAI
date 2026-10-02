@@ -1,0 +1,891 @@
+"use client";
+
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  ArrowLeft,
+  ArrowUp,
+  Check,
+  LoaderCircle,
+  PackageCheck,
+  Sparkles,
+} from "lucide-react";
+import {
+  errorMessage,
+  type AgentSession,
+  type ProjectDetail,
+} from "../../infrastructure/agent/api-client";
+import {
+  confirmDraft,
+  createSession,
+  getSession,
+  isAgentEnabled,
+  isSessionLocked,
+  latestSession,
+  sendAgentMessage,
+} from "../../infrastructure/agent/agent-client";
+import { useApiResource } from "../../infrastructure/agent/use-api-resource";
+import { formatAmount, formatCompactNumber, formatUsd } from "../../lib/format";
+import {
+  codeKickoffMessage,
+  ideaKickoffMessage,
+  isKickoffMessage,
+  SUGGESTIONS,
+} from "../../lib/kickoff";
+import {
+  buildDiagram,
+  diffProposals,
+  latestRecommendation,
+  proposalFromDraft,
+  proposalFromRecommendation,
+  sameProposal,
+  type ChangeKind,
+  type Proposal,
+  type ProposalDiff,
+} from "../../lib/proposal";
+import { terraformPreview } from "../../lib/terraform-preview";
+import { useRequiredSession } from "../auth/auth-provider";
+import { CloudMark } from "../brand/logo";
+import { useInspection } from "../code/use-inspection";
+import { FullScreenStatus } from "../ui/full-screen-status";
+import { ThemeToggle } from "../ui/theme-toggle";
+import { ApprovalDialog } from "./approval-dialog";
+import { ArchitectureDiagram } from "./architecture-diagram";
+import { ResourcesTable } from "./resources-table";
+import { RichText } from "./rich-text";
+import { TerraformView } from "./terraform-view";
+import { useTerraformDelivery } from "./use-terraform-delivery";
+import styles from "./approval.module.css";
+
+type Tab = "diagram" | "res" | "tf";
+type Pending = { text: string; kickoff: boolean };
+
+export function ApprovalScreen({ projectId }: { projectId: string }) {
+  const session = useRequiredSession();
+  if (!session) return <FullScreenStatus />;
+  return <Approval projectId={projectId} />;
+}
+
+function stackFromDescription(description: string): string {
+  return (
+    description.match(/^Stack: (.+?)\.?$/m)?.[1] ??
+    "todas as camadas: IA decide"
+  );
+}
+
+function useStableProject(projectId: string) {
+  const resource = useApiResource<ProjectDetail>(`/projects/${projectId}`);
+  const last = useRef<ProjectDetail | null>(null);
+  if (resource.data) last.current = resource.data;
+  return { ...resource, data: resource.data ?? last.current };
+}
+
+function Approval({ projectId }: { projectId: string }) {
+  const router = useRouter();
+  const {
+    data: project,
+    error: projectError,
+    reload: reloadProject,
+  } = useStableProject(projectId);
+  const isCode = project?.origin === "EXISTING_CODEBASE";
+  const inspection = useInspection(projectId, isCode);
+  const delivery = useTerraformDelivery(projectId, isCode);
+
+  const [agentEnabled, setAgentEnabled] = useState<boolean | null>(null);
+  const [session, setSession] = useState<AgentSession | null | undefined>(
+    undefined,
+  );
+  const [loadError, setLoadError] = useState("");
+  const [loadRevision, setLoadRevision] = useState(0);
+  const [chatError, setChatError] = useState("");
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [text, setText] = useState("");
+  const [tab, setTab] = useState<Tab>("diagram");
+  const [diffs, setDiffs] = useState<Record<string, ProposalDiff>>({});
+  const [familyChanges, setFamilyChanges] = useState<
+    Record<string, ChangeKind>
+  >({});
+  const [itemChanges, setItemChanges] = useState<Record<string, ChangeKind>>(
+    {},
+  );
+  const [baseline, setBaseline] = useState<number | null | undefined>(
+    undefined,
+  );
+  const [modalOpen, setModalOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [footerError, setFooterError] = useState("");
+  const abort = useRef<AbortController | null>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const fail = (cause: unknown) => {
+      if (!controller.signal.aborted)
+        setLoadError(
+          errorMessage(cause, "Não foi possível carregar a conversa."),
+        );
+    };
+    void isAgentEnabled(controller.signal).then(setAgentEnabled).catch(fail);
+    void latestSession(projectId, controller.signal)
+      .then(setSession)
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) setSession(null);
+        fail(cause);
+      });
+    return () => {
+      controller.abort();
+      abort.current?.abort();
+    };
+  }, [projectId, loadRevision]);
+
+  // A PROCESSING turn is live only while its lease holds; otherwise the
+  // server stopped mid-turn and the turn is treated as interrupted.
+  const sessionLocked = isSessionLocked(session ?? null);
+  const remoteProcessing =
+    !pending &&
+    sessionLocked &&
+    !!session?.turns.some((turn) => turn.status === "PROCESSING");
+  const sessionId = session?.id;
+  useEffect(() => {
+    if (!remoteProcessing || !sessionId) return;
+    const timer = window.setInterval(() => {
+      void getSession(sessionId)
+        .then(setSession)
+        .catch(() => undefined);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [remoteProcessing, sessionId]);
+
+  const recommendation = latestRecommendation(project);
+  const proposal = useMemo<Proposal | null>(() => {
+    if (session?.draft) return proposalFromDraft(session.draft);
+    return project ? proposalFromRecommendation(project) : null;
+  }, [project, session?.draft]);
+  const confirmedId =
+    session?.confirmedRecommendationId ??
+    (recommendation?.status === "CONCLUIDA" ? recommendation.id : null);
+  const awaiting = !!session?.draft && !session.confirmedRecommendationId;
+  const approved = !!proposal && !awaiting && !!confirmedId;
+  const locked = !pending && sessionLocked;
+  const inspectionReady =
+    inspection.job?.status === "CONCLUIDA" && !!inspection.snapshot;
+  const inspectionFailed =
+    inspection.job === null ||
+    inspection.job?.status === "FALHOU" ||
+    inspection.halted ||
+    (inspection.job?.status === "CONCLUIDA" && inspection.snapshot === null);
+  const hasExistingTerraform =
+    !!inspection.snapshot?.report.hasExistingTerraform;
+  const canChat = agentEnabled === true && !pending && !locked;
+  const turns = session?.turns ?? [];
+
+  useEffect(() => {
+    if (baseline === undefined && session !== undefined && project)
+      setBaseline(proposal?.total ?? null);
+  }, [baseline, project, proposal, session]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [turns.length, pending]);
+
+  async function send(raw: string, kickoff = false) {
+    const message = raw.trim();
+    if (!message || !canChat) return;
+    // A fresh id per attempt: reusing one after a failed turn would only
+    // return that failed turn again.
+    const requestId = crypto.randomUUID();
+    const controller = new AbortController();
+    abort.current = controller;
+    const previous = proposal;
+    setPending({ text: message, kickoff });
+    setText("");
+    setChatError("");
+    let current = session && session.status === "ACTIVE" ? session : null;
+    try {
+      if (!current) {
+        current = await createSession(projectId, controller.signal);
+        setSession(current);
+      }
+      const next = await sendAgentMessage(
+        current.id,
+        message,
+        requestId,
+        controller.signal,
+      );
+      const lastTurn = next.turns[next.turns.length - 1];
+      if (next.draft && previous && lastTurn) {
+        const nextProposal = proposalFromDraft(next.draft);
+        if (!sameProposal(previous, nextProposal)) {
+          const diff = diffProposals(previous, nextProposal);
+          setDiffs((value) => ({ ...value, [lastTurn.id]: diff }));
+          setFamilyChanges(diff.families);
+          setItemChanges(diff.items);
+        }
+      }
+      setSession(next);
+    } catch (cause) {
+      if (controller.signal.aborted) {
+        setChatError("Pedido interrompido. Nenhuma proposta foi confirmada.");
+      } else {
+        setChatError(
+          errorMessage(cause, "Não foi possível enviar. Tente de novo."),
+        );
+        if (!kickoff) setText(message);
+      }
+      if (current)
+        void getSession(current.id)
+          .then(setSession)
+          .catch(() => undefined);
+    } finally {
+      if (abort.current === controller) abort.current = null;
+      setPending(null);
+    }
+  }
+
+  function kickoff() {
+    if (!project) return;
+    void send(
+      isCode
+        ? codeKickoffMessage()
+        : ideaKickoffMessage(stackFromDescription(project.description)),
+      true,
+    );
+  }
+
+  function generate(recommendationId: string | null, force: boolean) {
+    if (
+      !isCode ||
+      !recommendationId ||
+      hasExistingTerraform ||
+      !inspectionReady
+    )
+      return;
+    if (delivery.busy) return;
+    if (force) {
+      // A new approval makes the current artifact obsolete.
+      delivery.markStale();
+      // The API returns a running job instead of starting another one, so
+      // wait for it to finish; the dialog then offers to generate again.
+      if (delivery.rawGenerating) return;
+    } else if (
+      delivery.artifact ||
+      delivery.generating ||
+      delivery.waitingPrevious
+    )
+      return;
+    void delivery.prepare(recommendationId);
+  }
+
+  async function approve() {
+    if (approved) {
+      setModalOpen(true);
+      generate(confirmedId, false);
+      return;
+    }
+    if (!session?.draftId || confirming) return;
+    setConfirming(true);
+    setFooterError("");
+    try {
+      const next = await confirmDraft(session.id, session.draftId);
+      setSession(next);
+      reloadProject();
+      setModalOpen(true);
+      generate(next.confirmedRecommendationId, true);
+    } catch (cause) {
+      setFooterError(
+        errorMessage(cause, "Não foi possível aprovar. Tente de novo."),
+      );
+      // The draft may have changed in another tab: show the current one.
+      void getSession(session.id)
+        .then(setSession)
+        .catch(() => undefined);
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  if (!project)
+    return projectError ? (
+      <div className={styles.fatal}>
+        <CloudMark size={40} />
+        <h1>Não foi possível abrir este projeto</h1>
+        <p>{projectError}</p>
+        <Link href="/" className="btn btn-primary">
+          Voltar ao início
+        </Link>
+      </div>
+    ) : (
+      <FullScreenStatus label="Carregando o projeto…" />
+    );
+
+  const lastAnswered = turns.reduce(
+    (found, turn, index) =>
+      turn.answer && turn.status !== "PROCESSING" ? index : found,
+    -1,
+  );
+  const usedSuggestions = new Set(turns.map((turn) => turn.userMessage.trim()));
+  const suggestions =
+    awaiting && session?.status === "ACTIVE" && !pending && agentEnabled
+      ? SUGGESTIONS.filter((item) => !usedSuggestions.has(item.text))
+      : [];
+  const analyzing =
+    !!pending ||
+    (sessionLocked && turns.some((turn) => turn.status === "PROCESSING"));
+  const lastTurn = turns[turns.length - 1];
+  const interrupted =
+    !proposal &&
+    !analyzing &&
+    !!lastTurn &&
+    (lastTurn.status === "FAILED" ||
+      (lastTurn.status === "PROCESSING" && !sessionLocked));
+
+  const status = approved
+    ? { label: "Aprovada", tone: "status-success" }
+    : awaiting
+      ? { label: "Aguardando aprovação", tone: "status-warn" }
+      : analyzing
+        ? { label: "Em análise", tone: "status-neutral" }
+        : { label: "Sem proposta", tone: "status-neutral" };
+
+  const delta =
+    proposal?.total != null &&
+    baseline != null &&
+    Math.abs(proposal.total - baseline) > 0.005
+      ? proposal.total - baseline
+      : null;
+  const overBudget =
+    proposal?.total != null && proposal.budget
+      ? proposal.total > proposal.budget
+      : false;
+  const totalLine = proposal
+    ? proposal.total !== null
+      ? `Total estimado: ${formatUsd(proposal.total)} por mês. Peça qualquer ajuste antes de aprovar.`
+      : "Custo não estimado nesta proposta. Peça qualquer ajuste antes de aprovar."
+    : "";
+
+  const usersSpec = proposal?.estimatedUsers
+    ? `${formatCompactNumber(proposal.estimatedUsers)}/mês`
+    : "web · mobile";
+  const layout = proposal
+    ? buildDiagram(proposal, familyChanges, usersSpec)
+    : null;
+  // Generated files belong to the approved version, never to a newer draft.
+  const files =
+    approved && delivery.artifact?.valid ? delivery.artifact.files : null;
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    void send(text);
+  }
+
+  return (
+    <div className={styles.screen}>
+      <aside className={styles.chat} aria-label="Conversa com a IA">
+        <header className={styles.chatHeader}>
+          <Link
+            href="/"
+            className="icon-btn icon-btn-sm icon-btn-ghost"
+            aria-label="Voltar ao início"
+          >
+            <ArrowLeft size={16} />
+          </Link>
+          <CloudMark size={24} />
+          <span className={styles.projectName} title={project.name}>
+            {project.name}
+          </span>
+          <ThemeToggle size="sm" />
+        </header>
+
+        <div className={styles.messages} aria-live="polite">
+          {session === undefined ? (
+            <div className={styles.pendingRow} role="status">
+              <CloudMark size={26} className="pulse" />
+              <span>Carregando a conversa…</span>
+            </div>
+          ) : null}
+
+          {session !== undefined && !turns.length && !pending ? (
+            <AiMessage>
+              {isCode && !inspectionReady ? (
+                <>
+                  <p>
+                    {inspectionFailed
+                      ? "A leitura do repositório não foi concluída. Indexe o código de novo para receber a proposta."
+                      : "Ainda estou lendo o repositório. A proposta aparece aqui quando a indexação terminar."}
+                  </p>
+                  <Link
+                    href={`/projetos/${projectId}/indexacao`}
+                    className={styles.inlineAction}
+                  >
+                    {inspectionFailed
+                      ? "Indexar de novo"
+                      : "Acompanhar indexação"}
+                  </Link>
+                </>
+              ) : approved ? (
+                <p>
+                  Esta é a proposta aprovada para{" "}
+                  <span className="mono">{project.name}</span>. Peça um ajuste
+                  para abrir uma nova versão.
+                </p>
+              ) : (
+                <>
+                  <p>
+                    Ainda não há proposta para{" "}
+                    <span className="mono">{project.name}</span>. Posso analisar{" "}
+                    {isCode ? "o repositório" : "a ideia"} agora.
+                  </p>
+                  <button
+                    type="button"
+                    className={styles.inlineAction}
+                    disabled={!canChat}
+                    onClick={kickoff}
+                  >
+                    <Sparkles size={14} aria-hidden="true" />
+                    Gerar proposta
+                  </button>
+                </>
+              )}
+            </AiMessage>
+          ) : null}
+
+          {turns.map((turn, index) => {
+            const kickoffTurn = isKickoffMessage(turn.userMessage);
+            const diff = diffs[turn.id];
+            return (
+              <Fragment key={turn.id}>
+                {!kickoffTurn ? (
+                  <div className={styles.userRow}>
+                    <div className={styles.userBubble}>{turn.userMessage}</div>
+                  </div>
+                ) : null}
+                {turn.status === "PROCESSING" && sessionLocked ? (
+                  <PendingRow
+                    label={
+                      kickoffTurn
+                        ? "Analisando o projeto…"
+                        : "Ajustando a proposta…"
+                    }
+                  />
+                ) : turn.answer ? (
+                  <AiMessage>
+                    <RichText text={turn.answer} />
+                    {index === lastAnswered && awaiting ? (
+                      <p className={styles.text2}>{totalLine}</p>
+                    ) : null}
+                    {diff?.lines.length ? (
+                      <div className={styles.diff}>
+                        {diff.lines.map((line, lineIndex) => (
+                          <span
+                            key={lineIndex}
+                            className={styles.diffLine}
+                            data-sign={line.sign}
+                          >
+                            <span className={styles.diffLabel}>
+                              {line.sign} {line.label}
+                            </span>
+                            <span>{line.cost}</span>
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                    {diff && (diff.delta !== null || diff.hiddenLines > 0) ? (
+                      <p className={styles.note}>
+                        {diff.delta !== null && Math.abs(diff.delta) >= 0.005
+                          ? diff.delta < 0
+                            ? `Economia de US$ ${formatAmount(-diff.delta)} por mês.`
+                            : `Acréscimo de US$ ${formatAmount(diff.delta)} por mês.`
+                          : ""}
+                        {diff.hiddenLines > 0
+                          ? ` Mais ${diff.hiddenLines} mudanças na aba Recursos.`
+                          : ""}
+                      </p>
+                    ) : null}
+                  </AiMessage>
+                ) : (
+                  <AiMessage>
+                    <p className={styles.failed}>
+                      Não consegui concluir esta resposta. Envie a mensagem de
+                      novo.
+                    </p>
+                  </AiMessage>
+                )}
+              </Fragment>
+            );
+          })}
+
+          {interrupted ? (
+            <AiMessage>
+              <p>
+                A análise anterior não terminou. Posso tentar de novo agora.
+              </p>
+              <button
+                type="button"
+                className={styles.inlineAction}
+                disabled={!canChat}
+                onClick={kickoff}
+              >
+                <Sparkles size={14} aria-hidden="true" />
+                Gerar proposta
+              </button>
+            </AiMessage>
+          ) : null}
+
+          {pending ? (
+            <>
+              {!pending.kickoff ? (
+                <div className={styles.userRow}>
+                  <div className={styles.userBubble}>{pending.text}</div>
+                </div>
+              ) : null}
+              <PendingRow
+                label={
+                  pending.kickoff
+                    ? "Analisando o projeto…"
+                    : "Ajustando a proposta…"
+                }
+                onInterrupt={() => abort.current?.abort()}
+              />
+            </>
+          ) : null}
+          <div ref={endRef} />
+        </div>
+
+        <div className={styles.composerArea}>
+          {suggestions.length ? (
+            <div className={styles.suggestions}>
+              {suggestions.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={styles.suggestion}
+                  disabled={!canChat}
+                  onClick={() => void send(item.text)}
+                >
+                  <Sparkles size={11} aria-hidden="true" />
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {agentEnabled === false ? (
+            <p className="notice notice-warn">
+              O consultor de IA está desligado nesta API. Ative AGENT_ENABLED e
+              GLM_API_KEY para conversar.
+            </p>
+          ) : session?.status === "CLOSED" ? (
+            <p className={styles.chatNote}>
+              {session.confirmedRecommendationId
+                ? "Proposta aprovada. Um novo pedido abre outra versão para você aprovar."
+                : "A conversa anterior foi encerrada. Uma nova mensagem começa outra conversa."}
+            </p>
+          ) : locked ? (
+            <p className={styles.chatNote}>
+              Uma resposta ainda está sendo concluída…
+            </p>
+          ) : null}
+          {chatError || loadError ? (
+            <p className="notice notice-error" role="alert">
+              {chatError || loadError}{" "}
+              {loadError && !chatError ? (
+                <button
+                  type="button"
+                  className="text-link"
+                  onClick={() => {
+                    setLoadError("");
+                    setLoadRevision((value) => value + 1);
+                  }}
+                >
+                  Tentar de novo
+                </button>
+              ) : null}
+            </p>
+          ) : null}
+          <form className={styles.composer} onSubmit={onSubmit}>
+            <label htmlFor="change-request" className="visually-hidden">
+              Pedir mudança à IA
+            </label>
+            <input
+              id="change-request"
+              value={text}
+              maxLength={4000}
+              disabled={agentEnabled === false}
+              onChange={(event) => setText(event.target.value)}
+              placeholder="Pedir mudança à IA…"
+            />
+            <button
+              type="submit"
+              className={styles.send}
+              data-active={(text.trim() && canChat) || undefined}
+              disabled={!text.trim() || !canChat}
+              aria-label="Enviar pedido"
+            >
+              <ArrowUp size={16} />
+            </button>
+          </form>
+        </div>
+      </aside>
+
+      <section className={styles.panel} aria-label="Proposta de infraestrutura">
+        <div className={styles.tabs}>
+          <div
+            role="tablist"
+            aria-label="Visões da proposta"
+            className={styles.tabList}
+          >
+            {(
+              [
+                ["diagram", "Diagrama"],
+                ["res", "Recursos"],
+                ["tf", "Terraform"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={tab === id}
+                className={styles.tab}
+                onClick={() => setTab(id)}
+              >
+                {label}
+                {id === "res" && proposal ? (
+                  <span className={styles.tabCount}>
+                    {proposal.items.length}
+                  </span>
+                ) : null}
+              </button>
+            ))}
+          </div>
+          <span className={`status-pill ${status.tone} ${styles.status}`}>
+            {status.label}
+          </span>
+        </div>
+
+        <div className={styles.tabBody} role="tabpanel">
+          {!proposal || !layout ? (
+            <EmptyProposal
+              analyzing={analyzing}
+              waitingCode={isCode && !inspectionReady}
+              codeFailed={inspectionFailed}
+              hasTurns={turns.length > 0}
+              interrupted={interrupted}
+              projectId={projectId}
+            />
+          ) : tab === "diagram" ? (
+            <ArchitectureDiagram layout={layout} />
+          ) : tab === "res" ? (
+            <ResourcesTable proposal={proposal} changes={itemChanges} />
+          ) : (
+            <TerraformView
+              files={files}
+              previewLines={terraformPreview(project.name, proposal)}
+            />
+          )}
+        </div>
+
+        <footer className={styles.footer}>
+          <div className={styles.cost}>
+            <span className={styles.costLabel}>Custo mensal estimado</span>
+            <div className={styles.costRow}>
+              <span className={styles.total}>
+                {proposal?.total != null
+                  ? formatUsd(proposal.total)
+                  : proposal
+                    ? "Não estimado"
+                    : "—"}
+              </span>
+              {delta !== null && baseline != null ? (
+                <>
+                  <span
+                    className={styles.delta}
+                    data-direction={delta < 0 ? "down" : "up"}
+                  >
+                    {delta < 0 ? "−" : "+"}
+                    {formatAmount(Math.abs(delta))}
+                  </span>
+                  <span className={styles.strike}>{formatUsd(baseline)}</span>
+                </>
+              ) : null}
+            </div>
+          </div>
+          <span className={styles.count}>
+            {overBudget && proposal?.budget ? (
+              <span className={`status-pill status-warn ${styles.budget}`}>
+                Acima do orçamento de {formatUsd(proposal.budget)}
+              </span>
+            ) : null}
+            {proposal
+              ? `${proposal.items.length} recursos · ${proposal.priced ? "nada é aplicado na sua conta" : "confira os custos antes de provisionar"}`
+              : "Nada é aplicado na sua conta"}
+          </span>
+          <button
+            type="button"
+            className={`btn btn-primary ${styles.approve}`}
+            disabled={
+              !proposal ||
+              confirming ||
+              !!pending ||
+              locked ||
+              (awaiting && session?.status !== "ACTIVE")
+            }
+            onClick={() => void approve()}
+          >
+            {confirming ? (
+              <LoaderCircle size={16} className="spin" aria-hidden="true" />
+            ) : approved ? (
+              <PackageCheck size={16} aria-hidden="true" />
+            ) : (
+              <Check size={16} aria-hidden="true" />
+            )}
+            {approved ? "Ver entrega" : "Aprovar infraestrutura"}
+          </button>
+          {footerError ? (
+            <p
+              className={`notice notice-error ${styles.footerError}`}
+              role="alert"
+            >
+              {footerError}
+            </p>
+          ) : null}
+        </footer>
+      </section>
+
+      {proposal ? (
+        <ApprovalDialog
+          open={modalOpen}
+          onClose={() => setModalOpen(false)}
+          onGoHome={() => router.push("/")}
+          onReviewFiles={() => {
+            setModalOpen(false);
+            setTab("tf");
+          }}
+          projectName={project.name}
+          origin={isCode ? "code" : "idea"}
+          proposal={proposal}
+          repository={inspection.job?.repository ?? null}
+          delivery={delivery}
+          hasExistingTerraform={hasExistingTerraform}
+          canGenerate={
+            !!confirmedId && inspectionReady && !hasExistingTerraform
+          }
+          onGenerate={() => generate(confirmedId, true)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function AiMessage({ children }: { children: React.ReactNode }) {
+  return (
+    <div className={styles.aiRow}>
+      <CloudMark size={26} />
+      <div className={styles.aiBody}>{children}</div>
+    </div>
+  );
+}
+
+function PendingRow({
+  label,
+  onInterrupt,
+}: {
+  label: string;
+  onInterrupt?: () => void;
+}) {
+  return (
+    <div className={styles.pendingRow} role="status">
+      <CloudMark size={26} className="pulse" />
+      <span>{label}</span>
+      {onInterrupt ? (
+        <button
+          type="button"
+          className={styles.interrupt}
+          onClick={onInterrupt}
+        >
+          Interromper
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function EmptyProposal({
+  analyzing,
+  waitingCode,
+  hasTurns,
+  interrupted,
+  codeFailed,
+  projectId,
+}: {
+  analyzing: boolean;
+  waitingCode: boolean;
+  codeFailed: boolean;
+  hasTurns: boolean;
+  interrupted: boolean;
+  projectId: string;
+}) {
+  return (
+    <div className={styles.empty}>
+      {analyzing ? (
+        <>
+          <LoaderCircle size={28} className="spin" aria-hidden="true" />
+          <h2>Montando a proposta</h2>
+          <p>
+            O diagrama, os recursos e o custo aparecem aqui quando a IA
+            terminar.
+          </p>
+        </>
+      ) : waitingCode ? (
+        <>
+          <CloudMark size={36} />
+          <h2>
+            {codeFailed ? "A leitura do código parou" : "Lendo o repositório"}
+          </h2>
+          <p>
+            {codeFailed
+              ? "Indexe o repositório de novo para que a IA monte a proposta."
+              : "A proposta começa quando a indexação do código terminar."}
+          </p>
+          <Link
+            href={`/projetos/${projectId}/indexacao`}
+            className="btn btn-secondary"
+          >
+            {codeFailed ? "Indexar de novo" : "Acompanhar indexação"}
+          </Link>
+        </>
+      ) : interrupted ? (
+        <>
+          <CloudMark size={36} />
+          <h2>A análise foi interrompida</h2>
+          <p>Peça a proposta de novo no chat ao lado. Nada foi confirmado.</p>
+        </>
+      ) : hasTurns ? (
+        <>
+          <CloudMark size={36} />
+          <h2>A IA precisa de mais detalhes</h2>
+          <p>
+            Responda no chat ao lado para receber a proposta com diagrama e
+            custo.
+          </p>
+        </>
+      ) : (
+        <>
+          <CloudMark size={36} />
+          <h2>Ainda não há proposta</h2>
+          <p>
+            Peça a análise no chat ao lado. Nada é provisionado sem a sua
+            aprovação.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,63 @@
+.header {
+  height: 68px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 40px;
+  padding: 0 32px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-soft);
+}
+
+.header[data-brand="mark"] {
+  gap: 16px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  flex: none;
+  color: var(--ink);
+}
+
+.brand:hover {
+  color: var(--ink);
+}
+
+.center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+}
+
+.exit {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  border: none;
+  background: transparent;
+  padding: 6px 4px;
+  font-size: 14px;
+  color: var(--ink-3);
+}
+
+.exit:hover {
+  color: var(--ink);
+}
+
+@media (max-width: 760px) {
+  .header {
+    gap: 16px;
+    padding: 0 16px;
+  }
+}
