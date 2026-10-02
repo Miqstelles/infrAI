@@ -1,0 +1,421 @@
+"use client";
+
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Check,
+  CircleAlert,
+  CircleCheck,
+  Circle,
+  CircleX,
+  Copy,
+  Download,
+  ExternalLink,
+  GitPullRequest,
+  LoaderCircle,
+  RotateCcw,
+  X,
+} from "lucide-react";
+import { formatUsd } from "../../lib/format";
+import { proposalReport } from "../../lib/proposal-report";
+import type { Proposal } from "../../lib/proposal";
+import { generationError, generationStage } from "../../lib/terraform-messages";
+import { createZip, downloadBlob } from "../../lib/zip";
+import modal from "../ui/modal.module.css";
+import styles from "./approval.module.css";
+import type { TerraformDelivery } from "./use-terraform-delivery";
+
+type CheckState = "done" | "running" | "pending" | "error" | "warn";
+
+function CheckRow({
+  state,
+  children,
+}: {
+  state: CheckState;
+  children: ReactNode;
+}) {
+  const Icon =
+    state === "done"
+      ? Check
+      : state === "running"
+        ? LoaderCircle
+        : state === "error"
+          ? CircleX
+          : state === "warn"
+            ? CircleAlert
+            : Circle;
+  return (
+    <li className={styles.check} data-state={state}>
+      <Icon
+        size={16}
+        className={state === "running" ? "spin" : undefined}
+        aria-hidden="true"
+      />
+      <span>{children}</span>
+    </li>
+  );
+}
+
+function commonDirectory(paths: string[]): string {
+  const first = paths[0]?.split("/")[0];
+  return first && paths.every((path) => path.startsWith(`${first}/`))
+    ? `${first}/`
+    : "";
+}
+
+type ApprovalDialogProps = Readonly<{
+  open: boolean;
+  onClose: () => void;
+  onGoHome: () => void;
+  onReviewFiles: () => void;
+  projectName: string;
+  origin: "code" | "idea";
+  proposal: Proposal;
+  repository: string | null;
+  delivery: TerraformDelivery;
+  hasExistingTerraform: boolean;
+  canGenerate: boolean;
+  onGenerate: () => void;
+}>;
+
+export function ApprovalDialog({
+  open,
+  onClose,
+  onGoHome,
+  onReviewFiles,
+  projectName,
+  origin,
+  proposal,
+  repository,
+  delivery,
+  hasExistingTerraform,
+  canGenerate,
+  onGenerate,
+}: ApprovalDialogProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [consent, setConsent] = useState(false);
+  const [doneMessage, setDoneMessage] = useState<ReactNode>(null);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (open && !element.open) {
+      setDoneMessage(null);
+      element.showModal();
+    }
+    if (!open && element.open) element.close();
+  }, [open]);
+
+  // Consent covers one exact set of files: ask again for new ones.
+  const contentHash = delivery.artifact?.contentHash;
+  useEffect(() => {
+    setConsent(false);
+  }, [open, contentHash]);
+
+  const artifact = delivery.artifact;
+  const valid = !!artifact?.valid;
+  const failed = artifact?.generationStatus === "FALHOU";
+  const running =
+    delivery.busy === "prepare" ||
+    delivery.generating ||
+    delivery.waitingPrevious;
+  const pullRequestUrl = artifact?.pullRequestUrl ?? null;
+  const fileCount = artifact?.files.length ?? 0;
+  const directory = commonDirectory(
+    artifact?.files.map((file) => file.path) ?? [],
+  );
+  const repoName = repository?.split("/").pop() ?? projectName;
+  const cost =
+    proposal.total !== null
+      ? `${formatUsd(proposal.total)} por mês`
+      : "custo não estimado";
+
+  function downloadZip() {
+    if (!artifact?.valid) return;
+    const filename = `${repoName}-terraform.zip`;
+    downloadBlob(createZip(artifact.files), filename);
+    setDoneMessage(<>Download iniciado: {filename}.</>);
+  }
+
+  async function openPullRequest() {
+    const result = await delivery.publish();
+    if (result?.pullRequestUrl)
+      setDoneMessage(
+        <>
+          Pull request aberto em {repository} na branch{" "}
+          <span className="mono">{result.headBranch}</span>.{" "}
+          <a
+            href={result.pullRequestUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Ver no GitHub
+          </a>
+        </>,
+      );
+  }
+
+  function downloadReport() {
+    const filename = `${projectName}-proposta.md`;
+    downloadBlob(
+      new Blob([proposalReport(projectName, proposal, true)], {
+        type: "text/markdown;charset=utf-8",
+      }),
+      filename,
+    );
+    setDoneMessage(<>Download iniciado: {filename}.</>);
+  }
+
+  async function copyReport() {
+    try {
+      await navigator.clipboard.writeText(
+        proposalReport(projectName, proposal, true),
+      );
+      setDoneMessage(<>Resumo da proposta copiado.</>);
+    } catch {
+      setDoneMessage(<>Não foi possível copiar. Use “Baixar proposta”.</>);
+    }
+  }
+
+  let generationRow: ReactNode;
+  if (hasExistingTerraform)
+    generationRow = (
+      <CheckRow state="warn">
+        O repositório já tem Terraform. A versão atual não altera infraestrutura
+        existente automaticamente.
+      </CheckRow>
+    );
+  else if (delivery.waitingPrevious)
+    generationRow = (
+      <CheckRow state="running">
+        Aguardando a geração anterior terminar para gerar a versão aprovada…
+      </CheckRow>
+    );
+  else if (artifact === undefined)
+    generationRow = (
+      <CheckRow state="running">Consultando o Terraform gerado…</CheckRow>
+    );
+  else if (running)
+    generationRow = (
+      <CheckRow state="running">{generationStage(artifact?.stage)}…</CheckRow>
+    );
+  else if (failed)
+    generationRow = (
+      <CheckRow state="error">{generationError(artifact?.errorCode)}</CheckRow>
+    );
+  else if (valid)
+    generationRow = (
+      <CheckRow state="done">
+        Terraform gerado · {fileCount} arquivos
+        {directory ? ` em ${directory}` : ""}
+      </CheckRow>
+    );
+  else
+    generationRow = (
+      <CheckRow state="pending">
+        {delivery.expired
+          ? "O Terraform gerado expirou. Gere de novo."
+          : "Terraform ainda não gerado"}
+      </CheckRow>
+    );
+
+  return (
+    <dialog
+      ref={dialog}
+      className={`${modal.dialog} ${styles.approvalDialog}`}
+      aria-labelledby="approval-title"
+      onClose={onClose}
+    >
+      {open ? (
+        <div className={modal.content}>
+          <button
+            type="button"
+            className={`icon-btn icon-btn-sm icon-btn-ghost ${modal.close}`}
+            aria-label="Fechar e voltar à proposta"
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+          <span className={styles.approvedIcon}>
+            <CircleCheck size={24} aria-hidden="true" />
+          </span>
+          <div className={modal.heading}>
+            <h2 id="approval-title" className={modal.title}>
+              Infraestrutura aprovada
+            </h2>
+            <p className={modal.subtitle}>
+              <span className="mono">{projectName}</span> · {cost}
+            </p>
+          </div>
+
+          <ul className={styles.checklist} aria-live="polite">
+            <CheckRow state="done">
+              Arquitetura aprovada · {proposal.items.length} recursos
+            </CheckRow>
+            {origin === "code" ? (
+              <>
+                {generationRow}
+                <CheckRow state={valid ? "done" : "pending"}>
+                  terraform fmt e validate sem erros
+                </CheckRow>
+                {pullRequestUrl ? (
+                  <CheckRow state="done">
+                    Pull request em rascunho ·{" "}
+                    <span className="mono">{artifact?.headBranch}</span>
+                  </CheckRow>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <CheckRow state={proposal.total !== null ? "done" : "warn"}>
+                  {proposal.total !== null
+                    ? `Custo estimado de ${formatUsd(proposal.total)} por mês`
+                    : "Custo não estimado: confira os preços antes de provisionar"}
+                </CheckRow>
+                <CheckRow state="pending">
+                  Terraform e projeto inicial com Better-T-Stack: ainda não
+                  disponíveis para ideias sem código
+                </CheckRow>
+              </>
+            )}
+          </ul>
+
+          {delivery.error && origin === "code" ? (
+            <p className="notice notice-error" role="alert">
+              {delivery.error}
+            </p>
+          ) : null}
+          {doneMessage ? (
+            <p
+              className={`notice notice-success ${styles.doneMessage}`}
+              role="status"
+            >
+              {doneMessage}
+            </p>
+          ) : null}
+
+          {origin === "code" && valid && !pullRequestUrl ? (
+            <>
+              <div className={styles.reviewLinks}>
+                <button
+                  type="button"
+                  className="text-link"
+                  onClick={onReviewFiles}
+                >
+                  Revisar os arquivos na aba Terraform
+                </button>
+                <button
+                  type="button"
+                  className={styles.regenerate}
+                  disabled={!canGenerate || running || !!delivery.busy}
+                  onClick={onGenerate}
+                >
+                  Gerar de novo
+                </button>
+              </div>
+              <label className={styles.prConsent}>
+                <span className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={consent}
+                    disabled={!!delivery.busy}
+                    onChange={(event) => setConsent(event.target.checked)}
+                  />
+                  <span>
+                    <Check size={12} strokeWidth={3} aria-hidden="true" />
+                  </span>
+                </span>
+                <span>
+                  Revisei os arquivos e autorizo criar a branch{" "}
+                  <span className="mono">{artifact?.headBranch}</span> e abrir
+                  um pull request em rascunho. Workflows do repositório podem
+                  ser acionados.
+                </span>
+              </label>
+            </>
+          ) : null}
+
+          <div className={modal.actions}>
+            {origin === "code" ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={!valid}
+                  onClick={downloadZip}
+                >
+                  <Download size={16} aria-hidden="true" />
+                  Baixar ZIP
+                </button>
+                {pullRequestUrl ? (
+                  <a
+                    className="btn btn-primary"
+                    href={pullRequestUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <ExternalLink size={16} aria-hidden="true" />
+                    Ver pull request
+                  </a>
+                ) : failed || (artifact === null && !running && canGenerate) ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={!canGenerate || running}
+                    onClick={onGenerate}
+                  >
+                    <RotateCcw size={16} aria-hidden="true" />
+                    {failed ? "Gerar de novo" : "Gerar Terraform"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={!valid || !consent || !!delivery.busy}
+                    onClick={() => void openPullRequest()}
+                  >
+                    {delivery.busy === "publish" ? (
+                      <LoaderCircle
+                        size={16}
+                        className="spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <GitPullRequest size={16} aria-hidden="true" />
+                    )}
+                    Abrir pull request
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void copyReport()}
+                >
+                  <Copy size={16} aria-hidden="true" />
+                  Copiar resumo
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={downloadReport}
+                >
+                  <Download size={16} aria-hidden="true" />
+                  Baixar proposta
+                </button>
+              </>
+            )}
+          </div>
+          <button
+            type="button"
+            className={`text-link ${styles.homeLink}`}
+            onClick={onGoHome}
+          >
+            Voltar ao início
+          </button>
+        </div>
+      ) : null}
+    </dialog>
+  );
+}

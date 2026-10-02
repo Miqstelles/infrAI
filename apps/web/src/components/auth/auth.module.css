@@ -1,0 +1,294 @@
+.page {
+  display: flex;
+  height: 100vh;
+  min-height: 560px;
+  background: var(--card);
+}
+
+/* ---------- Brand panel ---------- */
+.panel {
+  position: relative;
+  width: calc(44% + 112px);
+  max-width: 732px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 48px 56px;
+  overflow: hidden;
+  background: var(--panel);
+  color: #fff;
+}
+
+.panelCloud {
+  position: absolute;
+  right: -140px;
+  top: -70px;
+  color: var(--panel-cloud);
+  pointer-events: none;
+}
+
+.panelBrand {
+  position: relative;
+}
+
+.panelBody {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.panelTitle {
+  font: 600 38px/1.15 var(--font-display);
+  letter-spacing: -0.03em;
+  color: #fff;
+  text-wrap: pretty;
+}
+
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.step {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.stepNumber {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--panel-ink);
+  font: 600 14px var(--font-display);
+}
+
+.stepText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stepText strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.stepText span {
+  font-size: 14px;
+  color: var(--panel-sub);
+}
+
+/* ---------- Form column ---------- */
+.formColumn {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 32px 48px;
+  overflow: auto;
+  background: var(--card);
+}
+
+.topbar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 16px;
+}
+
+.mobileBrand {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+}
+
+.switch {
+  font-size: 14px;
+  color: var(--ink-3);
+}
+
+.switch button {
+  border: none;
+  background: none;
+  padding: 0;
+  font-weight: 600;
+  color: var(--brand-ink);
+}
+
+.switch button:hover {
+  text-decoration: underline;
+}
+
+.center {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 0;
+}
+
+.form {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.heading {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.heading h1 {
+  font: 600 32px/1.15 var(--font-display);
+  letter-spacing: -0.025em;
+}
+
+.heading p {
+  font-size: 15px;
+  color: var(--ink-3);
+}
+
+.github {
+  --btn-h: 46px;
+  gap: 10px;
+  font-size: 15px;
+}
+
+.hint {
+  margin-top: -8px;
+  font-size: 13px;
+  color: var(--ink-4);
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--ink-4);
+}
+
+.divider::before,
+.divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.forgot {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--brand-ink);
+}
+
+.forgot:hover {
+  text-decoration: underline;
+}
+
+.passwordField {
+  position: relative;
+  display: block;
+}
+
+.passwordField input {
+  padding-right: 44px;
+}
+
+.reveal {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  width: 32px;
+  height: 32px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-4);
+}
+
+.reveal:hover {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+.terms {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 14px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.terms em {
+  font-style: normal;
+  color: var(--brand-ink);
+}
+
+.submit {
+  --btn-h: 48px;
+  font-size: 15px;
+}
+
+@media (max-width: 900px) {
+  .panel {
+    display: none;
+  }
+
+  .mobileBrand {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 560px) {
+  .formColumn {
+    padding: 20px 16px;
+  }
+
+  .switch {
+    font-size: 13px;
+  }
+
+  .heading h1 {
+    font-size: 28px;
+  }
+}

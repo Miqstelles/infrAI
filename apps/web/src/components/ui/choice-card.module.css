@@ -1,0 +1,81 @@
+.card {
+  width: 100%;
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  color: var(--ink);
+  text-align: left;
+  transition:
+    border-color 160ms var(--ease-out),
+    background-color 160ms var(--ease-out);
+}
+
+.card[data-variant="action"]:hover:not(:disabled),
+.card[data-variant="radio"]:not([data-selected]):hover:not(:disabled) {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.card[data-selected] {
+  padding: 19.5px;
+  border: 1.5px solid var(--brand);
+  background: var(--brand-soft);
+}
+
+.card:disabled {
+  opacity: 0.6;
+}
+
+.radio {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  background: var(--card);
+}
+
+.card[data-selected] .radio {
+  border-color: var(--brand);
+}
+
+.card[data-selected] .radio::after {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--brand);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.title svg {
+  flex: none;
+  color: var(--brand-ink);
+}
+
+.description {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}

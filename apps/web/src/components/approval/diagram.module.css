@@ -1,0 +1,117 @@
+.viewport {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+  background-image: radial-gradient(var(--grid) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.canvas {
+  position: relative;
+  flex: none;
+  margin: auto;
+}
+
+.vpc {
+  position: absolute;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: 16px;
+}
+
+.vpc span {
+  position: absolute;
+  left: 14px;
+  top: -11px;
+  padding: 0 6px;
+  background: var(--bg);
+  font: 500 12px var(--font-mono);
+  color: var(--ink-4);
+  white-space: nowrap;
+}
+
+.lines {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.lines path {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 2;
+}
+
+.node {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  transition:
+    border-color 200ms var(--ease-out),
+    box-shadow 200ms var(--ease-out);
+}
+
+.node[data-change] {
+  border: 1.5px solid var(--brand);
+  box-shadow: var(--shadow-ring);
+  padding: 0 7.5px 0 11.5px;
+}
+
+.icon {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+}
+
+.node[data-neutral] .icon {
+  background: var(--sunken);
+  color: var(--ink-2);
+}
+
+.node[data-change] .icon {
+  background: var(--brand);
+  color: #fff;
+}
+
+.text {
+  min-width: 0;
+}
+
+.title {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.spec {
+  overflow: hidden;
+  font: 500 11px var(--font-mono);
+  color: var(--ink-4);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.badge {
+  position: absolute;
+  top: -10px;
+  right: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}

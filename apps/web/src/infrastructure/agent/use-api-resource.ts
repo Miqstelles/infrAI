@@ -37,17 +37,25 @@ export function useApiResource<T>(path: string) {
         });
     };
     load();
-    const subscription = getSupabaseBrowserClient()?.auth.onAuthStateChange(
-      (event) => {
-        if (event === "SIGNED_OUT" || event === "SIGNED_IN") {
-          request?.abort();
-          setState({ path, data: null, error: "" });
-          queueMicrotask(() => {
-            if (active) load();
-          });
-        }
-      },
-    );
+    const supabase = getSupabaseBrowserClient();
+    // supabase-js re-emits SIGNED_IN when the tab regains focus; only a
+    // different user (or a sign-out) should reload the data.
+    let userId: string | null | undefined;
+    void supabase?.auth.getSession().then(({ data }) => {
+      userId ??= data.session?.user.id ?? null;
+    });
+    const subscription = supabase?.auth.onAuthStateChange((event, session) => {
+      const nextUserId = session?.user.id ?? null;
+      if (event === "SIGNED_IN" && nextUserId === userId) return;
+      userId = nextUserId;
+      if (event === "SIGNED_OUT" || event === "SIGNED_IN") {
+        request?.abort();
+        setState({ path, data: null, error: "" });
+        queueMicrotask(() => {
+          if (active) load();
+        });
+      }
+    });
     return () => {
       active = false;
       request?.abort();

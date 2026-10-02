@@ -1,0 +1,35 @@
+.mark {
+  display: block;
+  flex: none;
+  color: var(--brand);
+}
+
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.logo[data-tone="inverse"] .mark {
+  color: #fff;
+}
+
+.wordmark {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1;
+  color: var(--ink);
+}
+
+.ai {
+  color: var(--brand-ink);
+}
+
+.wordmark[data-tone="inverse"] {
+  color: #fff;
+}
+
+.wordmark[data-tone="inverse"] .ai {
+  color: var(--panel-sub);
+}

@@ -1,0 +1,82 @@
+.stepper {
+  flex: 1;
+  max-width: 760px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.step:last-child {
+  flex: none;
+}
+
+.circle {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink-4);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.step[data-state="done"] .circle {
+  border-color: transparent;
+  background: var(--brand);
+  color: #fff;
+}
+
+.step[data-state="current"] .circle {
+  border-color: transparent;
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.step[data-state="current"] .label {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.line {
+  flex: 1;
+  height: 1px;
+  min-width: 12px;
+  background: var(--line);
+}
+
+.line[data-done] {
+  background: var(--brand);
+}
+
+@media (max-width: 860px) {
+  .label {
+    display: none;
+  }
+
+  .step[data-state="current"] .label {
+    display: inline;
+  }
+}

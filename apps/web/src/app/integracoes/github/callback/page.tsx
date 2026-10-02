@@ -1,11 +1,9 @@
-import { GitHubPopupCallback } from "../../../../components/github-popup-callback";
+import { GitHubPopupCallback } from "../../../../components/code/github-popup-callback";
 
 export const metadata = { title: "GitHub conectado" };
 
 type GitHubCallbackPageProps = Readonly<{
-  searchParams: Promise<{
-    account?: string | string[];
-  }>;
+  searchParams: Promise<{ account?: string | string[] }>;
 }>;
 
 export default async function GitHubCallbackPage({
@@ -15,6 +13,5 @@ export default async function GitHubCallbackPage({
   const account = Array.isArray(query.account)
     ? query.account[0]
     : query.account;
-
   return <GitHubPopupCallback {...(account ? { account } : {})} />;
 }

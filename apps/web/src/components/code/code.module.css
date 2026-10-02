@@ -1,0 +1,696 @@
+.screen {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
+}
+
+.headerTitle {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.repoTitle {
+  min-width: 0;
+  overflow: hidden;
+  font: 500 15px var(--font-mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.branchChip {
+  height: 28px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--card);
+  font: 500 12px var(--font-mono);
+}
+
+/* ---------- Pick ---------- */
+.pickScroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  padding: 48px 32px;
+  overflow: auto;
+}
+
+.pickInner {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.pickIntro {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pickIntro h1 {
+  font: 600 30px/1.15 var(--font-display);
+  letter-spacing: -0.025em;
+}
+
+.pickIntro p {
+  font-size: 15px;
+  color: var(--ink-3);
+}
+
+.repoCard {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+}
+
+.cardState {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 16px;
+  font-size: 14px;
+  color: var(--ink-3);
+  border-top: 1px solid var(--line-soft);
+}
+
+.repoCard > .cardState:first-child {
+  border-top: none;
+}
+
+.cardState svg {
+  color: var(--brand-ink);
+}
+
+.connect {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+}
+
+.connectIcon {
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.connectText {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.connectText strong {
+  font: 600 18px var(--font-display);
+  letter-spacing: -0.015em;
+}
+
+.connectText p {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink-3);
+}
+
+.connectActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.repoHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.account {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.account b {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.accountSelect {
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--card);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.manage {
+  flex: none;
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--brand-ink);
+}
+
+.manage:hover {
+  text-decoration: underline;
+}
+
+.searchWrap {
+  padding: 12px 16px;
+}
+
+.search {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink-5);
+  transition:
+    border-color 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out);
+}
+
+.search:focus-within {
+  border-color: var(--brand);
+  box-shadow: var(--shadow-ring);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.repoList {
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.repoRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  border: none;
+  border-top: 1px solid var(--line-soft);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  transition: background-color 120ms var(--ease-out);
+}
+
+.repoRow:hover:not([data-selected]) {
+  background: var(--bg-soft);
+}
+
+.repoRow[data-selected] {
+  background: var(--brand-soft);
+}
+
+.radio {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  background: var(--card);
+}
+
+.repoRow[data-selected] .radio {
+  border-color: var(--brand);
+}
+
+.repoRow[data-selected] .radio::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--brand);
+}
+
+.repoName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font: 500 14px var(--font-mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.repoMeta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.consent {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.consentCard {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.repoFoot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line-soft);
+  background: var(--bg-soft);
+}
+
+.footLabel {
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+.branch {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  font: 500 13px var(--font-mono);
+}
+
+.branch svg {
+  color: var(--ink-4);
+}
+
+.indexButton {
+  --btn-h: 40px;
+  margin-left: auto;
+}
+
+/* ---------- Indexing ---------- */
+.indexLayout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 24px;
+  padding: 28px 32px;
+  overflow: auto;
+}
+
+.tree {
+  width: 360px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+}
+
+.treeHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.treeHead > span:first-child {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.treeHead > span:last-child {
+  font-size: 12px;
+  color: var(--ink-4);
+}
+
+.treeBody {
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  font: 400 13px/1 var(--font-mono);
+}
+
+.fileRow {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 8px;
+  border-radius: 6px;
+  color: var(--ink-5);
+}
+
+.fileRow > svg:first-child {
+  flex: none;
+}
+
+.fileRow[data-state="done"] {
+  color: var(--ink);
+}
+
+.fileRow[data-state="current"] {
+  background: var(--brand-soft);
+  color: var(--brand-soft-ink);
+}
+
+.fileName {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fileBar {
+  height: 8px;
+  border-radius: 4px;
+  background: currentColor;
+  opacity: 0.35;
+}
+
+.fileStatus {
+  flex: none;
+  margin-left: auto;
+  color: var(--success);
+}
+
+.fileStatusOn {
+  flex: none;
+  margin-left: auto;
+  color: var(--brand-ink);
+}
+
+.treeMore {
+  padding: 10px 8px 4px;
+  font: 400 12px/1.4 var(--font-body);
+  color: var(--ink-4);
+}
+
+.indexMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.progressCard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+}
+
+.progressHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+.progressHead > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.progressHead h1 {
+  font: 600 28px/1.15 var(--font-display);
+  letter-spacing: -0.025em;
+}
+
+.progressHead p {
+  font-size: 15px;
+  color: var(--ink-3);
+}
+
+.percent {
+  font: 600 36px/1 var(--font-display);
+  letter-spacing: -0.03em;
+  color: var(--brand-ink);
+}
+
+.bar {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--sunken);
+}
+
+.bar span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--brand);
+  transition: width 400ms var(--ease-out);
+}
+
+.bar span[data-failed] {
+  background: var(--ink-5);
+}
+
+.indexSteps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin: 0;
+  padding: 16px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--line-soft);
+}
+
+.indexSteps li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 14px;
+  color: var(--ink-4);
+}
+
+.indexSteps li svg {
+  flex: none;
+  color: var(--ink-5);
+}
+
+.indexSteps li[data-state="done"] {
+  color: var(--ink);
+}
+
+.indexSteps li[data-state="done"] svg {
+  color: var(--success);
+}
+
+.indexSteps li[data-state="current"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.indexSteps li[data-state="current"] svg {
+  color: var(--brand-ink);
+}
+
+.inlineActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.inlineNote {
+  font-size: 13px;
+  color: var(--ink-4);
+}
+
+.cards {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-content: stretch;
+  gap: 20px;
+}
+
+.infoCard {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+}
+
+.infoCard h2 {
+  font: 600 16px var(--font-display);
+  letter-spacing: -0.015em;
+}
+
+.muted {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-4);
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tag {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  animation: infrai-fade-in 240ms var(--ease-out);
+}
+
+.signals {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.signals li {
+  display: flex;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.5;
+  animation: infrai-fade-in 240ms var(--ease-out);
+}
+
+.signals li svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--brand-ink);
+}
+
+.signals .mono,
+.signals :global(.mono) {
+  font-size: 13px;
+}
+
+.agentError {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.doneRow {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.doneButton {
+  --btn-h: 44px;
+  padding: 0 18px;
+}
+
+@media (max-width: 1080px) {
+  .cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 960px) {
+  .indexLayout {
+    flex-direction: column-reverse;
+    justify-content: flex-end;
+  }
+
+  .tree {
+    width: 100%;
+  }
+
+  .cards {
+    flex: none;
+  }
+
+  .indexSteps {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .pickScroll {
+    padding: 24px 16px;
+  }
+
+  .indexLayout {
+    padding: 16px;
+  }
+
+  .progressCard {
+    padding: 20px;
+  }
+
+  .repoFoot {
+    flex-wrap: wrap;
+  }
+
+  .indexButton {
+    width: 100%;
+  }
+
+  .repoMeta {
+    display: none;
+  }
+}

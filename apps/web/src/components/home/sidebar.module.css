@@ -1,0 +1,176 @@
+.sidebar {
+  width: 288px;
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 16px 12px;
+  border-right: 1px solid var(--line);
+  background: var(--side);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  padding: 4px 8px;
+  color: var(--ink);
+}
+
+.newButton {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  transition: border-color 160ms var(--ease-out);
+}
+
+.newButton:hover {
+  border-color: var(--brand);
+}
+
+.newButton svg {
+  color: var(--brand-ink);
+}
+
+.recents {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+}
+
+.recentsLabel {
+  padding: 0 10px 6px;
+}
+
+.recentsEmpty {
+  padding: 4px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-4);
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+  transition: background-color 120ms var(--ease-out);
+}
+
+.row:hover,
+.row:focus-within {
+  background: var(--hover);
+}
+
+.recent {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  display: block;
+  padding: 0 10px;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 36px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+}
+
+.recent:hover {
+  color: var(--ink);
+}
+
+.delete {
+  margin-right: 2px;
+  opacity: 0;
+}
+
+.row:hover .delete,
+.delete:focus-visible {
+  opacity: 1;
+}
+
+.delete:hover {
+  color: var(--danger-ink) !important;
+}
+
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 10px;
+}
+
+.skeleton span {
+  height: 14px;
+  border-radius: 6px;
+  background: var(--sunken);
+  animation: infrai-pulse 1.4s ease-in-out infinite;
+}
+
+.skeleton span:nth-child(2) {
+  width: 70%;
+}
+
+.skeleton span:nth-child(3) {
+  width: 84%;
+}
+
+.footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.avatar {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--avatar);
+  color: var(--avatar-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.who {
+  flex: 1;
+  min-width: 0;
+}
+
+.name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.plan {
+  font-size: 12px;
+  color: var(--ink-4);
+}
+
+@media (max-width: 860px) {
+  .sidebar {
+    display: none;
+  }
+}
