@@ -1,0 +1,17 @@
+<!-- @dsCard group="Components" viewport="700x260" name="Marca" -->
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><link rel="stylesheet" href="../../styles.css">
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js"></script>
+<script src="../../ds-loader.js"></script></head>
+<body style="background:var(--surface-card);padding:24px"><div id="root"></div>
+<script type="text/babel">
+const DS=window.DS;
+const {Logo}=DS;
+ReactDOM.createRoot(document.getElementById('root')).render(<div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+<div style={{height:100,display:'flex',alignItems:'center',justifyContent:'center',border:'1px solid var(--border-default)',borderRadius:14}}><Logo size={44}/></div>
+<div style={{height:100,display:'flex',alignItems:'center',justifyContent:'center',background:'var(--bg-dark)',borderRadius:14}}><Logo size={44} tone="inverse"/></div>
+<div style={{height:80,display:'flex',alignItems:'center',justifyContent:'center',gap:16,border:'1px solid var(--border-default)',borderRadius:14}}><Logo size={28} highlightAI={false}/><span style={{color:'var(--text-primary)'}}><Logo size={28} tone="mono"/></span></div>
+<div style={{height:80,display:'flex',alignItems:'center',justifyContent:'center',gap:16,border:'1px solid var(--border-default)',borderRadius:14}}><Logo variant="mark" size={40}/><div style={{width:48,height:48,borderRadius:12,background:'var(--bg-dark)',display:'flex',alignItems:'center',justifyContent:'center'}}><Logo variant="mark" tone="inverse" size={32}/></div><Logo variant="mark" size={16}/></div>
+</div>);
+</script></body></html>

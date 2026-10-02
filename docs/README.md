@@ -34,6 +34,10 @@ voltam ao estado inicial a cada reinício, e os dois processos escutam apenas em
 O servidor de demonstração emite tokens falsos e não deve ser usado como backend
 real. Ele não faz parte do build do frontend nem da API.
 
+## Design
+
+- [Handoff do Claude Design: protótipo navegável, design system e logos](design-system/design_handoff_infrai/README.md)
+
 ## Planejamento
 
 - [Planejamento do projeto](planejamento/planejamento-do-projeto.md)

@@ -1,0 +1,29 @@
+<!-- @dsCard group="Web app" viewport="1280x800" name="infrAI Web app" -->
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>infrAI</title>
+<link rel="icon" href="../../assets/favicon.svg">
+<link rel="stylesheet" href="../../styles.css">
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js"></script>
+<script src="../../ds-loader.js"></script>
+</head><body><div id="root"></div>
+<script type="text/babel" src="AppShell.jsx"></script>
+<script type="text/babel" src="LoginScreen.jsx"></script>
+<script type="text/babel" src="NewRecommendation.jsx"></script>
+<script type="text/babel" src="RecommendationResult.jsx"></script>
+<script type="text/babel" src="HistoryScreen.jsx"></script>
+<script type="text/babel">
+function App(){
+  const {Button}=window.DS;
+  const [route,setRoute]=React.useState(()=>localStorage.getItem('infrai-kit-route')||'result');
+  const go=r=>{setRoute(r);localStorage.setItem('infrai-kit-route',r);};
+  if(route==='login')return <LoginScreen onLogin={()=>go('new')}/>;
+  const meta={new:['Nova recomendação',null],result:['Recomendação',<Button variant="secondary" size="sm" iconLeft="plus" onClick={()=>go('new')}>Nova</Button>],history:['Recomendações',<Button size="sm" iconLeft="plus" onClick={()=>go('new')}>Nova recomendação</Button>]}[route];
+  return <AppShell route={route} go={go} title={meta[0]} actions={meta[1]}>
+    {route==='new'&&<NewRecommendation onDone={()=>go('result')}/>}
+    {route==='result'&&<RecommendationResult/>}
+    {route==='history'&&<HistoryScreen onOpen={()=>go('result')}/>}
+  </AppShell>;
+}
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script></body></html>

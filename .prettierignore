@@ -8,6 +8,9 @@
 **/generated/
 tmp/
 
+# Design handoff exported from Claude Design, kept exactly as exported
+docs/design-system/
+
 # Secrets and local tooling
 .env*
 .agents/

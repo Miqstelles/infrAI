@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<style>body{margin:0;background:#E9E3DF;font-family:'Sora',sans-serif;color:#2A1D1A}a{color:#AC4430;text-decoration:none}a:hover{color:#8B3526}</style>
+</helmet>
+<section style="padding:64px;display:flex;flex-direction:column;gap:28px;background:#14100E">
+  <div style="display:flex;flex-direction:column;gap:6px">
+    <div style="font:500 13px 'IBM Plex Mono';letter-spacing:0.08em;text-transform:uppercase;color:#94857E">infrAI · telas escolhidas</div>
+    <h1 style="margin:0;font:600 36px 'Sora';letter-spacing:-0.02em;color:#F3ECE8">Dark mode</h1>
+  </div>
+  <div style="display:flex;gap:48px;width:max-content">
+    <div id="1c-dark" style="display:flex;flex-direction:column;gap:12px"><span style="font:600 16px 'Sora';color:#F3ECE8">1c · Login e cadastro</span><div style="width:1440px;height:900px;border-radius:12px;overflow:hidden"><dc-import name="FluxoCompleto" theme="dark" start="login" embedded="{{ true }}" frozen="{{ true }}" hint-size="1440px,900px" style="width:1440px;height:900px"></dc-import></div></div>
+    <div id="2a-dark" style="display:flex;flex-direction:column;gap:12px"><span style="font:600 16px 'Sora';color:#F3ECE8">2a · Tela inicial</span><div style="width:1440px;height:900px;border-radius:12px;overflow:hidden"><dc-import name="FluxoCompleto" theme="dark" start="home" embedded="{{ true }}" frozen="{{ true }}" hint-size="1440px,900px" style="width:1440px;height:900px"></dc-import></div></div>
+    <div id="3b-dark" style="display:flex;flex-direction:column;gap:12px"><span style="font:600 16px 'Sora';color:#F3ECE8">3b · Tenho uma ideia</span><div style="width:1440px;height:900px;border-radius:12px;overflow:hidden"><dc-import name="FluxoCompleto" theme="dark" start="idea" embedded="{{ true }}" frozen="{{ true }}" hint-size="1440px,900px" style="width:1440px;height:900px"></dc-import></div></div>
+    <div id="4b-dark" style="display:flex;flex-direction:column;gap:12px"><span style="font:600 16px 'Sora';color:#F3ECE8">4b · Já tenho o código</span><div style="width:1440px;height:900px;border-radius:12px;overflow:hidden"><dc-import name="FluxoCompleto" theme="dark" start="code-index" embedded="{{ true }}" frozen="{{ true }}" hint-size="1440px,900px" style="width:1440px;height:900px"></dc-import></div></div>
+    <div id="5b-dark" style="display:flex;flex-direction:column;gap:12px"><span style="font:600 16px 'Sora';color:#F3ECE8">5b · Aprovar infraestrutura</span><div style="width:1440px;height:900px;border-radius:12px;overflow:hidden"><dc-import name="FluxoCompleto" theme="dark" start="approve-changed" embedded="{{ true }}" frozen="{{ true }}" hint-size="1440px,900px" style="width:1440px;height:900px"></dc-import></div></div>
+  </div>
+</section>
+<section style="padding:64px;display:flex;flex-direction:column;gap:28px">
+  <div style="display:flex;flex-direction:column;gap:6px">
+    <div style="font:500 13px 'IBM Plex Mono';letter-spacing:0.08em;text-transform:uppercase;color:#857770">infrAI · telas escolhidas · <a href="FluxoCompleto.dc.html">abrir fluxo navegável</a></div>
+    <h1 style="margin:0;font:600 36px 'Sora';letter-spacing:-0.02em">Light mode</h1>
+  </div>
+  <div style="display:flex;gap:48px;width:max-content">
+    <div id="1c-light" style="display:flex;flex-direction:column;gap:12px"><span style="font:600 16px 'Sora'">1c · Login e cadastro (formulário à direita)</span><div style="width:1440px;height:900px;border-radius:12px;overflow:hidden;box-shadow:0 20px 50px rgba(42,29,26,.12)"><dc-import name="FluxoCompleto" theme="light" start="login" embedded="{{ true }}" frozen="{{ true }}" hint-size="1440px,900px" style="width:1440px;height:900px"></dc-import></div></div>
+    <div id="2a-light" style="display:flex;flex-direction:column;gap:12px"><span style="font:600 16px 'Sora'">2a · Tela inicial</span><div style="width:1440px;height:900px;border-radius:12px;overflow:hidden;box-shadow:0 20px 50px rgba(42,29,26,.12)"><dc-import name="FluxoCompleto" theme="light" start="home" embedded="{{ true }}" frozen="{{ true }}" hint-size="1440px,900px" style="width:1440px;height:900px"></dc-import></div></div>
+    <div id="3b-light" style="display:flex;flex-direction:column;gap:12px"><span style="font:600 16px 'Sora'">3b · Tenho uma ideia</span><div style="width:1440px;height:900px;border-radius:12px;overflow:hidden;box-shadow:0 20px 50px rgba(42,29,26,.12)"><dc-import name="FluxoCompleto" theme="light" start="idea" embedded="{{ true }}" frozen="{{ true }}" hint-size="1440px,900px" style="width:1440px;height:900px"></dc-import></div></div>
+    <div id="4b-light" style="display:flex;flex-direction:column;gap:12px"><span style="font:600 16px 'Sora'">4b · Já tenho o código</span><div style="width:1440px;height:900px;border-radius:12px;overflow:hidden;box-shadow:0 20px 50px rgba(42,29,26,.12)"><dc-import name="FluxoCompleto" theme="light" start="code-index" embedded="{{ true }}" frozen="{{ true }}" hint-size="1440px,900px" style="width:1440px;height:900px"></dc-import></div></div>
+    <div id="5b-light" style="display:flex;flex-direction:column;gap:12px"><span style="font:600 16px 'Sora'">5b · Aprovar infraestrutura</span><div style="width:1440px;height:900px;border-radius:12px;overflow:hidden;box-shadow:0 20px 50px rgba(42,29,26,.12)"><dc-import name="FluxoCompleto" theme="light" start="approve-changed" embedded="{{ true }}" frozen="{{ true }}" hint-size="1440px,900px" style="width:1440px;height:900px"></dc-import></div></div>
+  </div>
+</section>
+</x-dc>
+</body>
+</html>

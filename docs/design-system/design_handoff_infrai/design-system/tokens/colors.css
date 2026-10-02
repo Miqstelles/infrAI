@@ -1,0 +1,27 @@
+:root{
+  /* Terracota — cor da marca */
+  --terra-50:#FBF1EE;--terra-100:#F6DFD8;--terra-200:#EDBDAF;--terra-300:#E57A62;--terra-400:#D96A50;
+  --terra-500:#C8553D;--terra-600:#AC4430;--terra-700:#8B3526;--terra-800:#6A281D;--terra-900:#4A1C15;
+  /* Areia — neutros quentes */
+  --sand-0:#FFFFFF;--sand-25:#FCFAF8;--sand-50:#F7F3F0;--sand-100:#EFE9E5;--sand-200:#E2D9D4;--sand-300:#CBBFB9;
+  --sand-400:#A89A93;--sand-500:#857770;--sand-600:#665A54;--sand-700:#4A3F3B;--sand-800:#342926;--sand-900:#2A1D1A;--sand-950:#221715;
+  /* Semânticas */
+  --green-50:#EAF5EF;--green-500:#2F8A5B;--green-700:#1F6442;
+  --ochre-50:#FBF3E4;--ochre-500:#B7791F;--ochre-700:#855712;
+  --red-50:#FBECEC;--red-500:#B42D3A;--red-700:#8A1F2A;
+  --blue-50:#EBF1F8;--blue-500:#3B6EA8;--blue-700:#2A5282;
+
+  /* Aliases semânticos */
+  --brand:var(--terra-500);--brand-hover:var(--terra-600);--brand-press:var(--terra-700);
+  --brand-subtle:var(--terra-50);--brand-on-dark:var(--terra-300);
+  --bg-app:var(--sand-50);--bg-dark:var(--sand-950);
+  --surface-card:var(--sand-0);--surface-muted:var(--sand-25);--surface-sunken:var(--sand-100);--surface-inverse:var(--sand-900);
+  --text-primary:var(--sand-900);--text-secondary:var(--sand-600);--text-muted:var(--sand-500);
+  --text-on-brand:#FFFFFF;--text-on-dark:var(--sand-50);--text-link:var(--terra-600);
+  --border-subtle:var(--sand-100);--border-default:var(--sand-200);--border-strong:var(--sand-300);--border-focus:var(--terra-500);
+  --success:var(--green-500);--success-bg:var(--green-50);--success-fg:var(--green-700);
+  --warning:var(--ochre-500);--warning-bg:var(--ochre-50);--warning-fg:var(--ochre-700);
+  --danger:var(--red-500);--danger-bg:var(--red-50);--danger-fg:var(--red-700);
+  --info:var(--blue-500);--info-bg:var(--blue-50);--info-fg:var(--blue-700);
+  --code-bg:var(--sand-950);--code-fg:#F3E9E4;--code-comment:#8F7F78;--code-key:#E57A62;--code-string:#E3B26A;
+}
