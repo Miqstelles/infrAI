@@ -1259,6 +1259,6 @@ export function startDemoServer(port = 3999) {
   });
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, () => resolve(server));
+    server.listen(port, "localhost", () => resolve(server));
   });
 }

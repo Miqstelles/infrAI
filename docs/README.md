@@ -16,6 +16,24 @@ compartilhada `.prettierrc.json`. No editor, selecione a extensão do Prettier c
 formatador e ative a formatação ao salvar. Arquivos gerados, segredos e migrations
 ficam fora da formatação; os schemas Prisma continuam usando `pnpm db:format`.
 
+## Modo demonstração
+
+Para ver o frontend sem banco, Supabase, GitHub App ou chave de IA, execute na
+raiz do monorepo:
+
+```bash
+pnpm demo
+```
+
+O comando sobe o frontend em `http://localhost:3000` e um servidor em memória
+(`scripts/demo/server.mjs`, porta 3999) que imita a API e o Supabase Auth. Entre
+com qualquer e-mail e senha; o login com GitHub também é simulado. Os dados
+voltam ao estado inicial a cada reinício, e os dois processos escutam apenas em
+`localhost`. Use `DEMO_WEB_PORT` e `DEMO_API_PORT` para trocar as portas.
+
+O servidor de demonstração emite tokens falsos e não deve ser usado como backend
+real. Ele não faz parte do build do frontend nem da API.
+
 ## Planejamento
 
 - [Planejamento do projeto](planejamento/planejamento-do-projeto.md)

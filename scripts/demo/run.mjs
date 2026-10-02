@@ -31,17 +31,21 @@ try {
 }
 
 const backend = `http://localhost:${apiPort}`;
-const child = spawn(next, ["dev", web, "-p", String(webPort)], {
-  cwd: web,
-  stdio: ["inherit", "pipe", "inherit"],
-  env: {
-    ...process.env,
-    NEXT_TELEMETRY_DISABLED: "1",
-    NEXT_PUBLIC_SUPABASE_URL: backend,
-    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "demo",
-    NEXT_PUBLIC_API_URL: backend,
+const child = spawn(
+  next,
+  ["dev", web, "-H", "localhost", "-p", String(webPort)],
+  {
+    cwd: web,
+    stdio: ["inherit", "pipe", "inherit"],
+    env: {
+      ...process.env,
+      NEXT_TELEMETRY_DISABLED: "1",
+      NEXT_PUBLIC_SUPABASE_URL: backend,
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "demo",
+      NEXT_PUBLIC_API_URL: backend,
+    },
   },
-});
+);
 
 let announced = false;
 child.stdout.on("data", (chunk) => {
