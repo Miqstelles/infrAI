@@ -2,6 +2,7 @@
 
 import {
   Fragment,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -51,6 +52,7 @@ import {
   type ProposalDiff,
 } from "../../lib/proposal";
 import { terraformPreview } from "../../lib/terraform-preview";
+import { generationCorrection } from "../../lib/terraform-messages";
 import { useRequiredSession } from "../auth/auth-provider";
 import { CloudMark } from "../brand/logo";
 import { useInspection } from "../code/use-inspection";
@@ -67,10 +69,18 @@ import styles from "./approval.module.css";
 type Tab = "diagram" | "res" | "tf";
 type Pending = { text: string; kickoff: boolean };
 
-export function ApprovalScreen({ projectId }: { projectId: string }) {
+type ApprovalScreenProps = {
+  projectId: string;
+  correctionCode?: string | undefined;
+};
+
+export function ApprovalScreen({
+  projectId,
+  correctionCode,
+}: ApprovalScreenProps) {
   const session = useRequiredSession();
   if (!session) return <FullScreenStatus />;
-  return <Approval projectId={projectId} />;
+  return <Approval projectId={projectId} correctionCode={correctionCode} />;
 }
 
 function stackFromDescription(description: string): string {
@@ -87,7 +97,7 @@ function useStableProject(projectId: string) {
   return { ...resource, data: resource.data ?? last.current };
 }
 
-function Approval({ projectId }: { projectId: string }) {
+function Approval({ projectId, correctionCode }: ApprovalScreenProps) {
   const router = useRouter();
   const {
     data: project,
@@ -107,6 +117,10 @@ function Approval({ projectId }: { projectId: string }) {
   const [chatError, setChatError] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
   const [text, setText] = useState("");
+  const [correctionNote, setCorrectionNote] = useState("");
+  const [focusCorrection, setFocusCorrection] = useState(false);
+  const composerRef = useRef<HTMLInputElement>(null);
+  const preparedCorrection = useRef<string | null>(null);
   const [tab, setTab] = useState<Tab>("diagram");
   const [diffs, setDiffs] = useState<Record<string, ProposalDiff>>({});
   const [familyChanges, setFamilyChanges] = useState<
@@ -186,6 +200,52 @@ function Approval({ projectId }: { projectId: string }) {
   const canChat = agentEnabled === true && !pending && !locked;
   const turns = session?.turns ?? [];
 
+  const requestCorrection = useCallback(
+    (prompt: string) => {
+      setModalOpen(false);
+      const next = text.includes(prompt)
+        ? text
+        : text.trim()
+          ? `${text} ${prompt}`
+          : prompt;
+      if (next.length > 4000) {
+        setChatError(
+          "Seu pedido já está quase no limite de texto. Envie ou reduza a mensagem antes de preparar a correção.",
+        );
+        setCorrectionNote("");
+      } else {
+        setText(next);
+        setChatError("");
+        setCorrectionNote(
+          "Pedido de correção preparado. Revise a mensagem e envie para a IA.",
+        );
+      }
+      setFocusCorrection(true);
+    },
+    [text],
+  );
+
+  useEffect(() => {
+    if (
+      !project ||
+      !correctionCode ||
+      preparedCorrection.current === correctionCode
+    )
+      return;
+    const correction = generationCorrection(correctionCode);
+    if (!correction) return;
+    preparedCorrection.current = correctionCode;
+    requestCorrection(correction.prompt);
+    router.replace(`/projetos/${projectId}`, { scroll: false });
+  }, [correctionCode, project, projectId, requestCorrection, router]);
+
+  useEffect(() => {
+    if (!focusCorrection || modalOpen || !composerRef.current) return;
+    composerRef.current.focus();
+    composerRef.current.scrollIntoView({ block: "nearest" });
+    setFocusCorrection(false);
+  }, [focusCorrection, modalOpen, project]);
+
   useEffect(() => {
     if (baseline === undefined && session !== undefined && project)
       setBaseline(proposal?.total ?? null);
@@ -198,6 +258,7 @@ function Approval({ projectId }: { projectId: string }) {
   async function send(raw: string, kickoff = false) {
     const message = raw.trim();
     if (!message || !canChat) return;
+    setCorrectionNote("");
     // A fresh id per attempt: reusing one after a failed turn would only
     // return that failed turn again.
     const requestId = crypto.randomUUID();
@@ -605,11 +666,17 @@ function Approval({ projectId }: { projectId: string }) {
               ) : null}
             </p>
           ) : null}
+          {correctionNote ? (
+            <p className={styles.chatNote} role="status">
+              {correctionNote}
+            </p>
+          ) : null}
           <form className={styles.composer} onSubmit={onSubmit}>
             <label htmlFor="change-request" className="visually-hidden">
               Pedir mudança à IA
             </label>
             <input
+              ref={composerRef}
               id="change-request"
               value={text}
               maxLength={4000}
@@ -780,6 +847,8 @@ function Approval({ projectId }: { projectId: string }) {
             !!confirmedId && inspectionReady && !hasExistingTerraform
           }
           onGenerate={() => generate(confirmedId, true)}
+          canRequestCorrection={canChat}
+          onRequestCorrection={requestCorrection}
         />
       ) : null}
     </div>

@@ -9,6 +9,7 @@ import {
   LoaderCircle,
   ArrowLeft,
   Check,
+  Sparkles,
 } from "lucide-react";
 import {
   apiRequest,
@@ -30,7 +31,11 @@ import { FlowHeader } from "../flow/flow-header";
 import { createZip, downloadBlob } from "../../lib/zip";
 import styles from "./codebase.module.css";
 import { latestRecommendation } from "../../lib/proposal";
-import { generationStage, generationError } from "../../lib/terraform-messages";
+import {
+  generationCorrection,
+  generationStage,
+  generationError,
+} from "../../lib/terraform-messages";
 
 const DEFAULT_STACK: ScaffoldStack = {
   frontend: "next",
@@ -318,6 +323,9 @@ function Codebase({
   const published = artifact?.status === "PUBLISHED";
   const generating = artifact?.status === "GENERATING";
   const generationFailed = artifact?.status === "FAILED";
+  const correction = generationFailed
+    ? generationCorrection(artifact?.errorCode)
+    : null;
   const publishing = artifact?.status === "PUBLISHING" && !artifact.canRetry;
   if (!loaded) return <FullScreenStatus label="Carregando a codebase…" />;
   return (
@@ -572,12 +580,27 @@ function Codebase({
                 {file?.content}
               </pre>
             </div>
-            {artifact.errorCode ? (
+            {artifact.errorCode || generationFailed ? (
               <p className="notice notice-error" role="alert">
                 {(generationFailed
                   ? generationError(artifact.errorCode)
-                  : ERRORS[artifact.errorCode]) ??
+                  : ERRORS[artifact.errorCode ?? ""]) ??
                   "Não foi possível concluir a publicação. Confira a conexão e tente de novo."}
+                {correction ? (
+                  <span className={styles.generationRecovery}>
+                    <Link
+                      className="btn btn-secondary"
+                      href={`/projetos/${projectId}?corrigir=${correction.code}`}
+                    >
+                      <Sparkles size={16} aria-hidden="true" />
+                      Revisar com a IA
+                    </Link>
+                    <span>
+                      O pedido será preenchido no chat para você revisar e
+                      enviar.
+                    </span>
+                  </span>
+                ) : null}
               </p>
             ) : null}
             {published && artifact.repositoryUrl ? (

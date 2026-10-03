@@ -745,6 +745,19 @@
   color: var(--danger-ink);
 }
 
+.generationRecovery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+
+.generationRecovery > span {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
 .check[data-state="warn"] {
   color: var(--warn-ink);
 }

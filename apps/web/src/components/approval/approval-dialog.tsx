@@ -14,12 +14,17 @@ import {
   GitPullRequest,
   LoaderCircle,
   RotateCcw,
+  Sparkles,
   X,
 } from "lucide-react";
 import { formatUsd } from "../../lib/format";
 import { proposalReport } from "../../lib/proposal-report";
 import type { Proposal } from "../../lib/proposal";
-import { generationError, generationStage } from "../../lib/terraform-messages";
+import {
+  generationCorrection,
+  generationError,
+  generationStage,
+} from "../../lib/terraform-messages";
 import { createZip, downloadBlob } from "../../lib/zip";
 import modal from "../ui/modal.module.css";
 import styles from "./approval.module.css";
@@ -77,6 +82,8 @@ type ApprovalDialogProps = Readonly<{
   hasExistingTerraform: boolean;
   canGenerate: boolean;
   onGenerate: () => void;
+  canRequestCorrection: boolean;
+  onRequestCorrection: (prompt: string) => void;
 }>;
 
 export function ApprovalDialog({
@@ -93,6 +100,8 @@ export function ApprovalDialog({
   hasExistingTerraform,
   canGenerate,
   onGenerate,
+  canRequestCorrection,
+  onRequestCorrection,
 }: ApprovalDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [consent, setConsent] = useState(false);
@@ -117,6 +126,7 @@ export function ApprovalDialog({
   const artifact = delivery.artifact;
   const valid = !!artifact?.valid;
   const failed = artifact?.generationStatus === "FALHOU";
+  const correction = failed ? generationCorrection(artifact?.errorCode) : null;
   const running =
     delivery.busy === "prepare" ||
     delivery.generating ||
@@ -203,7 +213,25 @@ export function ApprovalDialog({
     );
   else if (failed)
     generationRow = (
-      <CheckRow state="error">{generationError(artifact?.errorCode)}</CheckRow>
+      <CheckRow state="error">
+        {generationError(artifact?.errorCode)}
+        {correction ? (
+          <span className={styles.generationRecovery}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={!canRequestCorrection}
+              onClick={() => onRequestCorrection(correction.prompt)}
+            >
+              <Sparkles size={16} aria-hidden="true" />
+              Revisar com a IA
+            </button>
+            <span>
+              O pedido será preenchido no chat para você revisar e enviar.
+            </span>
+          </span>
+        ) : null}
+      </CheckRow>
     );
   else if (valid)
     generationRow = (
