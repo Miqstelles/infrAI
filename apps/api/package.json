@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "build": "nest build",
     "dev": "nest start --watch --env-file ../../.env",
@@ -10,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test:logging": "pnpm build && node --test test/logging.test.mjs",
     "test:github": "pnpm build && node --test test/github-reconnection.test.mjs",
+    "test:codebase": "pnpm build && node --test test/codebase.test.mjs",
     "test:agent": "pnpm build && node --test test/agent.test.mjs test/agent-limits.test.mjs test/agent-tool-repair.test.mjs",
     "test:terraform": "pnpm build && node --test test/terraform.test.mjs",
     "test:terraform:dynamic": "pnpm build && node --test test/dynamic-terraform.test.mjs test/hcl-functions.test.mjs test/hcl-encoding.test.mjs test/hcl-preparation.test.mjs",
@@ -32,6 +36,7 @@
     "class-transformer": "0.5.1",
     "class-validator": "0.15.1",
     "cookie-parser": "1.4.7",
+    "create-better-t-stack": "3.44.2",
     "helmet": "8.1.0",
     "jose": "6.2.12",
     "pg": "8.23.0",

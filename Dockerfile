@@ -1,5 +1,5 @@
 FROM hashicorp/terraform:1.14.5 AS terraform
-FROM node:20.20-alpine AS build
+FROM node:22.23-alpine AS build
 
 ENV CI=true
 
@@ -16,7 +16,7 @@ RUN pnpm exec prisma generate --generator apiClient \
   && pnpm --filter @infrai/api build
 RUN pnpm --filter @infrai/api deploy --prod --legacy /opt/infrai-api
 
-FROM node:20.20-alpine AS runtime
+FROM node:22.23-alpine AS runtime
 
 ENV NODE_ENV=production
 ENV API_PORT=3001

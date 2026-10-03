@@ -296,9 +296,9 @@ test("OAuth callback without installation_id uses reconnection and still require
     { webAppUrl: "https://web.example.com" },
     {},
     {
-      consume: async () => {
+      consumeContext: async () => {
         calls.push("consume");
-        return "owner";
+        return { ownerId: "owner", context: null };
       },
     },
     {

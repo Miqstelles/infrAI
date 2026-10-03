@@ -8,6 +8,7 @@ import { GitHubRepository } from "../github/github.repository.js";
 import { IdentityRepository } from "../identity/identity.repository.js";
 import { SourceRepository } from "../source/source.repository.js";
 import { TerraformRepository } from "../terraform/terraform.repository.js";
+import { CodebaseRepository } from "../codebase/codebase.repository.js";
 
 const repositories = [
   AgentRepository,
@@ -18,6 +19,7 @@ const repositories = [
   IdentityRepository,
   SourceRepository,
   TerraformRepository,
+  CodebaseRepository,
 ];
 @Module({
   imports: [DatabaseModule],

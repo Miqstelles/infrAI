@@ -40,6 +40,8 @@ real. Ele não faz parte do build do frontend nem da API.
 
 ## Planejamento
 
+- [Codebase inicial com Better-T-Stack e publicação no GitHub](github/codebase-better-t-stack.md)
+
 - [Planejamento do projeto](planejamento/planejamento-do-projeto.md)
 - [Planejamento da metodologia](planejamento/planejamento-da-metodologia.md)
 - [Análise da mudança para agente de IA e recomendação inicial de LLM](planejamento/analise-mudanca-agente-ia.md)

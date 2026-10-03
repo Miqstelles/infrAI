@@ -167,6 +167,7 @@ export class GitHubRepository {
     stateHash: string,
     now: Date,
     expiresAt: Date,
+    context?: Prisma.InputJsonValue,
   ) {
     return this.prisma.$transaction([
       this.prisma.gitHubOAuthState.deleteMany({
@@ -180,6 +181,7 @@ export class GitHubRepository {
           ownerId,
           stateHash: stateHash,
           expiresAt: expiresAt,
+          ...(context ? { context } : {}),
         },
       }),
     ]);
@@ -187,7 +189,7 @@ export class GitHubRepository {
   findOAuthState(stateHash: string) {
     return this.prisma.gitHubOAuthState.findUnique({
       where: { stateHash: stateHash },
-      select: { expiresAt: true, consumedAt: true },
+      select: { expiresAt: true, consumedAt: true, context: true },
     });
   }
   consumeOAuthState(stateHash: string, now: Date) {
