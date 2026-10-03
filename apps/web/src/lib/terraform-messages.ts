@@ -49,6 +49,10 @@ const ERRORS: Record<string, string> = {
   TERRAFORM_UNAVAILABLE:
     "Não foi possível rodar a validação do Terraform. Confira o ambiente da API.",
   GENERATION_EXPIRED: "O prazo da geração expirou. Gere de novo.",
+  ARCHITECTURE_CHANGED:
+    "A arquitetura aprovada mudou. Revise a proposta e gere o pacote novamente.",
+  PROJECT_UNAVAILABLE:
+    "O projeto ou a conexão com o GitHub não estão disponíveis. Confira o projeto e reconecte o GitHub.",
 };
 
 export function generationError(code?: string | null): string {

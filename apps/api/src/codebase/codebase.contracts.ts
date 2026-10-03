@@ -21,6 +21,8 @@ export const prepareCodebaseSchema = z.strictObject({
   repositoryName: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/),
   private: z.boolean(),
   stack: scaffoldStackSchema,
+  recommendationId: z.uuid(),
+  alternativeId: z.uuid(),
 });
 export const publicationContextSchema = z.strictObject({
   purpose: z.literal("codebase"),

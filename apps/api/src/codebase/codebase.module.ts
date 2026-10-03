@@ -5,9 +5,17 @@ import { GitHubModule } from "../github/github.module.js";
 import { CodebaseController } from "./codebase.controller.js";
 import { CodebaseService } from "./codebase.service.js";
 import { ScaffoldGenerator } from "./scaffold-generator.js";
+import { TerraformModule } from "../terraform/terraform.module.js";
+import { CodebaseWorker } from "./codebase.worker.js";
+import { TerraformValidator } from "../terraform/terraform-validator.js";
 @Module({
-  imports: [AuthModule, RepositoriesModule, GitHubModule],
+  imports: [AuthModule, RepositoriesModule, GitHubModule, TerraformModule],
   controllers: [CodebaseController],
-  providers: [CodebaseService, ScaffoldGenerator],
+  providers: [
+    CodebaseService,
+    ScaffoldGenerator,
+    CodebaseWorker,
+    TerraformValidator,
+  ],
 })
 export class CodebaseModule {}

@@ -232,6 +232,7 @@ export class TerraformRepository {
     ownerId: string,
     projectId: string,
     recommendationId: string,
+    alternativeId?: string,
   ) {
     // Only recommendations confirmed by this owner's agent session are eligible.
     const session = await this.db.agentSession.findFirst({
@@ -248,6 +249,7 @@ export class TerraformRepository {
       );
     const alternative = await this.db.architectureAlternative.findFirst({
       where: {
+        ...(alternativeId ? { id: alternativeId } : {}),
         recommendationId,
         recommendation: {
           status: "CONCLUIDA",

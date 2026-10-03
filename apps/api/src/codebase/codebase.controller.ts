@@ -28,7 +28,7 @@ export class CodebaseController {
   ) {
     return this.service.latest(user.id, projectId);
   }
-  @Post("prepare") @HttpCode(201) prepare(
+  @Post("prepare") @HttpCode(202) prepare(
     @CurrentUser() user: AuthenticatedUser,
     @Param("projectId", ParseUUIDPipe) projectId: string,
     @Body() body: unknown,

@@ -5,7 +5,8 @@ import {
 } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { PrismaService } from "../database/prisma.service.js";
-import type { Prisma } from "../generated/prisma/client.js";
+import { Prisma } from "../generated/prisma/client.js";
+import { scaffoldHash, type ScaffoldFile } from "./codebase.contracts.js";
 
 @Injectable()
 export class CodebaseRepository {
@@ -38,6 +39,8 @@ export class CodebaseRepository {
       stack: Prisma.InputJsonValue;
       files: Prisma.InputJsonValue;
       contentHash: string;
+      generationInput: Prisma.InputJsonValue;
+      deliveryMode: "INITIAL" | "TERRAFORM_PR";
     },
   ) {
     return this.db.$transaction(async (tx) => {
@@ -49,20 +52,56 @@ export class CodebaseRepository {
       const current = await tx.codebaseArtifact.findUnique({
         where: { projectId },
       });
+      if (current?.status === "GENERATING") {
+        const previous = current.generationInput as {
+          scaffoldHash?: string;
+          planHash?: string;
+          deliveryMode?: string;
+        } | null;
+        const incoming = input.generationInput as {
+          scaffoldHash?: string;
+          planHash?: string;
+          deliveryMode?: string;
+        };
+        if (
+          previous?.scaffoldHash === incoming.scaffoldHash &&
+          previous?.planHash === incoming.planHash &&
+          current.installationId === input.installationId &&
+          current.repositoryName === input.repositoryName &&
+          current.private === input.private &&
+          previous?.deliveryMode === incoming.deliveryMode
+        )
+          return current;
+        throw new ConflictException(
+          "A geração está em andamento. Aguarde antes de alterar o pacote.",
+        );
+      }
+      const backfill =
+        input.deliveryMode === "TERRAFORM_PR" &&
+        current?.repositoryId &&
+        current.commitSha &&
+        current.installationId === input.installationId &&
+        current.repositoryName === input.repositoryName &&
+        current.private === input.private &&
+        !current.pullRequestUrl;
       if (
-        current?.repositoryId ||
-        current?.status === "PUBLISHED" ||
+        ((current?.repositoryId || current?.status === "PUBLISHED") &&
+          !backfill) ||
         (current?.lockedUntil && current.lockedUntil > new Date())
       )
         throw new ConflictException(
           "A publicação já começou. Retome a entrega existente.",
         );
+      const { deliveryMode, ...data } = input;
       return tx.codebaseArtifact.upsert({
         where: { projectId },
-        create: { projectId, ...input },
+        create: { projectId, ...data, status: "GENERATING", stage: "QUEUED" },
         update: {
-          ...input,
-          status: "READY",
+          ...data,
+          status: "GENERATING",
+          stage: "QUEUED",
+          generationAttempts: 0,
+          terraformValidation: Prisma.DbNull,
           errorCode: null,
           leaseId: null,
           lockedUntil: null,
@@ -76,7 +115,7 @@ export class CodebaseRepository {
       where: {
         id,
         contentHash,
-        status: { not: "PUBLISHED" },
+        status: "READY",
         project: { ownerId, archivedAt: null },
         OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }],
       },
@@ -103,6 +142,7 @@ export class CodebaseRepository {
       baseCommitSha?: string;
       commitSha?: string;
       status?: string;
+      pullRequestUrl?: string;
     },
   ) {
     const updated = await this.db.codebaseArtifact.updateMany({
@@ -128,6 +168,95 @@ export class CodebaseRepository {
     return this.db.codebaseArtifact.updateMany({
       where: { id, leaseId },
       data: { status: "READY", leaseId: null, lockedUntil: null, errorCode },
+    });
+  }
+
+  async claimGeneration() {
+    return this.db.$transaction(async (tx) => {
+      await tx.codebaseArtifact.updateMany({
+        where: {
+          status: "GENERATING",
+          generationAttempts: { gte: 2 },
+          lockedUntil: { lte: new Date() },
+        },
+        data: {
+          status: "FAILED",
+          stage: "FAILED",
+          errorCode: "GENERATION_EXPIRED",
+          leaseId: null,
+          lockedUntil: null,
+        },
+      });
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT a.id FROM public.codebase_artifacts a JOIN public.projects p ON p.id=a.project_id
+        WHERE a.status='GENERATING' AND a.generation_attempts < 2 AND p.archived_at IS NULL
+        AND (a.locked_until IS NULL OR a.locked_until < now())
+        ORDER BY a.created_at FOR UPDATE OF a SKIP LOCKED LIMIT 1`;
+      if (!rows[0]) return null;
+      return tx.codebaseArtifact.update({
+        where: { id: rows[0].id },
+        data: {
+          leaseId: randomUUID(),
+          lockedUntil: new Date(Date.now() + 12 * 60000),
+          stage: "CONTEXT",
+          generationAttempts: { increment: 1 },
+        },
+        include: { project: true, installation: true },
+      });
+    });
+  }
+  async generationStage(id: string, leaseId: string, stage: string) {
+    const updated = await this.db.codebaseArtifact.updateMany({
+      where: {
+        id,
+        leaseId,
+        status: "GENERATING",
+        lockedUntil: { gt: new Date() },
+        project: { archivedAt: null },
+      },
+      data: { stage },
+    });
+    if (updated.count !== 1)
+      throw new ConflictException("GENERATION_LEASE_LOST");
+  }
+  async finishGeneration(
+    id: string,
+    leaseId: string,
+    files: ScaffoldFile[],
+    validation: Prisma.InputJsonValue,
+  ) {
+    const updated = await this.db.codebaseArtifact.updateMany({
+      where: {
+        id,
+        leaseId,
+        status: "GENERATING",
+        lockedUntil: { gt: new Date() },
+        project: { archivedAt: null },
+      },
+      data: {
+        files,
+        contentHash: scaffoldHash(files),
+        terraformValidation: validation,
+        stage: "COMPLETED",
+        status: "READY",
+        errorCode: null,
+        leaseId: null,
+        lockedUntil: null,
+      },
+    });
+    if (updated.count !== 1)
+      throw new ConflictException("GENERATION_LEASE_LOST");
+  }
+  failGeneration(id: string, leaseId: string, errorCode: string) {
+    return this.db.codebaseArtifact.updateMany({
+      where: { id, leaseId, status: "GENERATING" },
+      data: {
+        status: "FAILED",
+        stage: "FAILED",
+        errorCode,
+        leaseId: null,
+        lockedUntil: null,
+      },
     });
   }
 }

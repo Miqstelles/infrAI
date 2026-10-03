@@ -16,11 +16,17 @@ export type CodebaseArtifact = {
   stack: ScaffoldStack;
   contentHash: string;
   files: { path: string; content: string }[];
-  status: "READY" | "PUBLISHING" | "PUBLISHED";
+  status: "GENERATING" | "FAILED" | "READY" | "PUBLISHING" | "PUBLISHED";
   errorCode: string | null;
   repositoryUrl: string | null;
   commitSha: string | null;
   canRetry: boolean;
+  stage: string | null;
+  terraformIncluded: boolean;
+  terraformFileCount: number;
+  recommendationId: string | null;
+  deliveryMode: "INITIAL" | "TERRAFORM_PR";
+  pullRequestUrl: string | null;
 };
 export const latestCodebase = (projectId: string) =>
   apiRequest<CodebaseArtifact | null>(`/projects/${projectId}/codebase/latest`);
@@ -31,6 +37,8 @@ export const prepareCodebase = (
     repositoryName: string;
     private: boolean;
     stack: ScaffoldStack;
+    recommendationId: string;
+    alternativeId: string;
   },
 ) =>
   apiRequest<CodebaseArtifact>(`/projects/${projectId}/codebase/prepare`, {

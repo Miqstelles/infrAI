@@ -28,13 +28,17 @@ export class TerraformGenerator {
       architecture: DynamicArchitecture;
       summary: string;
       assumptions: unknown;
-      commitSha: string;
+      commitSha?: string;
+      scaffoldHash?: string;
       report: unknown;
       files: Array<{ path: string; content: string | null }>;
     },
     signal: AbortSignal,
     progress: (stage: string) => Promise<void>,
   ) {
+    const source = input.commitSha
+      ? `Commit ${input.commitSha}`
+      : `Scaffold SHA-256 ${input.scaffoldHash}`;
     await progress("SCHEMA");
     return this.validator.workspace(signal, async (runtime) => {
       const schemas = await runtime.schemas(
@@ -88,6 +92,7 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
             summary: redact(input.summary),
             assumptions: input.assumptions,
             commitSha: input.commitSha,
+            scaffoldHash: input.scaffoldHash,
             inspection: input.report,
             coverage: {
               indexedFiles: input.files.length,
@@ -130,7 +135,7 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
               },
               {
                 path: "infra/terraform/README.md",
-                content: `# Infraestrutura gerada por IA — revisão obrigatória\n\nCommit analisado: ${input.commitSha}. Provider AWS 6.0.0.\n\n${redact(input.summary)}\n\n## Limites\n\n- Custo não estimado. Valide custos, segurança, rede e capacidade antes de provisionar.\n- Inspeção parcial: ${excerpts.length} trechos de ${input.files.length} arquivos indexados foram enviados ao gerador; não é uma auditoria integral.\n- Configure as variáveis obrigatórias de variables.tf, sem commitar segredos.\n- Nenhum terraform plan/apply, build, deploy ou migração de dados foi executado.\n- Configure backend remoto seguro para o state antes de aplicar.\n- Chamadas encode(...) geradas pela IA podem ter sido convertidas automaticamente para jsonencode(...). Isso presume formato JSON mesmo fora de campos JSON conhecidos; revise cada ocorrência antes de aplicar.\n- Terraform validate não verifica a conta AWS, permissões, disponibilidade ou custos.\n\n## Recursos aprovados\n\n${input.architecture.resources.map((r) => `- ${r.type}.${r.name} × ${r.quantity}: ${r.purpose}`).join("\n")}\n\nRevise também todas as premissas da proposta confirmada antes de executar terraform plan.\n`,
+                content: `# Infraestrutura gerada por IA — revisão obrigatória\n\nBase de código: ${source}. Provider AWS 6.0.0.\n\n${redact(input.summary)}\n\n## Limites\n\n- Custo não estimado. Valide custos, segurança, rede e capacidade antes de provisionar.\n- Inspeção parcial: ${excerpts.length} trechos de ${input.files.length} arquivos indexados foram enviados ao gerador; não é uma auditoria integral.\n- Configure as variáveis obrigatórias de variables.tf, sem commitar segredos.\n- Nenhum terraform plan/apply, build, deploy ou migração de dados foi executado.\n- Configure backend remoto seguro para o state antes de aplicar.\n- Chamadas encode(...) geradas pela IA podem ter sido convertidas automaticamente para jsonencode(...). Isso presume formato JSON mesmo fora de campos JSON conhecidos; revise cada ocorrência antes de aplicar.\n- Terraform validate não verifica a conta AWS, permissões, disponibilidade ou custos.\n\n## Recursos aprovados\n\n${input.architecture.resources.map((r) => `- ${r.type}.${r.name} × ${r.quantity}: ${r.purpose}`).join("\n")}\n\nRevise também todas as premissas da proposta confirmada antes de executar terraform plan.\n`,
               },
             ],
             validation: {

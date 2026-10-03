@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test:logging": "pnpm build && node --test test/logging.test.mjs",
     "test:github": "pnpm build && node --test test/github-reconnection.test.mjs",
-    "test:codebase": "pnpm build && node --test test/codebase.test.mjs",
+    "test:codebase": "pnpm build && node --test test/codebase.test.mjs test/codebase-terraform.test.mjs",
     "test:agent": "pnpm build && node --test test/agent.test.mjs test/agent-limits.test.mjs test/agent-tool-repair.test.mjs",
     "test:terraform": "pnpm build && node --test test/terraform.test.mjs",
     "test:terraform:dynamic": "pnpm build && node --test test/dynamic-terraform.test.mjs test/hcl-functions.test.mjs test/hcl-encoding.test.mjs test/hcl-preparation.test.mjs",

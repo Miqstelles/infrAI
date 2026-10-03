@@ -29,6 +29,8 @@ import { FullScreenStatus } from "../ui/full-screen-status";
 import { FlowHeader } from "../flow/flow-header";
 import { createZip, downloadBlob } from "../../lib/zip";
 import styles from "./codebase.module.css";
+import { latestRecommendation } from "../../lib/proposal";
+import { generationStage, generationError } from "../../lib/terraform-messages";
 
 const DEFAULT_STACK: ScaffoldStack = {
   frontend: "next",
@@ -106,6 +108,8 @@ function stackFromDescription(description: string): ScaffoldStack {
   return stack;
 }
 const ERRORS: Record<string, string> = {
+  GITHUB_PR_PERMISSIONS_REQUIRED:
+    "Aprove Pull requests como Read and write na instalação do GitHub App e autorize a publicação novamente.",
   GITHUB_ACCOUNT_CHANGED:
     "Autorize a mesma conta GitHub que você conectou ao projeto.",
   GITHUB_PERMISSIONS_REQUIRED:
@@ -141,6 +145,8 @@ function Codebase({
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [artifact, setArtifact] = useState<CodebaseArtifact | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadRevision, setLoadRevision] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<"prepare" | "publish" | null>(null);
   const [repositoryName, setRepositoryName] = useState("");
@@ -151,6 +157,9 @@ function Codebase({
   const [editing, setEditing] = useState(false);
   useEffect(() => {
     let active = true;
+    setLoaded(false);
+    setLoadFailed(false);
+    setError("");
     const publication = new URLSearchParams(window.location.search).get(
       "publication",
     );
@@ -162,12 +171,37 @@ function Codebase({
       setError(
         "Não foi possível concluir a publicação. Confira o aviso da entrega e autorize novamente.",
       );
-    void Promise.all([
+    void Promise.allSettled([
       apiRequest<ProjectDetail>(`/projects/${projectId}`),
       latestCodebase(projectId),
     ])
-      .then(([project, artifact]) => {
+      .then(([projectResult, artifactResult]) => {
         if (!active) return;
+        if (
+          projectResult.status === "rejected" ||
+          artifactResult.status === "rejected"
+        ) {
+          setLoadFailed(true);
+          const cause =
+            projectResult.status === "rejected"
+              ? projectResult.reason
+              : artifactResult.status === "rejected"
+                ? artifactResult.reason
+                : null;
+          const message = errorMessage(
+            cause,
+            "Não foi possível carregar a entrega.",
+          );
+          setError(
+            message === "Internal server error"
+              ? "Não foi possível carregar a entrega. Tente novamente."
+              : message,
+          );
+        }
+        if (projectResult.status !== "fulfilled") return;
+        const project = projectResult.value;
+        const artifact =
+          artifactResult.status === "fulfilled" ? artifactResult.value : null;
         setProject(project);
         setArtifact(artifact);
         setRepositoryName(
@@ -184,10 +218,12 @@ function Codebase({
         setPrivate(artifact?.private ?? true);
       })
       .catch((cause) => {
-        if (active)
+        if (active) {
+          setLoadFailed(true);
           setError(
             errorMessage(cause, "Não foi possível carregar a codebase."),
           );
+        }
       })
       .finally(() => {
         if (active) setLoaded(true);
@@ -195,12 +231,17 @@ function Codebase({
     return () => {
       active = false;
     };
-  }, [projectId]);
+  }, [projectId, loadRevision]);
   useEffect(() => {
     setConsent(false);
   }, [artifact?.contentHash, editing]);
   useEffect(() => {
-    if (artifact?.status !== "PUBLISHING") return;
+    if (artifact?.status === "READY" && artifact.terraformIncluded)
+      setActivePath("infra/terraform/main.tf");
+  }, [artifact?.status, artifact?.terraformIncluded]);
+  useEffect(() => {
+    if (artifact?.status !== "PUBLISHING" && artifact?.status !== "GENERATING")
+      return;
     let active = true;
     const timer = window.setInterval(() => {
       void latestCodebase(projectId)
@@ -214,16 +255,32 @@ function Codebase({
       window.clearInterval(timer);
     };
   }, [artifact?.status, projectId]);
-  async function generate(event: FormEvent) {
-    event.preventDefault();
+  const approvedRecommendation = latestRecommendation(project);
+  const approvedAlternative = approvedRecommendation?.alternatives[0];
+  const canGenerate =
+    approvedRecommendation?.status === "CONCLUIDA" && !!approvedAlternative;
+  async function generate(event?: FormEvent) {
+    event?.preventDefault();
+    if (!approvedRecommendation || !approvedAlternative || !canGenerate) {
+      setError(
+        "Aprove uma arquitetura no consultor antes de gerar o pacote com Terraform.",
+      );
+      return;
+    }
     setError("");
     setBusy("prepare");
     try {
       const next = await prepareCodebase(projectId, {
-        installationId: github.installationId,
-        repositoryName,
-        private: isPrivate,
-        stack,
+        installationId: artifact?.repositoryUrl
+          ? artifact.installationId
+          : github.installationId,
+        repositoryName: artifact?.repositoryUrl
+          ? artifact.repositoryName
+          : repositoryName,
+        private: artifact?.repositoryUrl ? artifact.private : isPrivate,
+        stack: artifact?.repositoryUrl ? artifact.stack : stack,
+        recommendationId: approvedRecommendation.id,
+        alternativeId: approvedAlternative.id,
       });
       setArtifact(next);
       setEditing(false);
@@ -235,7 +292,14 @@ function Codebase({
     }
   }
   async function publish() {
-    if (!artifact || !consent || busy) return;
+    if (
+      !artifact ||
+      !consent ||
+      busy ||
+      artifact.status !== "READY" ||
+      !artifact.terraformIncluded
+    )
+      return;
     setBusy("publish");
     setError("");
     try {
@@ -252,6 +316,8 @@ function Codebase({
     artifact?.files.find((file) => file.path === activePath) ??
     artifact?.files[0];
   const published = artifact?.status === "PUBLISHED";
+  const generating = artifact?.status === "GENERATING";
+  const generationFailed = artifact?.status === "FAILED";
   const publishing = artifact?.status === "PUBLISHING" && !artifact.canRetry;
   if (!loaded) return <FullScreenStatus label="Carregando a codebase…" />;
   return (
@@ -275,7 +341,7 @@ function Codebase({
           <p>
             {published
               ? "A codebase inicial foi publicada na conta conectada."
-              : "Escolha a stack, revise os arquivos e publique em um novo repositório da conta conectada."}
+              : "Gere a codebase com o Terraform da arquitetura aprovada, revise os arquivos e publique a entrega no GitHub."}
           </p>
         </header>
         {error || github.error ? (
@@ -283,7 +349,15 @@ function Codebase({
             {error || github.error}
           </p>
         ) : null}
-        {project?.origin !== "GREENFIELD" ? (
+        {!project || loadFailed ? (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setLoadRevision((current) => current + 1)}
+          >
+            Tentar carregar novamente
+          </button>
+        ) : project.origin !== "GREENFIELD" ? (
           <p className="notice">
             Esta entrega é para ideias sem código. A entrega do seu repositório
             está na proposta.
@@ -311,6 +385,12 @@ function Codebase({
                     : "Conectar GitHub"}
               </button>
             </div>
+            <p className={styles.help}>
+              {canGenerate
+                ? `Terraform da arquitetura aprovada: ${approvedAlternative?.name}.`
+                : "Aprove uma arquitetura para incluir o Terraform na entrega."}{" "}
+              <Link href={`/projetos/${projectId}`}>Ver proposta</Link>
+            </p>
             <div className={styles.grid}>
               <label>
                 Conta conectada
@@ -397,22 +477,22 @@ function Codebase({
               ))}
             </div>
             <p className={styles.help}>
-              Você recebe a estrutura inicial da aplicação, com configuração e
-              exemplos de variáveis. As funcionalidades do produto e o
+              Você recebe a estrutura inicial da aplicação e o Terraform
+              validado em infra/terraform/. As funcionalidades do produto e o
               provisionamento da nuvem ficam para as próximas etapas.
             </p>
             <div className={styles.actions}>
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={!!busy || !github.installationId}
+                disabled={!!busy || !github.installationId || !canGenerate}
               >
                 {busy === "prepare" ? (
                   <LoaderCircle className="spin" size={16} />
                 ) : null}
                 {busy === "prepare"
                   ? "Gerando codebase…"
-                  : "Gerar e revisar codebase"}
+                  : "Gerar codebase e Terraform"}
               </button>
               {editing ? (
                 <button
@@ -436,13 +516,16 @@ function Codebase({
                   {artifact.private
                     ? "Repositório privado"
                     : "Repositório público"}{" "}
-                  · {artifact.files.length} arquivos · Better-T-Stack
+                  · {artifact.files.length} arquivos ·{" "}
+                  {artifact.terraformFileCount || 0} arquivos TF ·
+                  Better-T-Stack
                 </p>
               </div>
               <div className={styles.actions}>
                 <button
                   className="btn btn-secondary"
                   type="button"
+                  disabled={!artifact.terraformIncluded}
                   onClick={() =>
                     downloadBlob(
                       createZip(artifact.files),
@@ -453,7 +536,7 @@ function Codebase({
                   <Download size={16} />
                   Baixar ZIP
                 </button>
-                {!artifact.repositoryUrl && !publishing ? (
+                {!artifact.repositoryUrl && !publishing && !generating ? (
                   <button
                     type="button"
                     className="text-link"
@@ -464,6 +547,13 @@ function Codebase({
                 ) : null}
               </div>
             </div>
+            {generating ? (
+              <p className="notice" role="status">
+                <LoaderCircle size={16} className="spin" />{" "}
+                {generationStage(artifact.stage)}. A publicação será liberada
+                quando todo o pacote estiver validado.
+              </p>
+            ) : null}
             <div className={styles.preview}>
               <nav aria-label="Arquivos da codebase">
                 <select
@@ -484,7 +574,9 @@ function Codebase({
             </div>
             {artifact.errorCode ? (
               <p className="notice notice-error" role="alert">
-                {ERRORS[artifact.errorCode] ??
+                {(generationFailed
+                  ? generationError(artifact.errorCode)
+                  : ERRORS[artifact.errorCode]) ??
                   "Não foi possível concluir a publicação. Confira a conexão e tente de novo."}
               </p>
             ) : null}
@@ -492,18 +584,49 @@ function Codebase({
               <div className={styles.result} role="status">
                 <Check size={20} />
                 <p>
-                  Codebase publicada. Clone o repositório e siga o README para
-                  instalar as dependências e configurar o ambiente.
+                  {artifact.pullRequestUrl
+                    ? "O Terraform foi entregue em um pull request para revisão."
+                    : artifact.terraformIncluded
+                      ? "Codebase e Terraform publicados. Siga o README para configurar o ambiente e revisar a infraestrutura."
+                      : "A codebase foi publicada sem Terraform pela versão anterior. Gere os arquivos para adicioná-los por pull request."}
                 </p>
                 <a
                   className="btn btn-primary"
-                  href={artifact.repositoryUrl}
+                  href={artifact.pullRequestUrl ?? artifact.repositoryUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
                   <ExternalLink size={16} />
-                  Ver no GitHub
+                  {artifact.pullRequestUrl
+                    ? "Ver pull request"
+                    : "Ver no GitHub"}
                 </a>
+                {!artifact.terraformIncluded ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={!!busy || !canGenerate}
+                    onClick={() => void generate()}
+                  >
+                    Gerar Terraform para este repositório
+                  </button>
+                ) : null}
+              </div>
+            ) : generating ? null : generationFailed ||
+              !artifact.terraformIncluded ? (
+              <div className={styles.actions}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={!!busy || !canGenerate}
+                  onClick={() => void generate()}
+                >
+                  {busy ? <LoaderCircle className="spin" size={16} /> : null}
+                  Gerar Terraform e revisar pacote
+                </button>
+                <Link href={`/projetos/${projectId}`}>
+                  Ver arquitetura aprovada
+                </Link>
               </div>
             ) : publishing ? (
               <p className="notice" role="status">
@@ -514,8 +637,9 @@ function Codebase({
               <>
                 {artifact.repositoryUrl ? (
                   <p className="notice">
-                    O repositório já foi criado. A próxima autorização retoma a
-                    entrega dos mesmos arquivos.
+                    {artifact.deliveryMode === "TERRAFORM_PR"
+                      ? "O Terraform será enviado por pull request ao repositório já publicado."
+                      : "O repositório já foi criado. A próxima autorização retoma a entrega dos mesmos arquivos."}
                   </p>
                 ) : null}
                 <label className={styles.consent}>
@@ -526,7 +650,9 @@ function Codebase({
                     disabled={!!busy}
                   />
                   <span>
-                    Revisei os arquivos e autorizo publicar esta codebase em{" "}
+                    {artifact.deliveryMode === "TERRAFORM_PR"
+                      ? "Revisei o Terraform e autorizo abrir um pull request em "
+                      : "Revisei a codebase e o Terraform e autorizo publicar o pacote em "}
                     {artifact.accountLogin}/{artifact.repositoryName}, como
                     repositório {artifact.private ? "privado" : "público"}.
                   </span>
@@ -542,9 +668,11 @@ function Codebase({
                     ) : (
                       <GitHubIcon size={16} />
                     )}{" "}
-                    {artifact.repositoryUrl
-                      ? "Autorizar e retomar publicação"
-                      : "Autorizar e publicar no GitHub"}
+                    {artifact.deliveryMode === "TERRAFORM_PR"
+                      ? "Autorizar e abrir pull request"
+                      : artifact.repositoryUrl
+                        ? "Autorizar e retomar publicação"
+                        : "Autorizar e publicar no GitHub"}
                   </button>
                   <p className={styles.help}>
                     O GitHub confirma a conta antes de publicar.

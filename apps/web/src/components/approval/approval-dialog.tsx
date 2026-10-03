@@ -275,9 +275,9 @@ export function ApprovalDialog({
                     : "Custo não estimado: confira os preços antes de provisionar"}
                 </CheckRow>
                 <CheckRow state="pending">
-                  Gere a codebase inicial com Better-T-Stack e publique em um
-                  novo repositório GitHub. A entrega de Terraform para ideias
-                  sem código ainda não está disponível.
+                  Gere a codebase inicial com Better-T-Stack e o Terraform da
+                  arquitetura aprovada, revise os arquivos e publique a entrega
+                  no GitHub.
                 </CheckRow>
               </>
             )}

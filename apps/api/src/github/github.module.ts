@@ -9,6 +9,7 @@ import { GitHubOAuthStateService } from "./github-oauth-state.service.js";
 import { GitHubWebhookController } from "./github-webhook.controller.js";
 import { GitHubWebhookService } from "./github-webhook.service.js";
 import { CodebasePublisher } from "../codebase/codebase-publisher.js";
+import { GitHubPublisher } from "../terraform/github-publisher.js";
 
 @Module({
   imports: [AuthModule, RepositoriesModule],
@@ -20,7 +21,13 @@ import { CodebasePublisher } from "../codebase/codebase-publisher.js";
     GitHubIntegrationService,
     GitHubWebhookService,
     CodebasePublisher,
+    GitHubPublisher,
   ],
-  exports: [GitHubApiService, GitHubConfig, GitHubOAuthStateService],
+  exports: [
+    GitHubApiService,
+    GitHubConfig,
+    GitHubOAuthStateService,
+    GitHubPublisher,
+  ],
 })
 export class GitHubModule {}

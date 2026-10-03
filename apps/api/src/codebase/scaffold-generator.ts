@@ -31,12 +31,29 @@ export class ScaffoldGenerator {
         message: `Essa combinação não é suportada pelo Better-T-Stack: ${result.error.message}`,
       });
     const files: ScaffoldFile[] = [];
+    const faviconReplacements = new Map<string, string>();
     const visit = (node: (typeof result.value.root.children)[number]) => {
       if (node.type === "directory") {
         node.children.forEach(visit);
         return;
       }
       // Runtime env files remain local. Publish only the generator's placeholders.
+      // Binary favicons are placeholders in the virtual API; publish valid SVGs.
+      if (node.content === "[Binary file]") {
+        if (!/favicon\.(?:ico|png)$/.test(node.path))
+          throw new BadRequestException(
+            "O template contém um recurso que não pôde ser gerado. Escolha outra stack.",
+          );
+        const originalName = node.path.split("/").pop()!;
+        const filename = stack.frontend === "next" ? "icon.svg" : "favicon.svg";
+        faviconReplacements.set(originalName, filename);
+        files.push({
+          path: node.path.replace(/favicon\.(?:ico|png)$/, filename),
+          content:
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#2a1d1a"/><path d="m13 9-7 7 7 7m6-14 7 7-7 7" fill="none" stroke="#f7f3f0" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>\n',
+        });
+        return;
+      }
       const path = node.path.replace(/(^|\/)\.env$/, "$1.env.example");
       const content = path.endsWith(".env.example")
         ? node.content.replace(
@@ -47,6 +64,14 @@ export class ScaffoldGenerator {
       files.push({ path, content });
     };
     result.value.root.children.forEach(visit);
+    for (const file of files)
+      for (const [previous, filename] of faviconReplacements) {
+        file.content = file.content.replaceAll(previous, filename);
+        if (file.content.includes(filename))
+          file.content = file.content
+            .replaceAll('type="image/x-icon"', 'type="image/svg+xml"')
+            .replaceAll('type="image/png"', 'type="image/svg+xml"');
+      }
     const manifest = files.find((file) => file.path === "package.json");
     if (manifest) {
       const data = JSON.parse(manifest.content) as Record<string, unknown>;

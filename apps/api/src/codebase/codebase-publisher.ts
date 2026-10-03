@@ -17,6 +17,12 @@ import {
   CodebaseError,
 } from "./codebase.contracts.js";
 import { errorFields, logEvent } from "../observability/logging.js";
+import {
+  checkedBundle,
+  terraformBranch,
+  terraformFiles,
+} from "./terraform-bundle.js";
+import { GitHubPublisher } from "../terraform/github-publisher.js";
 
 type RemoteRepository = {
   id: number;
@@ -40,6 +46,7 @@ export class CodebasePublisher {
   constructor(
     private readonly repository: CodebaseRepository,
     private readonly api: GitHubApiService,
+    private readonly terraformPublisher: GitHubPublisher,
   ) {}
   async publish(
     ownerId: string,
@@ -61,6 +68,11 @@ export class CodebasePublisher {
         "A codebase mudou. Revise os arquivos e autorize novamente.",
       );
     if (artifact.status === "PUBLISHED") return;
+    if (artifact.status !== "READY")
+      throw new ConflictException(
+        "Aguarde a geração e validação do pacote completo.",
+      );
+    const bundle = checkedBundle(files, artifact.terraformValidation);
     if (
       artifact.installation.ownerId !== ownerId ||
       artifact.installation.status !== "ACTIVE"
@@ -106,6 +118,62 @@ export class CodebasePublisher {
           "Aprove Administration e Contents como Read and write na instalação do GitHub App.",
         );
       const owner = fresh.account.login;
+      if (bundle.deliveryMode === "TERRAFORM_PR") {
+        const writable = await request<{
+          id: number;
+          owner: { id: number };
+          archived: boolean;
+          permissions?: { push?: boolean };
+        }>(
+          `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(artifact.repositoryName)}`,
+        );
+        if (
+          BigInt(writable.id) !== artifact.repositoryId ||
+          writable.owner.id !== fresh.account.id ||
+          writable.archived ||
+          writable.permissions?.push !== true
+        )
+          throw new CodebaseError(
+            "GITHUB_ACCESS_REJECTED",
+            "A conta autorizada precisa ter acesso de escrita ao repositório publicado.",
+          );
+        if (fresh.permissions.pull_requests !== "write")
+          throw new CodebaseError(
+            "GITHUB_PR_PERMISSIONS_REQUIRED",
+            "Aprove Pull requests como Read and write na instalação do GitHub App.",
+          );
+        if (
+          !artifact.repositoryId ||
+          !artifact.commitSha ||
+          !artifact.defaultBranch
+        )
+          throw new CodebaseError(
+            "REPOSITORY_CHANGED",
+            "Confira a entrega já publicada antes de adicionar Terraform.",
+          );
+        await this.repository.checkpoint(artifact.id, lease, {});
+        const pull = await this.terraformPublisher.publish({
+          installationId,
+          repositoryId: Number(artifact.repositoryId),
+          owner,
+          repo: artifact.repositoryName,
+          branch: artifact.defaultBranch,
+          baseSha: artifact.commitSha,
+          headBranch: terraformBranch(input.contentHash),
+          files: terraformFiles(files),
+          contentHash: input.contentHash,
+        });
+        await this.repository.checkpoint(artifact.id, lease, {
+          status: "PUBLISHED",
+          pullRequestUrl: pull.url,
+        });
+        logEvent("info", "codebase.publish_completed", {
+          jobId: artifact.id,
+          projectId: input.projectId,
+          filesCount: terraformFiles(files).length,
+        });
+        return;
+      }
       const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(artifact.repositoryName)}`;
       const marker = `Created by infrAI [scaffold:${artifact.id}]`;
       const allowSelectedRepository = async (repositoryId: number) => {

@@ -15,6 +15,12 @@ import {
 } from "../dist/github/github-api.service.js";
 import { GitHubController } from "../dist/github/github.controller.js";
 import { GitHubOAuthStateService } from "../dist/github/github-oauth-state.service.js";
+import {
+  BUNDLE_VERSION,
+  checkedBundle,
+  terraformBranch,
+} from "../dist/codebase/terraform-bundle.js";
+import { awsTemplate } from "../dist/terraform/aws-template.js";
 
 const projectId = "00000000-0000-4000-8000-000000000001";
 const artifactId = "00000000-0000-4000-8000-000000000002";
@@ -27,10 +33,27 @@ const stack = {
   orm: "prisma",
   auth: "better-auth",
 };
-const files = [
+const scaffold = [
   { path: "package.json", content: '{"name":"example"}' },
   { path: "README.md", content: "# example" },
 ];
+const tf = [
+  ...awsTemplate([{ slug: "amazon-cloudwatch", quantity: 1 }], "s".repeat(64)),
+  { path: "infra/terraform/.terraform.lock.hcl", content: "# test lock" },
+];
+const files = [...scaffold, ...tf];
+const recommendationId = "00000000-0000-4000-8000-000000000004";
+const alternativeId = "00000000-0000-4000-8000-000000000005";
+const terraformValidation = {
+  version: BUNDLE_VERSION,
+  valid: true,
+  scaffoldHash: scaffoldHash(scaffold),
+  terraformHash: scaffoldHash(tf),
+  planHash: "f".repeat(64),
+  recommendationId,
+  alternativeId,
+  deliveryMode: "INITIAL",
+};
 const contentHash = scaffoldHash(files);
 const context = { purpose: "codebase", projectId, artifactId, contentHash };
 const baseSha = "a".repeat(40),
@@ -47,6 +70,16 @@ test("should generate real Better-T-Stack files with placeholders and without ru
     const generated = await target.generate("example", stack);
     // Assert
     assert.equal(generated.contentHash, scaffoldHash(generated.files));
+    assert.ok(
+      generated.files.every((file) => file.content !== "[Binary file]"),
+    );
+    assert.ok(
+      generated.files.some(
+        (file) =>
+          file.path === "apps/web/src/app/icon.svg" &&
+          file.content.startsWith("<svg"),
+      ),
+    );
     assert.ok(
       generated.files.some((file) => file.path === "apps/web/package.json"),
     );
@@ -162,6 +195,7 @@ function publicationFixture() {
     repositoryId: null,
     repositoryUrl: null,
     baseCommitSha: null,
+    terraformValidation,
     installation: {
       ownerId: "owner",
       githubInstallationId: 17n,
@@ -174,7 +208,11 @@ function publicationFixture() {
     account: { id: 23, login: "example-user", type: "User" },
     repository_selection: "all",
     suspended_at: null,
-    permissions: { administration: "write", contents: "write" },
+    permissions: {
+      administration: "write",
+      contents: "write",
+      pull_requests: "write",
+    },
   };
   let remote = null;
   let head = baseSha;
@@ -442,6 +480,8 @@ test("should bind OAuth publication to one exact artifact, owner and hash", asyn
       get: async () => ({
         contentHash,
         status: "READY",
+        files,
+        terraformValidation,
         installation: { status: "ACTIVE" },
       }),
     },
@@ -555,21 +595,44 @@ test("should support GitHub's empty 204 response without trying to parse JSON", 
 test("should generate compatible frontend variants, integrated Next API and MongoDB Prisma 6", async () => {
   // Arrange
   const target = new ScaffoldGenerator();
-  const variants = [{frontend: "nuxt"}, {frontend: "svelte"}, {frontend: "react-router"}, {frontend: "tanstack-router"},
-    {backend: "self", runtime: "none"}, {database: "mongodb"}];
+  const variants = [
+    { frontend: "nuxt" },
+    { frontend: "svelte" },
+    { frontend: "react-router" },
+    { frontend: "tanstack-router" },
+    { backend: "self", runtime: "none" },
+    { database: "mongodb" },
+  ];
   // Act / Assert
   for (const variant of variants) {
-    const result = await target.generate("example", {...stack, ...variant});
+    const result = await target.generate("example", { ...stack, ...variant });
+    assert.ok(result.files.every((file) => file.content !== "[Binary file]"));
     assert.equal(result.contentHash, scaffoldHash(result.files));
-    assert.equal(JSON.parse(result.files.find((file) => file.path === "package.json").content).packageManager, "pnpm@10.29.3");
-    assert.ok(result.files.find((file) => file.path === "README.md").content.includes("cp apps/web/.env.example apps/web/.env"));
-    if (variant.database === "mongodb") assert.equal(JSON.parse(result.files.find((file) => file.path === "packages/db/package.json").content).devDependencies.prisma, "6.19.3");
+    assert.equal(
+      JSON.parse(
+        result.files.find((file) => file.path === "package.json").content,
+      ).packageManager,
+      "pnpm@10.29.3",
+    );
+    assert.ok(
+      result.files
+        .find((file) => file.path === "README.md")
+        .content.includes("cp apps/web/.env.example apps/web/.env"),
+    );
+    if (variant.database === "mongodb")
+      assert.equal(
+        JSON.parse(
+          result.files.find((file) => file.path === "packages/db/package.json")
+            .content,
+        ).devDependencies.prisma,
+        "6.19.3",
+      );
   }
 });
 
 test("should retain a created repository when selected access is denied and resume after permission approval", async () => {
   // Arrange
-  const {target, fresh, mockApi, artifact, calls} = publicationFixture();
+  const { target, fresh, mockApi, artifact, calls } = publicationFixture();
   fresh.repository_selection = "selected";
   const original = mockApi.userClient();
   mockApi.userClient = () => async (path, init) => {
@@ -577,7 +640,10 @@ test("should retain a created repository when selected access is denied and resu
     return original(path, init);
   };
   // Act
-  await assert.rejects(target.publish("owner", "code", context), (error) => error.code === "GITHUB_REPOSITORY_ACCESS_REQUIRED");
+  await assert.rejects(
+    target.publish("owner", "code", context),
+    (error) => error.code === "GITHUB_REPOSITORY_ACCESS_REQUIRED",
+  );
   assert.equal(artifact.repositoryId, 41n);
   assert.equal(artifact.status, "READY");
   mockApi.userClient = () => original;
@@ -589,14 +655,24 @@ test("should retain a created repository when selected access is denied and resu
 
 test("should refuse a repository modified before its first scaffold commit", async () => {
   // Arrange
-  const {target, mockApi, artifact, calls} = publicationFixture();
+  const { target, mockApi, artifact, calls } = publicationFixture();
   const original = mockApi.userClient();
   mockApi.userClient = () => async (path, init) => {
-    if (path.endsWith("?recursive=1")) return {truncated: false, tree: [{path: "README.md", type: "blob"}, {path: "my-work.txt", type: "blob"}]};
+    if (path.endsWith("?recursive=1"))
+      return {
+        truncated: false,
+        tree: [
+          { path: "README.md", type: "blob" },
+          { path: "my-work.txt", type: "blob" },
+        ],
+      };
     return original(path, init);
   };
   // Act / Assert
-  await assert.rejects(target.publish("owner", "code", context), (error) => error.code === "REPOSITORY_CHANGED");
+  await assert.rejects(
+    target.publish("owner", "code", context),
+    (error) => error.code === "REPOSITORY_CHANGED",
+  );
   assert.equal(artifact.errorCode, "REPOSITORY_CHANGED");
   assert.ok(calls.every((call) => call.method !== "PATCH"));
   assert.ok(calls.every((call) => !call.path.endsWith("/git/trees")));
@@ -604,21 +680,123 @@ test("should refuse a repository modified before its first scaffold commit", asy
 
 test("should avoid any remote operation when another publication holds the lease", async () => {
   // Arrange
-  const {target, mockRepository, calls} = publicationFixture();
-  mockRepository.claim = async () => {throw new Error("publication in progress");};
+  const { target, mockRepository, calls } = publicationFixture();
+  mockRepository.claim = async () => {
+    throw new Error("publication in progress");
+  };
   // Act / Assert
-  await assert.rejects(target.publish("owner", "code", context), /publication in progress/);
+  await assert.rejects(
+    target.publish("owner", "code", context),
+    /publication in progress/,
+  );
   assert.deepEqual(calls, []);
 });
 
 test("should return to the delivery without publishing when OAuth is cancelled", async () => {
   // Arrange
   const calls = [];
-  const target = new GitHubController({webAppUrl: "https://web.example.com"}, {}, {consumeContext: async () => ({ownerId: "owner", context})}, {},
-    {publish: async () => assert.fail("must not publish")});
-  const response = {clearCookie: () => {}, redirect: (...args) => calls.push(args)};
+  const target = new GitHubController(
+    { webAppUrl: "https://web.example.com" },
+    {},
+    { consumeContext: async () => ({ ownerId: "owner", context }) },
+    {},
+    { publish: async () => assert.fail("must not publish") },
+  );
+  const response = {
+    clearCookie: () => {},
+    redirect: (...args) => calls.push(args),
+  };
   // Act
-  await target.callback({state: "opaque", error: "access_denied"}, {cookies: {infrai_github_state: "opaque"}}, response);
+  await target.callback(
+    { state: "opaque", error: "access_denied" },
+    { cookies: { infrai_github_state: "opaque" } },
+    response,
+  );
   // Assert
-  assert.deepEqual(calls, [[302, `https://web.example.com/projetos/${projectId}/codebase?publication=cancelled`]]);
+  assert.deepEqual(calls, [
+    [
+      302,
+      `https://web.example.com/projetos/${projectId}/codebase?publication=cancelled`,
+    ],
+  ]);
+});
+
+test("should block publication of a scaffold that has no validated Terraform", async () => {
+  // Arrange
+  const { target, artifact, calls } = publicationFixture();
+  artifact.terraformValidation = null;
+  // Act / Assert
+  await assert.rejects(
+    target.publish("owner", "code", context),
+    (error) => error.getStatus() === 409,
+  );
+  assert.deepEqual(calls, []);
+});
+
+test("should block publication while Terraform generation is still running", async () => {
+  // Arrange
+  const { target, artifact, calls } = publicationFixture();
+  artifact.status = "GENERATING";
+  // Act / Assert
+  await assert.rejects(
+    target.publish("owner", "code", context),
+    (error) => error.getStatus() === 409,
+  );
+  assert.deepEqual(calls, []);
+});
+
+test("should reject a changed Terraform file even when the overall artifact hash was updated", async () => {
+  // Arrange
+  const modified = files.map((file) =>
+    file.path === "infra/terraform/cloudwatch.tf"
+      ? { ...file, content: "changed" }
+      : file,
+  );
+  // Act / Assert
+  assert.throws(
+    () => checkedBundle(modified, terraformValidation),
+    (error) => error.getStatus() === 409,
+  );
+});
+
+test("should add only Terraform through a draft PR for a previously published codebase", async () => {
+  // Arrange
+  const { artifact, mockRepository, mockApi, calls, setRemote } =
+    publicationFixture();
+  setRemote({
+    id: 41,
+    owner: { id: 23 },
+    archived: false,
+    permissions: { push: true },
+  });
+  artifact.repositoryId = 41n;
+  artifact.commitSha = baseSha;
+  artifact.defaultBranch = "main";
+  artifact.terraformValidation = {
+    ...terraformValidation,
+    deliveryMode: "TERRAFORM_PR",
+  };
+  let publication;
+  const target = new CodebasePublisher(mockRepository, mockApi, {
+    publish: async (input) => {
+      publication = input;
+      return {
+        url: "https://github.com/example-user/example/pull/1",
+        number: 1,
+        headSha: commitSha,
+      };
+    },
+  });
+  // Act
+  await target.publish("owner", "code", context);
+  // Assert
+  assert.deepEqual(publication.files, tf);
+  assert.equal(publication.baseSha, baseSha);
+  assert.equal(publication.headBranch, terraformBranch(contentHash));
+  assert.equal(
+    artifact.pullRequestUrl,
+    "https://github.com/example-user/example/pull/1",
+  );
+  assert.equal(artifact.commitSha, baseSha);
+  assert.ok(calls.every((call) => call.method === "GET"));
 });

@@ -22,12 +22,12 @@ import { GlmProvider } from "../agent/glm.provider.js";
     SourceWorker,
     TerraformService,
     TerraformValidator,
-    GitHubPublisher,
     TerraformWorker,
     TerraformGenerator,
     DynamicValidator,
     AgentConfig,
     GlmProvider,
   ],
+  exports: [TerraformGenerator, TerraformValidator, AgentConfig],
 })
 export class TerraformModule {}
