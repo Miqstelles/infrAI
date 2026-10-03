@@ -72,6 +72,7 @@ export class TerraformService {
     );
     const spec = alternative.architectureSpec as {
       provider?: string;
+      services?: unknown;
       resources?: unknown;
       connections?: unknown;
     } | null;
@@ -122,7 +123,13 @@ export class TerraformService {
       );
     const unpriced = alternative.estimatedMonthlyCost === null;
     const approved = unpriced
-      ? approvedArchitectureSchema.safeParse(alternative.architectureSpec)
+      ? approvedArchitectureSchema.safeParse({
+          provider: spec?.provider,
+          services: spec?.services,
+          ...(spec?.connections !== undefined
+            ? { connections: spec.connections }
+            : {}),
+        })
       : null;
     if (unpriced && !approved?.success)
       throw new ConflictException(

@@ -10,6 +10,7 @@ export function ideaKickoffMessage(stackLine: string): string {
     `${IDEA_PREFIX} e proponha uma arquitetura AWS para revisão.`,
     `Stack: ${stackLine}.`,
     "Para as camadas marcadas como “IA decide”, escolha a tecnologia e justifique.",
+    "Registre as escolhas da codebase em codebaseStack na proposta, usando as opções compatíveis com Better-T-Stack. Respeite as tecnologias já escolhidas pelo usuário. Inclua backend, banco, ORM e autenticação apenas quando necessários; para uma landing page ou SPA estática sem esses componentes, use none nas respectivas camadas.",
     "Quando público, carga ou orçamento não estiverem informados, assuma valores razoáveis para um lançamento e liste-os nas premissas.",
     "Consulte o catálogo e proponha o plano com custo. Se faltarem preços, use propor_arquitetura_sem_custo.",
     "Apresente a primeira proposta antes de fazer perguntas. Não provisione recursos.",

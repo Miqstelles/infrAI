@@ -1,10 +1,11 @@
 import { apiRequest } from "../agent/api-client";
 export type ScaffoldStack = {
-  frontend: "next" | "tanstack-router" | "react-router" | "nuxt" | "svelte";
-  backend: "hono" | "express" | "fastify" | "elysia" | "self";
+  frontend:
+    "next" | "tanstack-router" | "react-router" | "nuxt" | "svelte" | "none";
+  backend: "hono" | "express" | "fastify" | "elysia" | "self" | "none";
   runtime: "node" | "bun" | "workers" | "none";
-  database: "postgres" | "mysql" | "sqlite" | "mongodb";
-  orm: "drizzle" | "prisma";
+  database: "postgres" | "mysql" | "sqlite" | "mongodb" | "none";
+  orm: "drizzle" | "prisma" | "none";
   auth: "better-auth" | "none";
 };
 export type CodebaseArtifact = {
@@ -36,15 +37,19 @@ export const prepareCodebase = (
     installationId: string;
     repositoryName: string;
     private: boolean;
-    stack: ScaffoldStack;
+    stack?: ScaffoldStack;
     recommendationId: string;
     alternativeId: string;
   },
 ) =>
-  apiRequest<CodebaseArtifact>(`/projects/${projectId}/codebase/prepare`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
+  apiRequest<CodebaseArtifact>(
+    `/projects/${projectId}/codebase/prepare`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    180000,
+  );
 export const publishCodebase = (
   projectId: string,
   artifact: CodebaseArtifact,

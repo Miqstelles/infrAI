@@ -4,6 +4,13 @@ import { z } from "zod";
 const fields = new Set([
   "productType",
   "stack",
+  "codebaseStack",
+  "frontend",
+  "backend",
+  "runtime",
+  "database",
+  "orm",
+  "auth",
   "estimatedUsers",
   "monthlyBudget",
   "requirements",

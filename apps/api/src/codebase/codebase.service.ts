@@ -13,6 +13,7 @@ import { GitHubOAuthStateService } from "../github/github-oauth-state.service.js
 import {
   scaffoldFilesSchema,
   scaffoldHash,
+  scaffoldStackSchema,
   type prepareCodebaseSchema,
 } from "./codebase.contracts.js";
 import type { z } from "zod";
@@ -28,6 +29,8 @@ import {
   terraformPlanSchema,
   planHash,
 } from "./terraform-bundle.js";
+import { CodebaseStackResolver } from "./codebase-stack-resolver.js";
+import { isDeepStrictEqual } from "node:util";
 
 @Injectable()
 export class CodebaseService {
@@ -40,6 +43,7 @@ export class CodebaseService {
     private readonly terraform: TerraformRepository,
     private readonly agentConfig: AgentConfig,
     private readonly environment: ConfigService,
+    private readonly stackResolver: CodebaseStackResolver,
   ) {}
   async prepare(
     ownerId: string,
@@ -67,6 +71,7 @@ export class CodebaseService {
       provider?: unknown;
       resources?: unknown;
       connections?: unknown;
+      codebaseStack?: unknown;
     } | null;
     let plan: z.infer<typeof terraformPlanSchema>;
     if (spec?.resources) {
@@ -85,8 +90,19 @@ export class CodebaseService {
       plan = { kind: "dynamic", architecture: parsed.data };
     } else {
       const unpriced = alternative.estimatedMonthlyCost === null;
+      const legacy = alternative.architectureSpec as {
+        provider?: unknown;
+        services?: unknown;
+        connections?: unknown;
+      } | null;
       const architecture = unpriced
-        ? alternative.architectureSpec
+        ? {
+            provider: legacy?.provider,
+            services: legacy?.services,
+            ...(legacy?.connections !== undefined
+              ? { connections: legacy.connections }
+              : {}),
+          }
         : {
             provider: "aws",
             services: alternative.items.map((item) => ({
@@ -111,7 +127,35 @@ export class CodebaseService {
       plan = { kind: "template", architecture: parsed.data, unpriced };
     }
     const current = await this.repository.get(ownerId, projectId);
+    const previous = current?.generationInput as {
+      recommendationId?: string;
+      alternativeId?: string;
+    } | null;
+    const sameTarget =
+      !!current &&
+      current.installationId === input.installationId &&
+      current.repositoryName === input.repositoryName &&
+      current.private === input.private;
+    const sameApproval =
+      previous?.recommendationId === input.recommendationId &&
+      previous.alternativeId === input.alternativeId;
+    const sameStack =
+      !input.stack || isDeepStrictEqual(input.stack, current?.stack);
+    if (current?.status === "GENERATING") {
+      if (sameTarget && sameApproval && sameStack)
+        return this.latest(ownerId, projectId);
+      throw new ConflictException(
+        "A geração está em andamento. Aguarde antes de alterar o pacote.",
+      );
+    }
     const backfill = !!current?.repositoryId && !!current.commitSha;
+    if (
+      current?.status === "PUBLISHING" ||
+      (current?.repositoryId && !backfill)
+    )
+      throw new ConflictException(
+        "A publicação já começou. Retome a entrega existente.",
+      );
     if (
       backfill &&
       current?.status === "PUBLISHED" &&
@@ -129,21 +173,41 @@ export class CodebaseService {
       throw new ConflictException(
         "O destino já foi publicado. Mantenha a conta, o nome e a visibilidade para adicionar Terraform por PR.",
       );
-    const generated = backfill
+    const reuseScaffold = backfill || (sameTarget && sameApproval && sameStack);
+    const stack =
+      backfill || (reuseScaffold && !input.stack)
+        ? scaffoldStackSchema.parse(current!.stack)
+        : (input.stack ??
+          (await this.stackResolver.resolve({
+            approvedStack: spec?.codebaseStack,
+            project: { name: project.name, description: project.description },
+            profile:
+              spec?.codebaseStack !== undefined
+                ? undefined
+                : await this.repository.guidedProfile(
+                    ownerId,
+                    projectId,
+                    input.recommendationId,
+                  ),
+            architecture: alternative.architectureSpec,
+            summary: alternative.description.slice(0, 2000),
+            assumptions: alternative.recommendation.assumptions ?? [],
+          })));
+    const generated = reuseScaffold
       ? (() => {
           const files = scaffoldFilesSchema
             .parse(current!.files)
             .filter((file) => !file.path.startsWith("infra/terraform/"));
           return { files, contentHash: scaffoldHash(files) };
         })()
-      : await this.generator.generate(input.repositoryName, input.stack);
+      : await this.generator.generate(input.repositoryName, stack);
     const deliveryMode = backfill
       ? ("TERRAFORM_PR" as const)
       : ("INITIAL" as const);
     const { recommendationId, alternativeId, ...target } = input;
     await this.repository.save(ownerId, projectId, {
       ...target,
-      stack: backfill ? (current!.stack as typeof input.stack) : input.stack,
+      stack,
       ...generated,
       deliveryMode,
       generationInput: {

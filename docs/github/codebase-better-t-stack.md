@@ -2,13 +2,21 @@
 
 Projetos de origem **Ideia sem código** podem gerar uma base com `create-better-t-stack@3.44.2` e o Terraform da arquitetura aprovada, revisar o pacote, baixar o ZIP e publicar em um **novo repositório** da conta ou organização conectada. Todos os arquivos são publicados no mesmo commit.
 
-Depois de aprovar a proposta, use **Criar codebase**. Revise nome, visibilidade, conta e tecnologias; gere a base e confirme a publicação dos arquivos exibidos. O GitHub autoriza a conta antes da criação. A visibilidade inicial é privada.
+Depois de aprovar a proposta, use **Criar codebase**. No modo **IA guia tudo**, a entrega aproveita as tecnologias da proposta confirmada e começa a geração quando há uma única conta GitHub conectada. O nome do repositório é sugerido a partir do projeto e a visibilidade inicial é privada. Quando falta uma conexão ou há várias contas, a interface solicita somente o destino necessário para continuar.
+
+As tecnologias escolhidas ficam disponíveis em um resumo para revisão. **Alterar stack ou destino** permite fazer uma alteração explícita. No modo manual, o formulário de tecnologias continua disponível antes da geração.
+
+Publicar exige revisar os arquivos, confirmar a entrega e autorizar a conta no GitHub. Entrar na tela de geração não cria nem publica um repositório.
 
 O scaffold contém a estrutura e configuração da stack, não a implementação das funcionalidades descritas na ideia. O Terraform fica em `infra/terraform/`. Esta entrega não provisiona nuvem.
 
 ## Geração
 
 A API usa `createVirtual()` com templates embarcados. A geração ocorre em memória, sem instalar dependências, executar código do projeto, criar bancos ou iniciar deploys. Opções e combinações são validadas. Os addons e workflows não são habilitados.
+
+Novas propostas registram `codebaseStack` na arquitetura confirmada, com as escolhas de frontend, backend, runtime, banco, ORM e autenticação. Quando um projeto antigo não tem essas escolhas estruturadas, a API pede à IA uma configuração compatível usando a ideia e a proposta aprovada. Não substitui essa decisão por uma stack fixa. Projetos estáticos podem usar as opções `none` para as camadas que não precisam.
+
+O parâmetro `stack` de `/codebase/prepare` é opcional: omiti-lo solicita a escolha guiada; enviá-lo representa uma seleção explícita do usuário. Uma retentativa da mesma entrega reutiliza as escolhas já persistidas. Um repositório publicado mantém sua stack ao receber Terraform por pull request.
 
 Arquivos `.env` viram `.env.example`, e segredos gerados pelo Better-T-Stack são apagados dos exemplos. O README explica como copiar os exemplos, configurar o ambiente e gerar uma chave própria de autenticação.
 

@@ -367,6 +367,30 @@ test("should reject an invalid persisted architecture before running Terraform",
   assert.equal(mockValidator.validate.mock.callCount(), 0);
 });
 
+test("should keep template generation compatible with approved codebase metadata", async (t) => {
+  // Arrange
+  const { target, mockValidator } = generationFixture(t, {
+    provider: "aws",
+    services: plan.services,
+    codebaseStack: {
+      frontend: "react-router",
+      backend: "none",
+      runtime: "none",
+      database: "none",
+      orm: "none",
+      auth: "none",
+    },
+  });
+
+  // Act
+  const actual = await target.prepare("owner", "project", "recommendation");
+
+  // Assert
+  assert.equal(actual.valid, true);
+  assert.equal(mockValidator.validate.mock.callCount(), 1);
+  assert.ok(actual.files.some((file) => file.path.endsWith("ec2.tf")));
+});
+
 test("should not label quoted artifacts as unpriced", () => {
   const actual = awsTemplate(plan.services, "a".repeat(40));
   assert.doesNotMatch(

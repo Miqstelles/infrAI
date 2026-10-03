@@ -8,11 +8,12 @@ export const scaffoldStackSchema = z.strictObject({
     "react-router",
     "nuxt",
     "svelte",
+    "none",
   ]),
-  backend: z.enum(["hono", "express", "fastify", "elysia", "self"]),
+  backend: z.enum(["hono", "express", "fastify", "elysia", "self", "none"]),
   runtime: z.enum(["node", "bun", "workers", "none"]),
-  database: z.enum(["postgres", "mysql", "sqlite", "mongodb"]),
-  orm: z.enum(["drizzle", "prisma"]),
+  database: z.enum(["postgres", "mysql", "sqlite", "mongodb", "none"]),
+  orm: z.enum(["drizzle", "prisma", "none"]),
   auth: z.enum(["better-auth", "none"]),
 });
 export type ScaffoldStack = z.infer<typeof scaffoldStackSchema>;
@@ -20,7 +21,8 @@ export const prepareCodebaseSchema = z.strictObject({
   installationId: z.uuid(),
   repositoryName: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/),
   private: z.boolean(),
-  stack: scaffoldStackSchema,
+  // Omitting stack delegates its selection to the approved proposal/consultor.
+  stack: scaffoldStackSchema.optional(),
   recommendationId: z.uuid(),
   alternativeId: z.uuid(),
 });

@@ -1,4 +1,5 @@
 import { getSupabaseBrowserClient } from "../auth/supabase-browser";
+import type { ScaffoldStack } from "../codebase/codebase-client";
 
 export async function apiRequest<T>(
   path: string,
@@ -132,6 +133,7 @@ export type ProjectDetail = {
           }>;
           resources?: TerraformResource[];
           connections?: ArchitectureConnection[];
+          codebaseStack?: ScaffoldStack;
         } | null;
         items: Array<{
           id: string;
@@ -178,6 +180,7 @@ export type AgentSession = {
       }>;
       resources?: TerraformResource[];
       connections?: ArchitectureConnection[];
+      codebaseStack?: ScaffoldStack;
     };
     quote: null | {
       currency: string;

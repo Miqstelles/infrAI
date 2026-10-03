@@ -16,6 +16,18 @@ export class CodebaseRepository {
       where: { id, ownerId, status: "ACTIVE" },
     });
   }
+  guidedProfile(ownerId: string, projectId: string, recommendationId: string) {
+    return this.db.demandProfile.findFirst({
+      where: {
+        projectId,
+        project: { ownerId, archivedAt: null, origin: "GREENFIELD" },
+        recommendations: {
+          some: { id: recommendationId, status: "CONCLUIDA" },
+        },
+      },
+      select: { productType: true, stack: true, requirements: true },
+    });
+  }
   async get(ownerId: string, projectId: string, id?: string) {
     return this.db.codebaseArtifact.findFirst({
       where: {

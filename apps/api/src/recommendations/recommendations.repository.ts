@@ -37,6 +37,9 @@ export class RecommendationsRepository {
               ...(plan.connections !== undefined
                 ? { connections: plan.connections }
                 : {}),
+              ...(plan.codebaseStack
+                ? { codebaseStack: plan.codebaseStack }
+                : {}),
             },
           },
         },
@@ -72,13 +75,16 @@ export class RecommendationsRepository {
             description: plan.summary,
             currency: quote.currency,
             estimatedMonthlyCost: quote.monthlyCost,
-            ...(plan.resources
+            ...(plan.resources || plan.codebaseStack
               ? {
                   architectureSpec: {
                     provider: plan.provider ?? "aws",
-                    resources: plan.resources,
+                    ...(plan.resources ? { resources: plan.resources } : {}),
                     ...(plan.connections !== undefined
                       ? { connections: plan.connections }
+                      : {}),
+                    ...(plan.codebaseStack
+                      ? { codebaseStack: plan.codebaseStack }
                       : {}),
                   },
                 }

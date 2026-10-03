@@ -1,5 +1,11 @@
 "use client";
-import { useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Session } from "@supabase/supabase-js";
@@ -30,6 +36,13 @@ import { FullScreenStatus } from "../ui/full-screen-status";
 import { FlowHeader } from "../flow/flow-header";
 import { createZip, downloadBlob } from "../../lib/zip";
 import styles from "./codebase.module.css";
+import {
+  CODEBASE_STACK_CHOICES as CHOICES,
+  DEFAULT_CODEBASE_STACK as DEFAULT_STACK,
+  codebaseRepositoryName,
+  codebaseStackFromDescription,
+  isAiGuidedCodebase,
+} from "../../lib/codebase-setup";
 import { latestRecommendation } from "../../lib/proposal";
 import {
   generationCorrection,
@@ -37,81 +50,6 @@ import {
   generationError,
 } from "../../lib/terraform-messages";
 
-const DEFAULT_STACK: ScaffoldStack = {
-  frontend: "next",
-  backend: "hono",
-  runtime: "node",
-  database: "postgres",
-  orm: "prisma",
-  auth: "better-auth",
-};
-const CHOICES = {
-  frontend: {
-    label: "Frontend",
-    items: [
-      ["next", "Next.js"],
-      ["tanstack-router", "TanStack Router"],
-      ["react-router", "React Router"],
-      ["nuxt", "Nuxt"],
-      ["svelte", "SvelteKit"],
-    ],
-  },
-  backend: {
-    label: "Backend",
-    items: [
-      ["hono", "Hono"],
-      ["express", "Express"],
-      ["fastify", "Fastify"],
-      ["elysia", "Elysia"],
-      ["self", "API do Next"],
-    ],
-  },
-  runtime: {
-    label: "Runtime",
-    items: [
-      ["node", "Node.js"],
-      ["bun", "Bun"],
-      ["workers", "Workers"],
-      ["none", "Integrado ao frontend"],
-    ],
-  },
-  database: {
-    label: "Banco de dados",
-    items: [
-      ["postgres", "PostgreSQL"],
-      ["mysql", "MySQL"],
-      ["sqlite", "SQLite"],
-      ["mongodb", "MongoDB"],
-    ],
-  },
-  orm: {
-    label: "ORM",
-    items: [
-      ["drizzle", "Drizzle"],
-      ["prisma", "Prisma"],
-    ],
-  },
-  auth: {
-    label: "Autenticação",
-    items: [
-      ["better-auth", "Better Auth"],
-      ["none", "Nenhuma"],
-    ],
-  },
-} as const;
-function stackFromDescription(description: string): ScaffoldStack {
-  const stack = { ...DEFAULT_STACK };
-  for (const key of Object.keys(CHOICES) as (keyof ScaffoldStack)[]) {
-    const choice = CHOICES[key];
-    const label = description
-      .match(new RegExp(`${choice.label}: ([^;\n]+)`))?.[1]
-      ?.replace(/\.$/, "");
-    const value = choice.items.find(([, name]) => name === label)?.[0];
-    if (value) Object.assign(stack, { [key]: value });
-  }
-  if (stack.backend === "self") stack.runtime = "none";
-  return stack;
-}
 const ERRORS: Record<string, string> = {
   GITHUB_PR_PERMISSIONS_REQUIRED:
     "Aprove Pull requests como Read and write na instalação do GitHub App e autorize a publicação novamente.",
@@ -133,7 +71,7 @@ const ERRORS: Record<string, string> = {
 export function CodebaseScreen({ projectId }: { projectId: string }) {
   const session = useRequiredSession();
   return session ? (
-    <Codebase projectId={projectId} session={session} />
+    <Codebase key={projectId} projectId={projectId} session={session} />
   ) : (
     <FullScreenStatus />
   );
@@ -160,6 +98,7 @@ function Codebase({
   const [consent, setConsent] = useState(false);
   const [activePath, setActivePath] = useState("package.json");
   const [editing, setEditing] = useState(false);
+  const autoGenerationStarted = useRef(false);
   useEffect(() => {
     let active = true;
     setLoaded(false);
@@ -211,15 +150,16 @@ function Codebase({
         setArtifact(artifact);
         setRepositoryName(
           artifact?.repositoryName ??
-            project.name
-              .normalize("NFD")
-              .replace(/[\u0300-\u036f]/g, "")
-              .toLowerCase()
-              .replace(/[^a-z0-9]+/g, "-")
-              .replace(/^-|-$/g, "")
-              .slice(0, 100),
+            codebaseRepositoryName(project.name, project.id),
         );
-        setStack(artifact?.stack ?? stackFromDescription(project.description));
+        setStack(
+          artifact?.stack ??
+            codebaseStackFromDescription(
+              project.description,
+              latestRecommendation(project)?.alternatives[0]?.architectureSpec
+                ?.codebaseStack,
+            ),
+        );
         setPrivate(artifact?.private ?? true);
       })
       .catch((cause) => {
@@ -264,38 +204,120 @@ function Codebase({
   const approvedAlternative = approvedRecommendation?.alternatives[0];
   const canGenerate =
     approvedRecommendation?.status === "CONCLUIDA" && !!approvedAlternative;
-  async function generate(event?: FormEvent) {
-    event?.preventDefault();
-    if (!approvedRecommendation || !approvedAlternative || !canGenerate) {
-      setError(
-        "Aprove uma arquitetura no consultor antes de gerar o pacote com Terraform.",
-      );
+  const guided = isAiGuidedCodebase(project?.description ?? "");
+  const activeInstallations =
+    github.installations?.filter((item) => item.status === "ACTIVE") ?? [];
+  const soleInstallationId =
+    activeInstallations.length === 1 ? (activeInstallations[0]?.id ?? "") : "";
+  const selectedInstallation = activeInstallations.find(
+    (item) => item.id === github.installationId,
+  );
+  useEffect(() => {
+    if (soleInstallationId && github.installationId !== soleInstallationId)
+      github.setInstallationId(soleInstallationId);
+  }, [soleInstallationId, github.installationId, github.setInstallationId]);
+  const generate = useCallback(
+    async (event?: FormEvent) => {
+      event?.preventDefault();
+      if (busy || loadFailed) return;
+      if (!approvedRecommendation || !approvedAlternative || !canGenerate) {
+        setError(
+          "Aprove uma arquitetura no consultor antes de gerar o pacote com Terraform.",
+        );
+        return;
+      }
+      if ((!artifact || editing) && !selectedInstallation) {
+        setError("Conecte uma conta do GitHub e escolha o destino da entrega.");
+        return;
+      }
+      autoGenerationStarted.current = true;
+      setError("");
+      setBusy("prepare");
+      try {
+        const preservedArtifact = artifact && !editing ? artifact : null;
+        const next = await prepareCodebase(projectId, {
+          installationId: preservedArtifact
+            ? preservedArtifact.installationId
+            : github.installationId,
+          repositoryName: preservedArtifact
+            ? preservedArtifact.repositoryName
+            : repositoryName,
+          private: preservedArtifact ? preservedArtifact.private : isPrivate,
+          ...(preservedArtifact
+            ? { stack: preservedArtifact.stack }
+            : !guided || editing
+              ? { stack }
+              : {}),
+          recommendationId: approvedRecommendation.id,
+          alternativeId: approvedAlternative.id,
+        });
+        setArtifact(next);
+        setStack(next.stack);
+        setRepositoryName(next.repositoryName);
+        setPrivate(next.private);
+        setEditing(false);
+        setActivePath("package.json");
+      } catch (cause) {
+        setError(errorMessage(cause, "Não foi possível gerar a codebase."));
+      } finally {
+        setBusy(null);
+      }
+    },
+    [
+      projectId,
+      approvedRecommendation,
+      approvedAlternative,
+      canGenerate,
+      busy,
+      loadFailed,
+      artifact,
+      selectedInstallation,
+      github.installationId,
+      repositoryName,
+      isPrivate,
+      stack,
+      guided,
+      editing,
+    ],
+  );
+  useEffect(() => {
+    if (
+      autoGenerationStarted.current ||
+      !loaded ||
+      loadFailed ||
+      artifact ||
+      editing ||
+      !guided ||
+      !canGenerate ||
+      project?.origin !== "GREENFIELD" ||
+      github.loading ||
+      github.error ||
+      error ||
+      busy ||
+      !soleInstallationId ||
+      github.installationId !== soleInstallationId
+    )
       return;
-    }
-    setError("");
-    setBusy("prepare");
-    try {
-      const next = await prepareCodebase(projectId, {
-        installationId: artifact?.repositoryUrl
-          ? artifact.installationId
-          : github.installationId,
-        repositoryName: artifact?.repositoryUrl
-          ? artifact.repositoryName
-          : repositoryName,
-        private: artifact?.repositoryUrl ? artifact.private : isPrivate,
-        stack: artifact?.repositoryUrl ? artifact.stack : stack,
-        recommendationId: approvedRecommendation.id,
-        alternativeId: approvedAlternative.id,
-      });
-      setArtifact(next);
-      setEditing(false);
-      setActivePath("package.json");
-    } catch (cause) {
-      setError(errorMessage(cause, "Não foi possível gerar a codebase."));
-    } finally {
-      setBusy(null);
-    }
-  }
+    // A single attempt per entry, including React's development effect replay.
+    // Existing artifacts and failed reads must never trigger a fresh generation.
+    autoGenerationStarted.current = true;
+    void generate();
+  }, [
+    loaded,
+    loadFailed,
+    artifact,
+    editing,
+    guided,
+    canGenerate,
+    project?.origin,
+    github.loading,
+    github.error,
+    error,
+    busy,
+    soleInstallationId,
+    github.installationId,
+    generate,
+  ]);
   async function publish() {
     if (
       !artifact ||
@@ -327,6 +349,16 @@ function Codebase({
     ? generationCorrection(artifact?.errorCode)
     : null;
   const publishing = artifact?.status === "PUBLISHING" && !artifact.canRetry;
+  const guidedStarting =
+    guided &&
+    !artifact &&
+    !editing &&
+    canGenerate &&
+    !error &&
+    !github.error &&
+    (github.loading ||
+      (!autoGenerationStarted.current && !!soleInstallationId) ||
+      busy === "prepare");
   if (!loaded) return <FullScreenStatus label="Carregando a codebase…" />;
   return (
     <div className={styles.page}>
@@ -344,12 +376,18 @@ function Codebase({
           <h1>
             {published
               ? "Seu projeto está no GitHub"
-              : "Crie a base do seu projeto"}
+              : guidedStarting
+                ? "Preparando a base do seu projeto"
+                : guided && artifact
+                  ? "Revise a base do seu projeto"
+                  : "Crie a base do seu projeto"}
           </h1>
           <p>
             {published
               ? "A codebase inicial foi publicada na conta conectada."
-              : "Gere a codebase com o Terraform da arquitetura aprovada, revise os arquivos e publique a entrega no GitHub."}
+              : guided
+                ? "A IA define a stack a partir da proposta aprovada. Você revisa os arquivos e autoriza a publicação no GitHub."
+                : "Gere a codebase com o Terraform da arquitetura aprovada, revise os arquivos e publique a entrega no GitHub."}
           </p>
         </header>
         {error || github.error ? (
@@ -370,13 +408,37 @@ function Codebase({
             Esta entrega é para ideias sem código. A entrega do seu repositório
             está na proposta.
           </p>
+        ) : guidedStarting ? (
+          <section className={styles.delivery} aria-live="polite">
+            <p className="notice" role="status">
+              <LoaderCircle className="spin" size={16} aria-hidden="true" />{" "}
+              {github.loading
+                ? "Verificando a conexão com o GitHub…"
+                : "Definindo a stack e preparando os arquivos da aplicação…"}
+            </p>
+            {selectedInstallation ? (
+              <p className={styles.help}>
+                Destino da entrega: {selectedInstallation.accountLogin}/
+                {repositoryName}, como repositório privado. Você pode alterar o
+                destino antes de publicar.
+              </p>
+            ) : null}
+            <p className={styles.help}>
+              Terraform da arquitetura aprovada: {approvedAlternative?.name}.{" "}
+              <Link href={`/projetos/${projectId}`}>Ver proposta</Link>
+            </p>
+          </section>
         ) : !artifact || editing ? (
           <form
             onSubmit={(event) => void generate(event)}
             className={styles.form}
           >
             <div className={styles.formTitle}>
-              <h2>Destino no GitHub</h2>
+              <h2>
+                {guided && !editing
+                  ? "Onde entregar o projeto?"
+                  : "Destino no GitHub"}
+              </h2>
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -393,6 +455,13 @@ function Codebase({
                     : "Conectar GitHub"}
               </button>
             </div>
+            {guided && !editing ? (
+              <p className={styles.help}>
+                {activeInstallations.length
+                  ? "Confirme a conta e o nome do repositório. A IA cuida das escolhas técnicas."
+                  : "Conecte o GitHub para preparar a entrega. A IA cuida das escolhas técnicas."}
+              </p>
+            ) : null}
             <p className={styles.help}>
               {canGenerate
                 ? `Terraform da arquitetura aprovada: ${approvedAlternative?.name}.`
@@ -409,16 +478,14 @@ function Codebase({
                   disabled={github.loading || !!busy}
                 >
                   <option value="">Selecione uma conta</option>
-                  {github.installations
-                    ?.filter((item) => item.status === "ACTIVE")
-                    .map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.accountLogin}
-                        {item.accountType === "ORGANIZATION"
-                          ? " · organização"
-                          : ""}
-                      </option>
-                    ))}
+                  {activeInstallations.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.accountLogin}
+                      {item.accountType === "ORGANIZATION"
+                        ? " · organização"
+                        : ""}
+                    </option>
+                  ))}
                 </select>
               </label>
               <label>
@@ -446,44 +513,54 @@ function Codebase({
                 </select>
               </label>
             </div>
-            <h2>Stack da codebase inicial</h2>
-            <p className={styles.help}>
-              Revise as tecnologias antes de gerar. O Better-T-Stack verifica se
-              a combinação é compatível.
-            </p>
-            <div className={styles.grid}>
-              {(Object.keys(CHOICES) as (keyof ScaffoldStack)[]).map((key) => (
-                <label key={key}>
-                  {CHOICES[key].label}
-                  <select
-                    value={stack[key]}
-                    disabled={!!busy}
-                    onChange={(e) =>
-                      setStack((current) => ({
-                        ...current,
-                        [key]: e.target.value,
-                        ...(key === "backend"
-                          ? {
-                              runtime:
-                                e.target.value === "self"
-                                  ? "none"
-                                  : current.runtime === "none"
-                                    ? "node"
-                                    : current.runtime,
-                            }
-                          : {}),
-                      }))
-                    }
-                  >
-                    {CHOICES[key].items.map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
-            </div>
+            {!guided || editing ? (
+              <>
+                <h2>Stack da codebase inicial</h2>
+                <p className={styles.help}>
+                  Revise as tecnologias antes de gerar. O Better-T-Stack
+                  verifica se a combinação é compatível.
+                </p>
+                <div className={styles.grid}>
+                  {(Object.keys(CHOICES) as (keyof ScaffoldStack)[]).map(
+                    (key) => (
+                      <label key={key}>
+                        {CHOICES[key].label}
+                        <select
+                          value={stack[key]}
+                          disabled={!!busy}
+                          onChange={(e) =>
+                            setStack((current) => ({
+                              ...current,
+                              [key]: e.target.value,
+                              ...(key === "backend"
+                                ? {
+                                    runtime:
+                                      e.target.value === "self" ||
+                                      e.target.value === "none"
+                                        ? "none"
+                                        : current.runtime === "none"
+                                          ? "node"
+                                          : current.runtime,
+                                  }
+                                : key === "database" &&
+                                    e.target.value === "none"
+                                  ? { orm: "none", auth: "none" }
+                                  : {}),
+                            }))
+                          }
+                        >
+                          {CHOICES[key].items.map(([value, label]) => (
+                            <option key={value} value={value}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ),
+                  )}
+                </div>
+              </>
+            ) : null}
             <p className={styles.help}>
               Você recebe a estrutura inicial da aplicação e o Terraform
               validado em infra/terraform/. As funcionalidades do produto e o
@@ -493,14 +570,21 @@ function Codebase({
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={!!busy || !github.installationId || !canGenerate}
+                disabled={
+                  !!busy ||
+                  github.loading ||
+                  !selectedInstallation ||
+                  !canGenerate
+                }
               >
                 {busy === "prepare" ? (
                   <LoaderCircle className="spin" size={16} />
                 ) : null}
                 {busy === "prepare"
                   ? "Gerando codebase…"
-                  : "Gerar codebase e Terraform"}
+                  : guided && !editing
+                    ? "Preparar projeto com a IA"
+                    : "Gerar codebase e Terraform"}
               </button>
               {editing ? (
                 <button
@@ -555,6 +639,26 @@ function Codebase({
                 ) : null}
               </div>
             </div>
+            <section
+              className={styles.stackSummary}
+              aria-label="Stack da codebase"
+            >
+              <h2>Stack da entrega</h2>
+              <dl>
+                {(Object.keys(CHOICES) as (keyof ScaffoldStack)[]).map(
+                  (key) => (
+                    <div key={key}>
+                      <dt>{CHOICES[key].label}</dt>
+                      <dd>
+                        {CHOICES[key].items.find(
+                          ([value]) => value === artifact.stack[key],
+                        )?.[1] ?? artifact.stack[key]}
+                      </dd>
+                    </div>
+                  ),
+                )}
+              </dl>
+            </section>
             {generating ? (
               <p className="notice" role="status">
                 <LoaderCircle size={16} className="spin" />{" "}

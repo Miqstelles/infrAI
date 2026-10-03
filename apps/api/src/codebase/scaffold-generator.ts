@@ -14,7 +14,7 @@ export class ScaffoldGenerator {
       projectName,
       ...stack,
       frontend: [stack.frontend],
-      api: "orpc",
+      api: stack.backend === "none" ? "none" : "orpc",
       packageManager: "pnpm",
       addons: [],
       examples: [],
@@ -81,7 +81,7 @@ export class ScaffoldGenerator {
     const readme = files.find((file) => file.path === "README.md");
     const envFiles = files.filter((file) => file.path.endsWith(".env.example"));
     if (readme)
-      readme.content = `# Preparação do ambiente\n\nEsta é a base inicial gerada com Better-T-Stack. As funcionalidades do produto ainda precisam ser implementadas.\n\nAntes de instalar e iniciar, copie os exemplos abaixo e preencha as variáveis do ambiente:\n\n\`\`\`sh\n${envFiles.map((file) => `cp ${file.path} ${file.path.replace(/\.example$/, "")}`).join("\n")}\n\`\`\`\n\nAs chaves privadas foram removidas dos exemplos. Se usar Better Auth, gere um BETTER_AUTH_SECRET próprio com \`openssl rand -base64 32\` e preencha-o no arquivo .env da aplicação. Configure o banco e as URLs locais ou publicadas. Nunca versione os arquivos .env.\n\n---\n\n${readme.content}`;
+      readme.content = `# Preparação do ambiente\n\nEsta é a base inicial gerada com Better-T-Stack. As funcionalidades do produto ainda precisam ser implementadas.\n\nAntes de instalar e iniciar, copie os exemplos abaixo e preencha as variáveis do ambiente:\n\n\`\`\`sh\n${envFiles.map((file) => `cp ${file.path} ${file.path.replace(/\.example$/, "")}`).join("\n")}\n\`\`\`\n\nAs chaves privadas foram removidas dos exemplos.${stack.auth === "better-auth" ? " Gere um BETTER_AUTH_SECRET próprio com `openssl rand -base64 32` e preencha-o no arquivo .env da aplicação." : ""}${stack.database !== "none" ? " Configure o banco." : ""} Configure as URLs locais ou publicadas. Nunca versione os arquivos .env.\n\n---\n\n${readme.content}`;
     const validated = scaffoldFilesSchema.parse(files);
     return { files: validated, contentHash: scaffoldHash(validated) };
   }

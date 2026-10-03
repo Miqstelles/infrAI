@@ -8,6 +8,8 @@ import { ScaffoldGenerator } from "./scaffold-generator.js";
 import { TerraformModule } from "../terraform/terraform.module.js";
 import { CodebaseWorker } from "./codebase.worker.js";
 import { TerraformValidator } from "../terraform/terraform-validator.js";
+import { GlmProvider } from "../agent/glm.provider.js";
+import { CodebaseStackResolver } from "./codebase-stack-resolver.js";
 @Module({
   imports: [AuthModule, RepositoriesModule, GitHubModule, TerraformModule],
   controllers: [CodebaseController],
@@ -16,6 +18,8 @@ import { TerraformValidator } from "../terraform/terraform-validator.js";
     ScaffoldGenerator,
     CodebaseWorker,
     TerraformValidator,
+    GlmProvider,
+    CodebaseStackResolver,
   ],
 })
 export class CodebaseModule {}
