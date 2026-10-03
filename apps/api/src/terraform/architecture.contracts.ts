@@ -62,35 +62,141 @@ export function resourceGraphIssue(
   return undefined;
 }
 
+export const architectureConnectionsSchema = z
+  .array(
+    z.strictObject({
+      from: z
+        .string()
+        .regex(
+          /^(?:users|aws_[a-z0-9_]{1,100}\.[a-z][a-z0-9_]{0,63}(?:\[(?:0|[1-9][0-9]*)\])?)$/,
+        ),
+      to: z
+        .string()
+        .regex(
+          /^(?:users|aws_[a-z0-9_]{1,100}\.[a-z][a-z0-9_]{0,63}(?:\[(?:0|[1-9][0-9]*)\])?)$/,
+        ),
+      kind: z.enum([
+        "request",
+        "event",
+        "data",
+        "dns",
+        "security",
+        "observability",
+      ]),
+      label: z.string().trim().min(1).max(100),
+    }),
+  )
+  .max(200);
+
+export type ArchitectureConnection = z.infer<
+  typeof architectureConnectionsSchema
+>[number];
+
+// Runtime relationships have a separate graph: Terraform creation order is not traffic.
+export function connectionGraphIssue(
+  resources: z.infer<typeof terraformResourcesSchema> | undefined,
+  connections: z.infer<typeof architectureConnectionsSchema>,
+): { path: (string | number)[]; rule: string } | undefined {
+  const quantities = new Map(
+    resources?.map((item) => [`${item.type}.${item.name}`, item.quantity]),
+  );
+  const seen = new Set<string>();
+  for (const [index, connection] of connections.entries()) {
+    const endpoints: string[] = [];
+    for (const field of ["from", "to"] as const) {
+      const value = connection[field];
+      if (value === "users") {
+        endpoints.push(value);
+        continue;
+      }
+      const match = /^(aws_[a-z0-9_]+\.[a-z][a-z0-9_]*)(?:\[([0-9]+)\])?$/.exec(
+        value,
+      );
+      const quantity = match ? quantities.get(match[1]!) : undefined;
+      if (quantity === undefined)
+        return {
+          path: ["connections", index, field],
+          rule: "unknown_connection_endpoint",
+        };
+      const instance = match![2];
+      if (instance === undefined && quantity > 1)
+        return {
+          path: ["connections", index, field],
+          rule: "connection_instance_required",
+        };
+      if (instance !== undefined && Number(instance) >= quantity)
+        return {
+          path: ["connections", index, field],
+          rule: "connection_instance_out_of_range",
+        };
+      endpoints.push(`${match![1]}[${instance ?? "0"}]`);
+    }
+    if (endpoints[0] === endpoints[1])
+      return {
+        path: ["connections", index],
+        rule: "self_connection",
+      };
+    const key = JSON.stringify([...endpoints, connection.kind]);
+    if (seen.has(key))
+      return {
+        path: ["connections", index],
+        rule: "duplicate_connections",
+      };
+    seen.add(key);
+  }
+  return undefined;
+}
+
 export const dynamicArchitectureSchema = z
   .strictObject({
     provider: z.literal("aws"),
     resources: terraformResourcesSchema,
+    connections: architectureConnectionsSchema.optional(),
   })
-  .refine(
-    (input) => validResources(input.resources),
-    "Recursos duplicados, dependências inválidas/cíclicas ou limite excedido.",
-  );
+  .superRefine((input, context) => {
+    const issue =
+      resourceGraphIssue(input.resources) ??
+      connectionGraphIssue(input.resources, input.connections ?? []);
+    if (issue)
+      context.addIssue({
+        code: "custom",
+        path: issue.path,
+        message: issue.rule,
+        params: { rule: issue.rule },
+      });
+  });
 export type DynamicArchitecture = z.infer<typeof dynamicArchitectureSchema>;
 
-export const awsArchitectureSchema = z.strictObject({
-  provider: z.literal("aws"),
-  services: z
-    .array(
-      z.strictObject({
-        slug: z.enum([
-          "amazon-ec2",
-          "amazon-rds-postgresql",
-          "amazon-s3",
-          "amazon-cloudwatch",
-        ]),
-        quantity: z.number().int().min(1).max(10),
-        justification: z.string().trim().min(1).max(500),
-      }),
-    )
-    .min(1)
-    .max(4),
-});
+export const awsArchitectureSchema = z
+  .strictObject({
+    provider: z.literal("aws"),
+    services: z
+      .array(
+        z.strictObject({
+          slug: z.enum([
+            "amazon-ec2",
+            "amazon-rds-postgresql",
+            "amazon-s3",
+            "amazon-cloudwatch",
+          ]),
+          quantity: z.number().int().min(1).max(10),
+          justification: z.string().trim().min(1).max(500),
+        }),
+      )
+      .min(1)
+      .max(4),
+    connections: architectureConnectionsSchema.optional(),
+  })
+  .superRefine((input, context) => {
+    const issue = connectionGraphIssue(undefined, input.connections ?? []);
+    if (issue)
+      context.addIssue({
+        code: "custom",
+        path: issue.path,
+        message: issue.rule,
+        params: { rule: issue.rule },
+      });
+  });
 
 // Quantities here are resource counts, NOT catalog billing units (GB/month etc.).
 export function validResourceCounts(

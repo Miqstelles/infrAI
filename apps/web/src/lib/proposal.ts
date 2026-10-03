@@ -1,8 +1,15 @@
 import type {
   AgentSession,
+  ArchitectureConnection,
   ProjectDetail,
   TerraformResource,
 } from "../infrastructure/agent/api-client";
+import dagre, {
+  type EdgeLabel,
+  type GraphLabel,
+  type NodeLabel,
+} from "@dagrejs/dagre";
+import { awsResourceIcon } from "./aws-resource-icons";
 import { formatAmount } from "./format";
 
 export type Tier = "edge" | "compute" | "data" | "hidden";
@@ -374,10 +381,6 @@ const OTHER: Family = {
   dynamicTitle: true,
 };
 
-const FAMILY_ORDER = new Map(
-  [...FAMILIES, OTHER].map((family, index) => [family.id, index]),
-);
-
 export function familyOf(id: string): Family {
   return FAMILIES.find((family) => family.id === id) ?? OTHER;
 }
@@ -408,6 +411,9 @@ export type Proposal = {
   priceDate: string | null;
   limitations: string | null;
   items: ProposalItem[];
+  /** Physical Terraform inventory, kept separately from metered cost items. */
+  resources?: TerraformResource[];
+  connections?: ArchitectureConnection[];
   stack: string[];
   summary: string;
   assumptions: string[];
@@ -498,6 +504,8 @@ export function proposalFromDraft(draft: Draft): Proposal {
     assumptions: plan.assumptions,
     estimatedUsers: plan.estimatedUsers,
     budget: plan.monthlyBudget,
+    resources: plan.resources ?? [],
+    connections: plan.connections ?? [],
   };
   if (quote) {
     const items = quote.items.map((item) => {
@@ -596,6 +604,8 @@ export function proposalFromRecommendation(
     priceDate: null,
     limitations: null,
     items,
+    resources: spec?.resources ?? [],
+    connections: spec?.connections ?? [],
     stack: strings(profile.stack),
     summary: recommendation.summary ?? alternative.description,
     assumptions: strings(recommendation.assumptions),
@@ -626,21 +636,40 @@ function costText(item: ProposalItem): string {
   return item.cost === null ? "" : formatAmount(item.cost);
 }
 
+function diffItems(proposal: Proposal): ProposalItem[] {
+  const items = new Map(proposal.items.map((item) => [item.key, item]));
+  for (const resource of fromResources(physicalResources(proposal))) {
+    if (!items.has(resource.key)) items.set(resource.key, resource);
+  }
+  return [...items.values()];
+}
+
+function connectionKey(connection: ArchitectureConnection): string {
+  return JSON.stringify([
+    connection.from,
+    connection.to,
+    connection.kind,
+    connection.label,
+  ]);
+}
+
 export function diffProposals(
   previous: Proposal,
   next: Proposal,
 ): ProposalDiff {
-  const before = new Map(previous.items.map((item) => [item.key, item]));
-  const after = new Map(next.items.map((item) => [item.key, item]));
+  const previousItems = diffItems(previous);
+  const nextItems = diffItems(next);
+  const before = new Map(previousItems.map((item) => [item.key, item]));
+  const after = new Map(nextItems.map((item) => [item.key, item]));
   const lines: DiffLine[] = [];
   const families: Record<string, ChangeKind> = {};
   const items: Record<string, ChangeKind> = {};
-  const previousFamilies = new Set(previous.items.map((item) => item.family));
-  const nextFamilies = new Set(next.items.map((item) => item.family));
+  const previousFamilies = new Set(previousItems.map((item) => item.family));
+  const nextFamilies = new Set(nextItems.map((item) => item.family));
   // A family that disappeared was replaced by a new one with the same role
   // (App Runner -> ECS Fargate): show the newcomer as "alterado", not "novo".
   const replacedLabels = new Set(
-    previous.items
+    previousItems
       .filter((item) => !nextFamilies.has(item.family))
       .map((item) => item.label),
   );
@@ -648,7 +677,7 @@ export function diffProposals(
   for (const [key, item] of before) {
     if (!after.has(key)) {
       lines.push({ sign: "−", label: diffLabel(item), cost: costText(item) });
-      if (next.items.some((other) => other.family === item.family))
+      if (nextItems.some((other) => other.family === item.family))
         families[item.family] = "changed";
     }
   }
@@ -663,12 +692,46 @@ export function diffProposals(
     } else if (
       old.cost !== item.cost ||
       old.quantity !== item.quantity ||
-      old.config !== item.config
+      old.config !== item.config ||
+      JSON.stringify([...(old.dependsOn ?? [])].sort()) !==
+        JSON.stringify([...(item.dependsOn ?? [])].sort())
     ) {
       lines.push({ sign: "−", label: diffLabel(old), cost: costText(old) });
       lines.push({ sign: "+", label: diffLabel(item), cost: costText(item) });
       items[key] = "changed";
       families[item.family] = "changed";
+    }
+  }
+
+  const beforeConnections = new Map(
+    (previous.connections ?? []).map((connection) => [
+      connectionKey(connection),
+      connection,
+    ]),
+  );
+  const afterConnections = new Map(
+    (next.connections ?? []).map((connection) => [
+      connectionKey(connection),
+      connection,
+    ]),
+  );
+  for (const [key, connection] of beforeConnections) {
+    if (!afterConnections.has(key))
+      lines.push({
+        sign: "−",
+        label: `${connection.from} → ${connection.to} · ${connection.label}`,
+        cost: "",
+      });
+  }
+  for (const [key, connection] of afterConnections) {
+    if (!beforeConnections.has(key)) {
+      lines.push({
+        sign: "+",
+        label: `${connection.from} → ${connection.to} · ${connection.label}`,
+        cost: "",
+      });
+      items[connection.from] = "changed";
+      items[connection.to] = "changed";
     }
   }
 
@@ -696,171 +759,400 @@ export function sameProposal(a: Proposal, b: Proposal): boolean {
 
 /* ---------- Diagram ---------- */
 
-export const NODE_WIDTH = 170;
-export const NODE_HEIGHT = 72;
-const COLUMN_PITCH = 210;
-const ROW_PITCH = 108;
-const PAD_X = 30;
-const PAD_Y = 70;
+export const NODE_WIDTH = 230;
+export const NODE_HEIGHT = 100;
+export type DiagramView = "flow" | "resources";
 
 export type DiagramNode = {
   id: string;
   title: string;
+  service: string;
   spec: string;
+  purpose: string;
+  address?: string;
+  dependsOn?: string[];
   icon: IconKey;
+  awsIcon?: string;
   x: number;
   y: number;
   neutral?: boolean;
   change?: ChangeKind;
 };
 
+export type DiagramEdge = {
+  id: string;
+  from: string;
+  to: string;
+  label: string;
+  kind: ArchitectureConnection["kind"] | "dependency";
+  path: string;
+  labelX: number;
+  labelY: number;
+};
+
 export type DiagramLayout = {
   width: number;
   height: number;
   nodes: DiagramNode[];
-  paths: string[];
-  vpc: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    label: string;
-  } | null;
+  edges: DiagramEdge[];
+  paths?: string[];
+  /** A VPC boundary requires explicit membership; service families cannot prove it. */
+  vpc: null;
+  totalResources: number;
+  hasExplicitFlow: boolean;
+  hasPhysicalResources: boolean;
+  view: DiagramView;
+  omittedEdges?: number;
 };
 
-function nodeTitle(family: Family, items: ProposalItem[]): string {
-  const text = items
-    .map(
-      (item) => `${item.service} ${item.address ?? ""} ${item.purpose ?? ""}`,
-    )
-    .join(" ");
-  if (family.id === "rds") {
-    if (/aurora/i.test(text)) return "Aurora";
-    if (/postgres/i.test(text)) return "RDS PostgreSQL";
-    if (/mysql|mariadb/i.test(text)) return "RDS MySQL";
-  }
-  if (family.id === "ecs" && /fargate/i.test(text)) return "ECS Fargate";
-  if (family.dynamicTitle) {
-    const first = items[0];
-    return first?.address?.replace(/^aws_/, "") ?? first?.service ?? "Serviço";
-  }
-  return family.title;
+type UnroutedEdge = Omit<DiagramEdge, "path" | "labelX" | "labelY">;
+const MAX_DIAGRAM_EDGES = 360;
+const LAYOUT_PADDING = 32;
+const COMPONENT_GAP = 64;
+
+/** Legacy billing quantities never become Terraform instance counts. */
+function physicalResources(proposal: Proposal): TerraformResource[] {
+  if (proposal.resources?.length) return proposal.resources;
+  if (proposal.priced) return [];
+  return proposal.items.flatMap((item) => {
+    if (!item.address) return [];
+    const split = item.address.indexOf(".");
+    if (split < 0) return [];
+    return [
+      {
+        type: item.address.slice(0, split),
+        name: item.address.slice(split + 1),
+        quantity: item.quantity,
+        purpose: item.purpose ?? item.config,
+        dependsOn: item.dependsOn ?? [],
+      },
+    ];
+  });
 }
 
-function nodeSpec(items: ProposalItem[]): string {
-  const costs = items.map((item) => item.cost);
-  if (costs.every((cost) => cost !== null)) {
-    const sum = costs.reduce<number>((total, cost) => total + (cost ?? 0), 0);
-    return `US$ ${formatAmount(sum)}/mês`;
+function instanceAddresses(resource: TerraformResource): string[] {
+  const address = `${resource.type}.${resource.name}`;
+  const count =
+    Number.isInteger(resource.quantity) && resource.quantity > 0
+      ? resource.quantity
+      : 0;
+  return Array.from({ length: count }, (_, index) =>
+    count === 1 ? address : `${address}[${index}]`,
+  );
+}
+
+/** Supporting Terraform records remain available in the complete inventory view. */
+function primaryResource(type: string): boolean {
+  return /^(?:aws_lambda_function|aws_instance|aws_ecs_service|aws_eks_cluster|aws_apprunner_service|aws_elastic_beanstalk_environment|aws_lightsail_instance|aws_amplify_app|aws_s3_bucket|aws_sqs_queue|aws_sns_topic|aws_dynamodb_table|aws_db_instance|aws_rds_cluster|aws_db_proxy|aws_elasticache_cluster|aws_elasticache_replication_group|aws_efs_file_system|aws_cloudfront_distribution|aws_apigatewayv2_api|aws_api_gateway_rest_api|aws_lb|aws_alb|aws_elb|aws_cognito_user_pool|aws_route53_record|aws_acm_certificate|aws_cloudwatch_log_group|aws_cloudwatch_metric_alarm|aws_cloudwatch_event_rule|aws_scheduler_schedule|aws_secretsmanager_secret|aws_ssm_parameter|aws_ecr_repository|aws_ses_email_identity|aws_ses_domain_identity|aws_wafv2_web_acl)$/.test(
+    type,
+  );
+}
+
+function resourceNodes(
+  resources: TerraformResource[],
+  changes: Record<string, ChangeKind>,
+): DiagramNode[] {
+  return resources.flatMap((resource) => {
+    const family = classify(resource.type);
+    const base = `${resource.type}.${resource.name}`;
+    const awsIcon = awsResourceIcon(resource.type, family.id);
+    return instanceAddresses(resource).map((address) => {
+      const change =
+        changes[address] ??
+        changes[`tf:${address}`] ??
+        changes[base] ??
+        changes[`tf:${base}`];
+      const suffix = address.slice(base.length);
+      return {
+        id: address,
+        address,
+        title: `${resource.name.replace(/_/g, " ")}${suffix}`,
+        service: family.service || resource.type,
+        spec: resource.type.replace(/^aws_/, "").replace(/_/g, " "),
+        purpose: resource.purpose,
+        dependsOn: resource.dependsOn,
+        icon: family.icon,
+        ...(awsIcon ? { awsIcon } : {}),
+        x: 0,
+        y: 0,
+        ...(change ? { change } : {}),
+      };
+    });
+  });
+}
+
+function legacyNodes(
+  proposal: Proposal,
+  changes: Record<string, ChangeKind>,
+): DiagramNode[] {
+  // Several price rows can meter the same service. Neither their quantity nor
+  // their number is evidence for a physical resource count.
+  const groups = new Map<string, ProposalItem[]>();
+  for (const item of proposal.items) {
+    const key = `${item.family}:${item.service}`;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
   }
-  if (items.length > 1) return `${items.length} recursos`;
-  const item = items[0];
-  if (!item) return "";
-  if (item.address) return item.address.split(".")[1] ?? item.address;
-  return item.quantity > 1
-    ? `${item.quantity} unidades`
-    : item.label.toLowerCase();
+  return [...groups.entries()].map(([id, items]) => {
+    const item = items[0]!;
+    const family = familyOf(item.family);
+    const awsIcon = awsResourceIcon(undefined, family.id);
+    const change = changes[item.key] ?? changes[item.family];
+    const cost = items.every((row) => row.cost !== null)
+      ? items.reduce((total, row) => total + (row.cost ?? 0), 0)
+      : null;
+    return {
+      id: `service:${id}`,
+      title: family.title || item.service,
+      service: item.service,
+      spec:
+        cost === null
+          ? "Quantidade física não informada"
+          : `US$ ${formatAmount(cost)}/mês`,
+      purpose: [...new Set(items.map((row) => row.purpose ?? row.config))].join(
+        " · ",
+      ),
+      icon: family.icon,
+      ...(awsIcon ? { awsIcon } : {}),
+      x: 0,
+      y: 0,
+      ...(change ? { change } : {}),
+    };
+  });
+}
+
+function explicitEdges(
+  connections: ArchitectureConnection[],
+  nodes: DiagramNode[],
+): UnroutedEdge[] {
+  const valid = new Set(nodes.map((node) => node.id));
+  const singletonAddresses = new Set(
+    nodes
+      .filter((node) => node.address && !/\[\d+\]$/.test(node.address))
+      .map((node) => node.id),
+  );
+  const unique = new Set<string>();
+  return connections.flatMap((connection) => {
+    // Terraform count=1 may be addressed either by its base or [0]. The
+    // backend treats both as the same instance; larger counts remain indexed.
+    const canonical = (endpoint: string): string => {
+      if (valid.has(endpoint)) return endpoint;
+      const base = endpoint.replace(/\[0\]$/, "");
+      return singletonAddresses.has(base) ? base : endpoint;
+    };
+    const from = canonical(connection.from);
+    const to = canonical(connection.to);
+    // A count-level endpoint is ambiguous: do not expand an invented fan-out.
+    if (!valid.has(from) || !valid.has(to)) return [];
+    const id = `flow:${from}:${to}:${connection.kind}:${connection.label}`;
+    if (unique.has(id)) return [];
+    unique.add(id);
+    return [{ ...connection, id, from, to }];
+  });
+}
+
+function dependencyEdges(
+  resources: TerraformResource[],
+  nodes: DiagramNode[],
+): UnroutedEdge[] {
+  const valid = new Set(nodes.map((node) => node.id));
+  const addresses = new Map(
+    resources.map((resource) => [
+      `${resource.type}.${resource.name}`,
+      instanceAddresses(resource),
+    ]),
+  );
+  const unique = new Set<string>();
+  const edges: UnroutedEdge[] = [];
+  for (const resource of resources) {
+    for (const address of instanceAddresses(resource)) {
+      if (!valid.has(address)) continue;
+      for (const dependency of resource.dependsOn) {
+        // A whole-resource depends_on waits for all instances. Indexed
+        // dependencies identify exactly one instance rather than every sibling.
+        const dependencies = valid.has(dependency)
+          ? [dependency]
+          : (addresses.get(dependency) ?? []);
+        for (const target of dependencies) {
+          if (!valid.has(target) || target === address) continue;
+          const id = `dependency:${address}:${target}`;
+          if (unique.has(id)) continue;
+          unique.add(id);
+          edges.push({
+            id,
+            from: address,
+            to: target,
+            label: "depende de",
+            kind: "dependency",
+          });
+        }
+      }
+    }
+  }
+  return edges;
+}
+
+function routeDiagram(
+  nodes: DiagramNode[],
+  edges: UnroutedEdge[],
+): {
+  width: number;
+  height: number;
+  edges: DiagramEdge[];
+} {
+  if (!nodes.length) return { width: 480, height: 240, edges: [] };
+  // Layout independent components separately so disconnected functions and
+  // permission records do not stretch a single Dagre rank across the screen.
+  const topology = new dagre.graphlib.Graph({ multigraph: true });
+  for (const node of nodes) topology.setNode(node.id, {});
+  for (const edge of edges) topology.setEdge(edge.from, edge.to, {}, edge.id);
+  const components = dagre.graphlib.alg
+    .components(topology)
+    .sort((a, b) => b.length - a.length);
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const routed: DiagramEdge[] = [];
+  let cursorX = LAYOUT_PADDING;
+  let cursorY = LAYOUT_PADDING;
+  let rowHeight = 0;
+  let maxX = 0;
+  const rowWidth = Math.max(
+    1100,
+    Math.min(1600, Math.ceil(Math.sqrt(nodes.length)) * (NODE_WIDTH + 40)),
+  );
+
+  for (const component of components) {
+    const included = new Set(component);
+    const links = edges.filter(
+      (edge) => included.has(edge.from) && included.has(edge.to),
+    );
+    const graph = new dagre.graphlib.Graph<GraphLabel, NodeLabel, EdgeLabel>({
+      multigraph: true,
+    });
+    graph.setGraph({
+      rankdir: "TB",
+      nodesep: 44,
+      ranksep: 84,
+      edgesep: 24,
+      marginx: 12,
+      marginy: 12,
+    });
+    graph.setDefaultEdgeLabel(() => ({}));
+    for (const id of component)
+      graph.setNode(id, { width: NODE_WIDTH, height: NODE_HEIGHT });
+    for (const edge of links)
+      graph.setEdge(
+        edge.from,
+        edge.to,
+        {
+          width: Math.min(220, Math.max(80, edge.label.length * 6.3)),
+          height: 26,
+          labelpos: "c",
+          weight: edge.kind === "dependency" ? 1 : 3,
+        },
+        edge.id,
+      );
+    dagre.layout(graph);
+    const width = graph.graph().width ?? NODE_WIDTH;
+    const height = graph.graph().height ?? NODE_HEIGHT;
+    if (cursorX > LAYOUT_PADDING && cursorX + width > rowWidth) {
+      cursorX = LAYOUT_PADDING;
+      cursorY += rowHeight + COMPONENT_GAP;
+      rowHeight = 0;
+    }
+    for (const id of component) {
+      const placed = graph.node(id);
+      const node = byId.get(id)!;
+      node.x = (placed.x ?? NODE_WIDTH / 2) - NODE_WIDTH / 2 + cursorX;
+      node.y = (placed.y ?? NODE_HEIGHT / 2) - NODE_HEIGHT / 2 + cursorY;
+    }
+    for (const edge of links) {
+      const placed = graph.edge({ v: edge.from, w: edge.to, name: edge.id });
+      const points = placed.points ?? [];
+      const middle = points[Math.floor(points.length / 2)];
+      routed.push({
+        ...edge,
+        path: points
+          .map(
+            (point, index) =>
+              `${index === 0 ? "M" : "L"} ${point.x + cursorX} ${point.y + cursorY}`,
+          )
+          .join(" "),
+        labelX: (placed.x ?? middle?.x ?? 0) + cursorX,
+        labelY: (placed.y ?? middle?.y ?? 0) + cursorY,
+      });
+    }
+    maxX = Math.max(maxX, cursorX + width);
+    cursorX += width + COMPONENT_GAP;
+    rowHeight = Math.max(rowHeight, height);
+  }
+  return {
+    width: Math.max(480, maxX + LAYOUT_PADDING),
+    height: Math.max(240, cursorY + rowHeight + LAYOUT_PADDING),
+    edges: routed,
+  };
 }
 
 export function buildDiagram(
   proposal: Proposal,
   changes: Record<string, ChangeKind>,
   usersSpec: string,
+  view: DiagramView = "flow",
 ): DiagramLayout {
-  const groups = new Map<string, ProposalItem[]>();
-  for (const item of proposal.items) {
-    const list = groups.get(item.family) ?? [];
-    list.push(item);
-    groups.set(item.family, list);
-  }
-  const hasNetwork = groups.has("network");
-  const columns: Record<"edge" | "compute" | "data", DiagramNode[]> = {
-    edge: [],
-    compute: [],
-    data: [],
-  };
-  let needsVpc = hasNetwork;
-  const ordered = [...groups.entries()].sort(
-    (a, b) => (FAMILY_ORDER.get(a[0]) ?? 99) - (FAMILY_ORDER.get(b[0]) ?? 99),
-  );
-  for (const [familyId, items] of ordered) {
-    const family = familyOf(familyId);
-    if (family.tier === "hidden") continue;
-    if (family.vpc) needsVpc = true;
-    const change = changes[familyId];
-    columns[family.tier].push({
-      id: familyId,
-      title: nodeTitle(family, items),
-      spec: nodeSpec(items),
-      icon: family.icon,
-      x: 0,
-      y: 0,
-      ...(change ? { change } : {}),
-    });
-  }
-
+  const resources = physicalResources(proposal);
+  const hasPhysicalResources = resources.length > 0;
   const users: DiagramNode = {
     id: "users",
     title: "Usuários",
+    service: "Clientes",
     spec: usersSpec,
+    purpose: "Pessoas que acessam a aplicação.",
     icon: "users",
+    neutral: true,
     x: 0,
     y: 0,
-    neutral: true,
   };
-  const laid = [[users], columns.edge, columns.compute, columns.data].filter(
-    (column) => column.length > 0,
+  const allNodes = hasPhysicalResources
+    ? resourceNodes(resources, changes)
+    : legacyNodes(proposal, changes);
+  const explicit = explicitEdges(proposal.connections ?? [], [
+    users,
+    ...allNodes,
+  ]);
+  const hasExplicitFlow = explicit.length > 0;
+  const endpoints = new Set(explicit.flatMap((edge) => [edge.from, edge.to]));
+  const primaryAddresses = new Set(
+    resources
+      .filter((resource) => primaryResource(resource.type))
+      .flatMap(instanceAddresses),
   );
-  const tallest = Math.max(...laid.map((column) => column.length));
-  const height = Math.max(
-    540,
-    PAD_Y * 2 + tallest * ROW_PITCH - (ROW_PITCH - NODE_HEIGHT),
-  );
-  laid.forEach((column, columnIndex) => {
-    const blockHeight = column.length * ROW_PITCH - (ROW_PITCH - NODE_HEIGHT);
-    const top = Math.round((height - blockHeight) / 2);
-    column.forEach((node, rowIndex) => {
-      node.x = PAD_X + columnIndex * COLUMN_PITCH;
-      node.y = top + rowIndex * ROW_PITCH;
-    });
-  });
-
-  const paths: string[] = [];
-  for (let index = 0; index < laid.length - 1; index++) {
-    const from = laid[index]!;
-    const to = laid[index + 1]!;
-    const fromX = from[0]!.x + NODE_WIDTH;
-    const toX = to[0]!.x;
-    const spineX = Math.round((fromX + toX) / 2);
-    const fromYs = from.map((node) => node.y + NODE_HEIGHT / 2);
-    const toYs = to.map((node) => node.y + NODE_HEIGHT / 2);
-    if (fromYs.length === 1 && toYs.length === 1 && fromYs[0] === toYs[0]) {
-      paths.push(`M ${fromX} ${fromYs[0]} H ${toX}`);
-      continue;
-    }
-    for (const y of fromYs) paths.push(`M ${fromX} ${y} H ${spineX}`);
-    const all = [...fromYs, ...toYs];
-    paths.push(`M ${spineX} ${Math.min(...all)} V ${Math.max(...all)}`);
-    for (const y of toYs) paths.push(`M ${spineX} ${y} H ${toX}`);
-  }
-
-  let vpc: DiagramLayout["vpc"] = null;
-  const inside = [...columns.compute, ...columns.data];
-  if (needsVpc && inside.length) {
-    const left = Math.min(...inside.map((node) => node.x)) - 20;
-    const right = Math.max(...inside.map((node) => node.x)) + NODE_WIDTH + 30;
-    const top = Math.min(...inside.map((node) => node.y)) - 30;
-    const bottom = Math.max(...inside.map((node) => node.y)) + NODE_HEIGHT + 30;
-    vpc = {
-      x: left,
-      y: top,
-      width: right - left,
-      height: bottom - top,
-      label: proposal.region ? `VPC · ${proposal.region}` : "VPC",
-    };
-  }
-
-  const nodes = laid.flat();
-  const width = Math.max(...nodes.map((node) => node.x)) + NODE_WIDTH + 50;
-  return { width: Math.max(width, 480), height, nodes, paths, vpc };
+  const nodes = [
+    users,
+    ...allNodes.filter(
+      (node) =>
+        view === "resources" ||
+        !hasPhysicalResources ||
+        primaryAddresses.has(node.id) ||
+        endpoints.has(node.id),
+    ),
+  ];
+  const dependencies =
+    view === "resources" || !hasExplicitFlow
+      ? dependencyEdges(resources, nodes)
+      : [];
+  const candidates = [...explicit, ...dependencies];
+  const omittedEdges = Math.max(0, candidates.length - MAX_DIAGRAM_EDGES);
+  const layout = routeDiagram(nodes, candidates.slice(0, MAX_DIAGRAM_EDGES));
+  return {
+    ...layout,
+    nodes,
+    paths: layout.edges.map((edge) => edge.path),
+    vpc: null,
+    totalResources: resources.reduce(
+      (total, resource) => total + instanceAddresses(resource).length,
+      0,
+    ),
+    hasExplicitFlow,
+    hasPhysicalResources,
+    view,
+    ...(omittedEdges ? { omittedEdges } : {}),
+  };
 }

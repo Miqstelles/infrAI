@@ -1,118 +1,486 @@
+"use client";
+
 import {
-  Activity,
-  Bell,
-  Box,
-  Clock,
-  Container,
-  Cpu,
-  Database,
-  Globe,
-  HardDrive,
-  KeyRound,
-  Layers,
-  Lock,
-  Mail,
-  Network,
-  Package,
-  Server,
-  ShieldCheck,
-  Users,
-  Webhook,
-  type LucideIcon,
-} from "lucide-react";
+  memo,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react";
+import { Box, Users, Minus, Plus, Scan, X } from "lucide-react";
 import {
+  buildDiagram,
   NODE_HEIGHT,
   NODE_WIDTH,
-  type DiagramLayout,
-  type IconKey,
+  type Proposal,
+  type ChangeKind,
+  type DiagramNode,
+  type DiagramView,
 } from "../../lib/proposal";
 import styles from "./diagram.module.css";
 
-const ICONS: Record<IconKey, LucideIcon> = {
-  globe: Globe,
-  shield: ShieldCheck,
-  lock: Lock,
-  webhook: Webhook,
-  network: Network,
-  users: Users,
-  server: Server,
-  container: Container,
-  cpu: Cpu,
-  database: Database,
-  layers: Layers,
-  "hard-drive": HardDrive,
-  clock: Clock,
-  bell: Bell,
-  key: KeyRound,
-  activity: Activity,
-  mail: Mail,
-  package: Package,
-  box: Box,
+type Props = {
+  proposal: Proposal;
+  familyChanges: Record<string, ChangeKind>;
+  itemChanges: Record<string, ChangeKind>;
+  usersSpec: string;
 };
-
-export function ArchitectureDiagram({ layout }: { layout: DiagramLayout }) {
+export const ArchitectureDiagram = memo(function ArchitectureDiagram({
+  proposal,
+  familyChanges,
+  itemChanges,
+  usersSpec,
+}: Props) {
+  const [view, setView] = useState<DiagramView>(
+    proposal.connections?.length ? "flow" : "resources",
+  );
+  const [zoom, setZoom] = useState(1);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const viewport = useRef<HTMLDivElement>(null);
+  const drag = useRef<{
+    x: number;
+    y: number;
+    left: number;
+    top: number;
+  } | null>(null);
+  const markerId = useId().replaceAll(":", "");
+  const changes = useMemo(
+    () => ({ ...familyChanges, ...itemChanges }),
+    [familyChanges, itemChanges],
+  );
+  const layout = useMemo(
+    () => buildDiagram(proposal, changes, usersSpec, view),
+    [proposal, changes, usersSpec, view],
+  );
+  const selected = layout.nodes.find((node) => node.id === selectedId) ?? null;
+  const neighbours = new Set(
+    layout.edges
+      .filter((edge) => edge.from === selectedId || edge.to === selectedId)
+      .flatMap((edge) => [edge.from, edge.to]),
+  );
+  const nodeNames = new Map(
+    layout.nodes.map((node) => [
+      node.id,
+      `${node.service ? `${node.service} · ` : ""}${node.title}`,
+    ]),
+  );
+  const canonical = (address: string) => {
+    const base = address.replace(/\[0\]$/, "");
+    return address !== base &&
+      proposal.resources?.some(
+        (resource) =>
+          `${resource.type}.${resource.name}` === base &&
+          resource.quantity === 1,
+      )
+      ? base
+      : address;
+  };
+  const runtime = (proposal.connections ?? []).map((edge, index) => ({
+    ...edge,
+    from: canonical(edge.from),
+    to: canonical(edge.to),
+    id: `connection:${index}`,
+  }));
+  const incoming = runtime.filter((edge) => edge.to === selectedId);
+  const outgoing = runtime.filter((edge) => edge.from === selectedId);
+  useEffect(() => {
+    setSelectedId(null);
+  }, [view]);
+  function fit() {
+    const element = viewport.current;
+    if (!element) return;
+    setZoom(
+      Math.min(
+        1,
+        Math.max(
+          0.45,
+          Math.min(
+            (element.clientWidth - 32) / layout.width,
+            (element.clientHeight - 32) / layout.height,
+          ),
+        ),
+      ),
+    );
+    element.scrollTo({ left: 0, top: 0 });
+  }
+  function startPan(event: PointerEvent<HTMLDivElement>) {
+    if (
+      event.pointerType !== "mouse" ||
+      event.button !== 0 ||
+      (event.target as Element).closest("button")
+    )
+      return;
+    drag.current = {
+      x: event.clientX,
+      y: event.clientY,
+      left: event.currentTarget.scrollLeft,
+      top: event.currentTarget.scrollTop,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDragging(true);
+  }
+  function pan(event: PointerEvent<HTMLDivElement>) {
+    if (!drag.current) return;
+    event.currentTarget.scrollLeft =
+      drag.current.left - (event.clientX - drag.current.x);
+    event.currentTarget.scrollTop =
+      drag.current.top - (event.clientY - drag.current.y);
+  }
+  function stopPan() {
+    drag.current = null;
+    setDragging(false);
+  }
+  const count = layout.hasPhysicalResources
+    ? `${layout.totalResources} recursos Terraform`
+    : `${layout.totalResources} itens da proposta`;
   return (
-    <div className={styles.viewport}>
-      <div
-        className={styles.canvas}
-        style={{ width: layout.width, height: layout.height }}
-        role="img"
-        aria-label={`Diagrama da arquitetura: ${layout.nodes.map((node) => node.title).join(", ")}`}
-      >
-        {layout.vpc ? (
-          <div
-            className={styles.vpc}
-            style={{
-              left: layout.vpc.x,
-              top: layout.vpc.y,
-              width: layout.vpc.width,
-              height: layout.vpc.height,
-            }}
-          >
-            <span>{layout.vpc.label}</span>
-          </div>
-        ) : null}
-        <svg
-          className={styles.lines}
-          width={layout.width}
-          height={layout.height}
-          aria-hidden="true"
+    <div
+      className={styles.diagram}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setSelectedId(null);
+      }}
+    >
+      <div className={styles.toolbar}>
+        <div
+          className={styles.views}
+          role="group"
+          aria-label="Visão do diagrama"
         >
-          {layout.paths.map((path, index) => (
-            <path key={index} d={path} />
-          ))}
-        </svg>
-        {layout.nodes.map((node) => {
-          const Icon = ICONS[node.icon];
-          return (
-            <div
-              key={node.id}
-              className={styles.node}
-              data-change={node.change}
-              data-neutral={node.neutral || undefined}
-              style={{
-                left: node.x,
-                top: node.y,
-                width: NODE_WIDTH,
-                height: NODE_HEIGHT,
-              }}
-            >
-              <span className={styles.icon}>
-                <Icon size={18} aria-hidden="true" />
-              </span>
-              <div className={styles.text}>
-                <div className={styles.title}>{node.title}</div>
-                <div className={styles.spec}>{node.spec}</div>
-              </div>
-              {node.change ? (
-                <span className={styles.badge}>
-                  {node.change === "new" ? "novo" : "alterado"}
-                </span>
-              ) : null}
-            </div>
-          );
-        })}
+          <button
+            type="button"
+            aria-pressed={view === "flow"}
+            disabled={!layout.hasExplicitFlow}
+            title={
+              !proposal.connections?.length
+                ? "A proposta ainda não descreve conexões de fluxo."
+                : undefined
+            }
+            onClick={() => setView("flow")}
+          >
+            Fluxo da aplicação
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === "resources"}
+            onClick={() => setView("resources")}
+          >
+            Recursos e dependências
+          </button>
+        </div>
+        <div className={styles.zoom} role="group" aria-label="Zoom do diagrama">
+          <button
+            type="button"
+            aria-label="Diminuir zoom"
+            disabled={zoom <= 0.45}
+            onClick={() => setZoom((value) => Math.max(0.45, value - 0.15))}
+          >
+            <Minus size={15} />
+          </button>
+          <span aria-live="polite">{Math.round(zoom * 100)}%</span>
+          <button
+            type="button"
+            aria-label="Aumentar zoom"
+            disabled={zoom >= 1.6}
+            onClick={() => setZoom((value) => Math.min(1.6, value + 0.15))}
+          >
+            <Plus size={15} />
+          </button>
+          <button
+            type="button"
+            aria-label="Enquadrar diagrama"
+            title="Enquadrar diagrama"
+            onClick={fit}
+          >
+            <Scan size={16} />
+          </button>
+        </div>
       </div>
+      <div className={styles.caption}>
+        <span>
+          {count}
+          {view === "flow"
+            ? ` · ${layout.nodes.filter((node) => !node.neutral).length} em destaque`
+            : " · cada instância é um nó"}
+        </span>
+        <span>
+          {view === "flow"
+            ? "Setas rotuladas mostram as conexões descritas na proposta."
+            : "Setas cheias são conexões declaradas; tracejadas são dependências de criação do Terraform."}
+        </span>
+        {!layout.hasExplicitFlow ? (
+          <span className={styles.missingFlow}>
+            O fluxo da aplicação ainda não foi informado nesta proposta. Peça à
+            IA para detalhar as conexões.
+          </span>
+        ) : null}
+        {!layout.hasPhysicalResources ? (
+          <span className={styles.missingFlow}>
+            A cotação não informa instâncias individuais. Quantidade de cobrança
+            não representa quantidade de recursos.
+          </span>
+        ) : null}
+        {layout.omittedEdges ? (
+          <span>
+            Há {layout.omittedEdges} ligações omitidas para manter a leitura.
+            Selecione um recurso para ver suas dependências.
+          </span>
+        ) : null}
+      </div>
+      <div
+        ref={viewport}
+        className={styles.viewport}
+        data-dragging={dragging || undefined}
+        onPointerDown={startPan}
+        onPointerMove={pan}
+        onPointerUp={stopPan}
+        onPointerCancel={stopPan}
+      >
+        <div
+          className={styles.scaledCanvas}
+          style={{ width: layout.width * zoom, height: layout.height * zoom }}
+        >
+          <div
+            className={styles.canvas}
+            style={{
+              width: layout.width,
+              height: layout.height,
+              transform: `scale(${zoom})`,
+            }}
+            role="group"
+            aria-label="Diagrama interativo da arquitetura"
+          >
+            <svg
+              className={styles.lines}
+              width={layout.width}
+              height={layout.height}
+              aria-hidden="true"
+            >
+              <defs>
+                <marker
+                  id={`${markerId}-flow`}
+                  markerWidth="8"
+                  markerHeight="8"
+                  refX="7"
+                  refY="4"
+                  orient="auto"
+                >
+                  <path d="M 0 0 L 8 4 L 0 8 Z" className={styles.arrowFlow} />
+                </marker>
+                <marker
+                  id={`${markerId}-dependency`}
+                  markerWidth="8"
+                  markerHeight="8"
+                  refX="7"
+                  refY="4"
+                  orient="auto"
+                >
+                  <path
+                    d="M 1 1 L 7 4 L 1 7"
+                    className={styles.arrowDependency}
+                  />
+                </marker>
+              </defs>
+              {layout.edges.map((edge) => {
+                const active =
+                  !selected ||
+                  edge.from === selected.id ||
+                  edge.to === selected.id;
+                return (
+                  <g
+                    key={edge.id}
+                    data-kind={edge.kind}
+                    data-dim={!active || undefined}
+                  >
+                    <path
+                      className={styles.edge}
+                      d={edge.path}
+                      markerEnd={`url(#${markerId}-${edge.kind === "dependency" ? "dependency" : "flow"})`}
+                    />
+                    {edge.kind !== "dependency" ? (
+                      <g transform={`translate(${edge.labelX},${edge.labelY})`}>
+                        <rect
+                          className={styles.labelBg}
+                          x={-Math.min(190, edge.label.length * 6.2 + 20) / 2}
+                          y={-13}
+                          width={Math.min(190, edge.label.length * 6.2 + 20)}
+                          height="26"
+                          rx="5"
+                        />
+                        <text
+                          className={styles.edgeLabel}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                        >
+                          {edge.label.length > 29
+                            ? `${edge.label.slice(0, 28)}…`
+                            : edge.label}
+                        </text>
+                      </g>
+                    ) : null}
+                  </g>
+                );
+              })}
+            </svg>
+            {layout.nodes.map((node) => (
+              <ResourceNode
+                key={node.id}
+                node={node}
+                selected={node.id === selectedId}
+                dimmed={
+                  !!selected &&
+                  !neighbours.has(node.id) &&
+                  node.id !== selectedId
+                }
+                onSelect={() =>
+                  setSelectedId((current) =>
+                    current === node.id ? null : node.id,
+                  )
+                }
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className={styles.legend}>
+        <span>
+          <i /> {"Cheia: conexão declarada · tracejada: criação"}
+        </span>
+        <span>
+          Selecione um recurso para ver função, endereço e conexões. Arraste o
+          fundo para navegar.
+        </span>
+      </div>
+      {selected ? (
+        <section
+          className={styles.details}
+          aria-label={`Detalhes de ${selected.title}`}
+        >
+          <div className={styles.detailsHeading}>
+            <div>
+              <h3>
+                {selected.service} · {selected.title}
+              </h3>
+              {selected.address ? <code>{selected.address}</code> : null}
+            </div>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Fechar detalhes do recurso"
+              onClick={() => setSelectedId(null)}
+            >
+              <X size={16} />
+            </button>
+          </div>
+          <p>{selected.purpose || selected.spec}</p>
+          <div className={styles.connections}>
+            <div>
+              <h4>Conexões que chegam</h4>
+              {incoming.length ? (
+                <ul>
+                  {incoming.map((edge) => (
+                    <li key={edge.id}>
+                      {nodeNames.get(edge.from) ?? edge.from}
+                      {` — ${edge.label}`}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>Nenhuma conexão informada nesta visão.</p>
+              )}
+            </div>
+            <div>
+              <h4>Conexões que saem</h4>
+              {outgoing.length ? (
+                <ul>
+                  {outgoing.map((edge) => (
+                    <li key={edge.id}>
+                      {nodeNames.get(edge.to) ?? edge.to}
+                      {` — ${edge.label}`}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>Nenhuma conexão informada nesta visão.</p>
+              )}
+            </div>
+          </div>
+          {selected.dependsOn?.length ? (
+            <details open>
+              <summary>
+                Dependências Terraform declaradas ({selected.dependsOn.length})
+              </summary>
+              <ul>
+                {selected.dependsOn.map((address) => (
+                  <li key={address}>
+                    <code>{address}</code>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+        </section>
+      ) : null}
     </div>
+  );
+});
+
+function ResourceNode({
+  node,
+  selected,
+  dimmed,
+  onSelect,
+}: {
+  node: DiagramNode;
+  selected: boolean;
+  dimmed: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={styles.node}
+      data-change={node.change}
+      data-selected={selected || undefined}
+      data-dim={dimmed || undefined}
+      aria-pressed={selected}
+      aria-label={`${node.service || ""} ${node.title}. ${node.purpose || node.spec}. Ver detalhes.`}
+      title={`${node.address || node.title}\n${node.purpose || node.spec}`}
+      style={{
+        left: node.x,
+        top: node.y,
+        width: NODE_WIDTH,
+        height: NODE_HEIGHT,
+      }}
+      onClick={onSelect}
+    >
+      <span className={styles.icon}>
+        {node.awsIcon ? (
+          <img
+            src={node.awsIcon}
+            alt=""
+            width="40"
+            height="40"
+            draggable={false}
+          />
+        ) : node.neutral ? (
+          <Users size={25} aria-hidden="true" />
+        ) : (
+          <Box size={25} aria-hidden="true" />
+        )}
+      </span>
+      <span className={styles.text}>
+        <span className={styles.service}>{node.service || "Cliente"}</span>
+        <span className={styles.title}>{node.title}</span>
+        <span className={styles.spec}>{node.purpose || node.spec}</span>
+      </span>
+      {node.change ? (
+        <span className={styles.badge}>
+          {node.change === "new" ? "novo" : "alterado"}
+        </span>
+      ) : null}
+    </button>
   );
 }

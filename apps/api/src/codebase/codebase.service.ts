@@ -66,11 +66,18 @@ export class CodebaseService {
     const spec = alternative.architectureSpec as {
       provider?: unknown;
       resources?: unknown;
+      connections?: unknown;
     } | null;
     let plan: z.infer<typeof terraformPlanSchema>;
     if (spec?.resources) {
       this.agentConfig.requireKey();
-      const parsed = dynamicArchitectureSchema.safeParse(spec);
+      const parsed = dynamicArchitectureSchema.safeParse({
+        provider: spec.provider,
+        resources: spec.resources,
+        ...(spec.connections !== undefined
+          ? { connections: spec.connections }
+          : {}),
+      });
       if (!parsed.success)
         throw new ConflictException(
           "A arquitetura aprovada precisa ser revisada antes de gerar Terraform.",

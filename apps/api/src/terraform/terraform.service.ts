@@ -73,6 +73,7 @@ export class TerraformService {
     const spec = alternative.architectureSpec as {
       provider?: string;
       resources?: unknown;
+      connections?: unknown;
     } | null;
     if (spec?.resources) {
       this.agentConfig.requireKey();
@@ -81,6 +82,9 @@ export class TerraformService {
       const parsed = dynamicArchitectureSchema.safeParse({
         provider: spec.provider,
         resources: spec.resources,
+        ...(spec.connections !== undefined
+          ? { connections: spec.connections }
+          : {}),
       });
       if (!parsed.success)
         throw new ConflictException(

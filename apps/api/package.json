@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test:logging": "pnpm build && node --test test/logging.test.mjs",
     "test:github": "pnpm build && node --test test/github-reconnection.test.mjs",
+    "test:architecture": "pnpm build && node --test test/architecture-connections.test.mjs",
     "test:codebase": "pnpm build && node --test test/codebase.test.mjs test/codebase-terraform.test.mjs",
     "test:agent": "pnpm build && node --test test/agent.test.mjs test/agent-limits.test.mjs test/agent-tool-repair.test.mjs",
     "test:terraform": "pnpm build && node --test test/terraform.test.mjs",

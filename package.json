@@ -11,6 +11,7 @@
     "format": "prettier . --write",
     "format:check": "prettier . --check",
     "check:repositories": "node scripts/check-repositories.mjs",
+    "test:diagrams": "pnpm exec tsx --test apps/web/scripts/test-architecture-graph.ts",
     "dev": "pnpm --parallel --filter @infrai/web --filter @infrai/api dev",
     "dev:web": "pnpm --filter @infrai/web dev",
     "dev:api": "pnpm --filter @infrai/api dev",

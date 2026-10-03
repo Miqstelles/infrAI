@@ -84,6 +84,13 @@ export type TerraformResource = {
   dependsOn: string[];
 };
 
+export type ArchitectureConnection = {
+  from: string;
+  to: string;
+  kind: "request" | "event" | "data" | "dns" | "security" | "observability";
+  label: string;
+};
+
 export type ProjectSummary = {
   id: string;
   name: string;
@@ -124,6 +131,7 @@ export type ProjectDetail = {
             justification: string;
           }>;
           resources?: TerraformResource[];
+          connections?: ArchitectureConnection[];
         } | null;
         items: Array<{
           id: string;
@@ -169,6 +177,7 @@ export type AgentSession = {
         justification: string;
       }>;
       resources?: TerraformResource[];
+      connections?: ArchitectureConnection[];
     };
     quote: null | {
       currency: string;

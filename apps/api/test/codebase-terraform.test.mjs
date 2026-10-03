@@ -140,12 +140,62 @@ test("should reject an unconfirmed architecture before generating or saving a sc
   assert.equal(saved(), undefined);
 });
 
+test("should preserve runtime connections when a persisted dynamic spec also contains the service summary", async () => {
+  // Arrange
+  const { target, mockTerraform, saved } = serviceFixture();
+  const resources = [
+    {
+      type: "aws_lambda_function",
+      name: "producer",
+      quantity: 1,
+      purpose: "Produzir mensagens",
+      dependsOn: [],
+    },
+    {
+      type: "aws_sqs_queue",
+      name: "jobs",
+      quantity: 1,
+      purpose: "Fila de mensagens",
+      dependsOn: [],
+    },
+  ];
+  const connections = [
+    {
+      from: "aws_lambda_function.producer",
+      to: "aws_sqs_queue.jobs",
+      kind: "event",
+      label: "Publica mensagens",
+    },
+  ];
+  mockTerraform.alternative = async () => ({
+    ...alternative,
+    architectureSpec: {
+      provider: "aws",
+      services: [
+        { slug: "aws-lambda", quantity: 1, justification: "Producer" },
+      ],
+      resources,
+      connections,
+    },
+  });
+  // Act
+  await target.prepare(ownerId, projectId, input);
+  // Assert
+  assert.deepEqual(saved().generationInput.plan.architecture, {
+    provider: "aws",
+    resources,
+    connections,
+  });
+});
+
 test("should preserve the already published source and destination when preparing a Terraform PR", async () => {
   // Arrange
   const { target, setCurrent, mockGenerator, saved } = serviceFixture();
   setCurrent({
     files,
-    contentHash: scaffoldHash(files), status: "PUBLISHED", installation: {accountLogin: "example", status: "ACTIVE"},
+    contentHash: scaffoldHash(files),
+    status: "PUBLISHED",
+    installation: { accountLogin: "example", status: "ACTIVE" },
     stack,
     repositoryId: 41n,
     commitSha: "a".repeat(40),

@@ -41,7 +41,6 @@ import {
   SUGGESTIONS,
 } from "../../lib/kickoff";
 import {
-  buildDiagram,
   diffProposals,
   latestRecommendation,
   proposalFromDraft,
@@ -374,9 +373,6 @@ function Approval({ projectId }: { projectId: string }) {
   const usersSpec = proposal?.estimatedUsers
     ? `${formatCompactNumber(proposal.estimatedUsers)}/mês`
     : "web · mobile";
-  const layout = proposal
-    ? buildDiagram(proposal, familyChanges, usersSpec)
-    : null;
   // Generated files belong to the approved version, never to a newer draft.
   const files =
     approved && delivery.artifact?.valid ? delivery.artifact.files : null;
@@ -671,7 +667,7 @@ function Approval({ projectId }: { projectId: string }) {
         </div>
 
         <div className={styles.tabBody} role="tabpanel">
-          {!proposal || !layout ? (
+          {!proposal ? (
             <EmptyProposal
               analyzing={analyzing}
               waitingCode={isCode && !inspectionReady}
@@ -681,7 +677,12 @@ function Approval({ projectId }: { projectId: string }) {
               projectId={projectId}
             />
           ) : tab === "diagram" ? (
-            <ArchitectureDiagram layout={layout} />
+            <ArchitectureDiagram
+              proposal={proposal}
+              familyChanges={familyChanges}
+              itemChanges={itemChanges}
+              usersSpec={usersSpec}
+            />
           ) : tab === "res" ? (
             <ResourcesTable proposal={proposal} changes={itemChanges} />
           ) : (

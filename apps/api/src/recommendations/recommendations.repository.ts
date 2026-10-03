@@ -34,6 +34,9 @@ export class RecommendationsRepository {
               provider: plan.provider,
               services: plan.services,
               ...(plan.resources ? { resources: plan.resources } : {}),
+              ...(plan.connections !== undefined
+                ? { connections: plan.connections }
+                : {}),
             },
           },
         },
@@ -69,6 +72,17 @@ export class RecommendationsRepository {
             description: plan.summary,
             currency: quote.currency,
             estimatedMonthlyCost: quote.monthlyCost,
+            ...(plan.resources
+              ? {
+                  architectureSpec: {
+                    provider: plan.provider ?? "aws",
+                    resources: plan.resources,
+                    ...(plan.connections !== undefined
+                      ? { connections: plan.connections }
+                      : {}),
+                  },
+                }
+              : {}),
             items: {
               create: quote.items.map((item) => ({
                 cloudServiceId: item.cloudServiceId,

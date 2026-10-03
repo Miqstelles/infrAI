@@ -22,6 +22,11 @@ const fields = new Set([
   "name",
   "purpose",
   "dependsOn",
+  "connections",
+  "from",
+  "to",
+  "kind",
+  "label",
   "inspectionId",
   "query",
   "offset",
@@ -44,6 +49,16 @@ const rules: Record<string, string> = {
     "dependsOn deve apontar para type.name de um recurso declarado. Integrações existentes ficam nas premissas, não em dependsOn.",
   cyclic_dependencies:
     "Remova dependências circulares, incluindo referências ao próprio recurso.",
+  unknown_connection_endpoint:
+    "connections deve apontar para users ou type.name de um recurso declarado; integrações externas ficam nas premissas.",
+  connection_instance_required:
+    "Para recurso com quantity maior que 1, identifique a instância com type.name[indice], começando em 0.",
+  connection_instance_out_of_range:
+    "O índice da conexão deve ser menor que quantity do recurso declarado.",
+  self_connection:
+    "Uma conexão deve ligar dois nós diferentes, sem referência ao próprio recurso ou instância.",
+  duplicate_connections:
+    "Declare uma única conexão por par de endpoints e kind; alterar a label não cria outro fluxo.",
   invalid_json: "Envie um objeto JSON válido completo, sem markdown.",
   invalid_input: "Revise os campos conforme o schema da ferramenta.",
 };
