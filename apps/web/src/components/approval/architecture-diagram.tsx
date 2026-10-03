@@ -2,8 +2,10 @@
 
 import {
   memo,
+  useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -27,6 +29,9 @@ type Props = {
   itemChanges: Record<string, ChangeKind>;
   usersSpec: string;
 };
+const MIN_ZOOM = 0.45;
+const MAX_ZOOM = 1.6;
+
 export const ArchitectureDiagram = memo(function ArchitectureDiagram({
   proposal,
   familyChanges,
@@ -40,6 +45,14 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLDivElement>(null);
+  const zoomValue = useRef(1);
+  const zoomAnchor = useRef<{
+    clientX: number;
+    clientY: number;
+    x: number;
+    y: number;
+  } | null>(null);
   const drag = useRef<{
     x: number;
     y: number;
@@ -89,21 +102,79 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
   useEffect(() => {
     setSelectedId(null);
   }, [view]);
+  const zoomAt = useCallback(
+    (value: number, clientX?: number, clientY?: number) => {
+      const element = viewport.current;
+      const drawing = canvas.current;
+      const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+      if (!element || !drawing || next === zoomValue.current) return;
+
+      const viewportRect = element.getBoundingClientRect();
+      const canvasRect = drawing.getBoundingClientRect();
+      const renderedZoom = canvasRect.width / drawing.offsetWidth;
+      const anchorX = clientX ?? viewportRect.left + element.clientWidth / 2;
+      const anchorY = clientY ?? viewportRect.top + element.clientHeight / 2;
+      zoomAnchor.current = {
+        clientX: anchorX,
+        clientY: anchorY,
+        x: (anchorX - canvasRect.left) / renderedZoom,
+        y: (anchorY - canvasRect.top) / renderedZoom,
+      };
+      zoomValue.current = next;
+      setZoom(next);
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    const drawing = canvas.current;
+    const anchor = zoomAnchor.current;
+    if (!element || !drawing || !anchor) return;
+    const rect = drawing.getBoundingClientRect();
+    element.scrollLeft += rect.left + anchor.x * zoom - anchor.clientX;
+    element.scrollTop += rect.top + anchor.y * zoom - anchor.clientY;
+    zoomAnchor.current = null;
+  }, [zoom]);
+  useEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    function handleWheel(event: WheelEvent) {
+      if (!element || event.deltaY === 0 || event.shiftKey) return;
+      // Trackpad pinch is delivered as Ctrl+wheel. A non-passive listener
+      // keeps the gesture inside the diagram instead of zooming the page.
+      event.preventDefault();
+      const unit =
+        event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? 16
+          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? element.clientHeight
+            : 1;
+      const sensitivity = event.ctrlKey ? 0.01 : 0.002;
+      zoomAt(
+        zoomValue.current * Math.exp(-event.deltaY * unit * sensitivity),
+        event.clientX,
+        event.clientY,
+      );
+    }
+    element.addEventListener("wheel", handleWheel, { passive: false });
+    return () => element.removeEventListener("wheel", handleWheel);
+  }, [zoomAt]);
   function fit() {
     const element = viewport.current;
     if (!element) return;
-    setZoom(
-      Math.min(
-        1,
-        Math.max(
-          0.45,
-          Math.min(
-            (element.clientWidth - 32) / layout.width,
-            (element.clientHeight - 32) / layout.height,
-          ),
+    const next = Math.min(
+      1,
+      Math.max(
+        MIN_ZOOM,
+        Math.min(
+          (element.clientWidth - 32) / layout.width,
+          (element.clientHeight - 32) / layout.height,
         ),
       ),
     );
+    zoomAnchor.current = null;
+    zoomValue.current = next;
+    setZoom(next);
     element.scrollTo({ left: 0, top: 0 });
   }
   function startPan(event: PointerEvent<HTMLDivElement>) {
@@ -174,8 +245,8 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
           <button
             type="button"
             aria-label="Diminuir zoom"
-            disabled={zoom <= 0.45}
-            onClick={() => setZoom((value) => Math.max(0.45, value - 0.15))}
+            disabled={zoom <= MIN_ZOOM}
+            onClick={() => zoomAt(zoomValue.current - 0.15)}
           >
             <Minus size={15} />
           </button>
@@ -183,8 +254,8 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
           <button
             type="button"
             aria-label="Aumentar zoom"
-            disabled={zoom >= 1.6}
-            onClick={() => setZoom((value) => Math.min(1.6, value + 0.15))}
+            disabled={zoom >= MAX_ZOOM}
+            onClick={() => zoomAt(zoomValue.current + 0.15)}
           >
             <Plus size={15} />
           </button>
@@ -243,6 +314,7 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
           style={{ width: layout.width * zoom, height: layout.height * zoom }}
         >
           <div
+            ref={canvas}
             className={styles.canvas}
             style={{
               width: layout.width,
@@ -349,8 +421,8 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
           <i /> {"Cheia: conexão declarada · tracejada: criação"}
         </span>
         <span>
-          Selecione um recurso para ver função, endereço e conexões. Arraste o
-          fundo para navegar.
+          Role ou faça pinça no trackpad para dar zoom. Arraste o fundo para
+          mover. Selecione um recurso para ver os detalhes.
         </span>
       </div>
       {selected ? (

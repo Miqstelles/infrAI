@@ -92,6 +92,7 @@
   background-size: 20px 20px;
   cursor: grab;
   overscroll-behavior: contain;
+  overflow-anchor: none;
 }
 .viewport[data-dragging] {
   cursor: grabbing;

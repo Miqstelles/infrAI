@@ -28,7 +28,8 @@ Propostas antigas sem `connections` mostram apenas as dependências disponíveis
 ## Leitura e navegação
 
 - Selecione um nó para ver papel, endereço Terraform, conexões e dependências.
-- Use zoom, enquadramento, rolagem ou arraste o fundo para navegar.
+- Role a roda do mouse ou faça pinça no trackpad para dar zoom no ponto sob o cursor. Os botões de zoom também estão disponíveis.
+- Arraste o fundo para mover o diagrama; use Shift + rolagem ou as barras de rolagem para navegar e o botão de enquadramento para voltar à visão geral.
 - Em propostas densas, o desenho limita as linhas para manter a leitura; todas as dependências declaradas permanecem no detalhe do nó.
 - Os ícones locais são os originais do pacote oficial AWS de 31/07/2026; a origem está em `apps/web/public/aws-icons/README.md`.
 
