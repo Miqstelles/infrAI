@@ -1,0 +1,51 @@
+# Codebase inicial com Better-T-Stack
+
+Projetos de origem **Ideia sem código** podem gerar uma base com `create-better-t-stack@3.44.2`, revisar os arquivos, baixar o ZIP e publicar em um **novo repositório** da conta ou organização conectada.
+
+Depois de aprovar a proposta, use **Criar codebase**. Revise nome, visibilidade, conta e tecnologias; gere a base e confirme a publicação dos arquivos exibidos. O GitHub autoriza a conta antes da criação. A visibilidade inicial é privada.
+
+O scaffold contém a estrutura e configuração da stack, não a implementação das funcionalidades descritas na ideia. Esta entrega não provisiona nuvem nem inclui o Terraform de projetos sem código.
+
+## Geração
+
+A API usa `createVirtual()` com templates embarcados. A geração ocorre em memória, sem instalar dependências, executar código do projeto, criar bancos ou iniciar deploys. Opções e combinações são validadas. Os addons e workflows não são habilitados.
+
+Arquivos `.env` viram `.env.example`, e segredos gerados pelo Better-T-Stack são apagados dos exemplos. O README explica como copiar os exemplos, configurar o ambiente e gerar uma chave própria de autenticação.
+
+## GitHub
+
+Permissões da instalação:
+
+- **Administration: read and write** para criar o repositório.
+- **Contents: read and write** para publicar os arquivos.
+- Se a instalação só acessa repositórios selecionados, **GitHub App installation repository access: write** permite incluir apenas o novo repositório. Sem essa permissão, inclua o destino manualmente nas configurações da instalação e retome a publicação.
+
+A criação de repositório pessoal usa um **user access token** obtido no OAuth. O token é usado apenas durante a operação; não é salvo nem entregue ao frontend. O callback existente `/v1/integrations/github/callback` atende também a publicação. Não é necessário cadastrar outro callback nem adicionar uma nova chave de ambiente.
+
+A publicação vincula proprietário, instalação, destino e hash dos arquivos revisados a um estado OAuth de uso único. Para contas pessoais, o usuário GitHub autorizado precisa ser o titular da conta conectada. Para organizações, o GitHub verifica a autorização para criar o repositório.
+
+O destino é criado com um marcador da entrega. Um repositório preexistente com o mesmo nome não é adotado. O estado persistido permite retomar uma criação ou commit cuja resposta foi perdida. Antes de publicar, a API verifica a identidade do repositório e a branch. Não há force push ou substituição de mudanças feitas pelo usuário.
+
+## Deploy e persistência
+
+O Better-T-Stack exige **Node.js >= 22.12**. O Dockerfile da API usa Node 22.23; use também Node 22 na Vercel e no ambiente local.
+
+Aplique a migration `20261002210000_codebase_scaffolds` antes de iniciar a API atualizada, em um ambiente com `DIRECT_URL` apontando para o banco correto:
+
+```sh
+pnpm db:migrate:deploy
+```
+
+Ela cria `public.codebase_artifacts` e adiciona o contexto da publicação a `github_oauth_states`. A tabela nova usa RLS e não concede acesso direto às roles `anon` e `authenticated`. A API sempre verifica o proprietário do projeto.
+
+Endpoints autenticados:
+
+| Método | Caminho                                        | Resultado                                        |
+| ------ | ---------------------------------------------- | ------------------------------------------------ |
+| GET    | `/v1/projects/:projectId/codebase/latest`      | Arquivos, destino, estado e resultado da entrega |
+| POST   | `/v1/projects/:projectId/codebase/prepare`     | Gera e persiste a codebase revisável             |
+| POST   | `/v1/projects/:projectId/codebase/:id/publish` | Confirma o hash revisado e inicia o OAuth        |
+
+Execute `pnpm --filter @infrai/api test:codebase` para validar geração, autorização, conflitos e retomada. Os testes de publicação simulam o GitHub; não criam repositórios reais.
+
+Referências: [Better-T-Stack Programmatic API](https://www.better-t-stack.dev/docs/cli/programmatic-api), [criação de repositórios](https://docs.github.com/en/rest/repos/repos#create-a-repository-for-the-authenticated-user) e [inclusão de repositórios na instalação](https://docs.github.com/en/rest/apps/installations#add-a-repository-to-an-app-installation).
