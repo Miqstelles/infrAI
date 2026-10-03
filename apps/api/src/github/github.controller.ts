@@ -24,6 +24,8 @@ import { GitHubApiService } from "./github-api.service.js";
 import { GitHubConfig } from "./github.config.js";
 import { GitHubIntegrationService } from "./github-integration.service.js";
 import { GitHubOAuthStateService } from "./github-oauth-state.service.js";
+import { CodebasePublisher } from "../codebase/codebase-publisher.js";
+import { publicationContextSchema } from "../codebase/codebase.contracts.js";
 
 const OAUTH_STATE_COOKIE = "infrai_github_state";
 
@@ -47,6 +49,7 @@ export class GitHubController {
     private readonly githubApi: GitHubApiService,
     private readonly oauthState: GitHubOAuthStateService,
     private readonly integration: GitHubIntegrationService,
+    private readonly codebasePublisher: CodebasePublisher,
   ) {}
 
   @Get("status")
@@ -122,7 +125,43 @@ export class GitHubController {
       return;
     }
 
-    const ownerId = await this.oauthState.consume(query.state);
+    const { ownerId, context } = await this.oauthState.consumeContext(
+      query.state,
+    );
+    response.clearCookie(OAUTH_STATE_COOKIE, {
+      path: "/v1/integrations/github/callback",
+    });
+    if (context) {
+      const publication = publicationContextSchema.parse(context);
+      const redirect = new URL(
+        `/projetos/${publication.projectId}/codebase`,
+        this.config.webAppUrl,
+      );
+      if (query.error || !query.code) {
+        redirect.searchParams.set("publication", "cancelled");
+        response.redirect(302, redirect.toString());
+        return;
+      }
+      try {
+        await this.codebasePublisher.publish(ownerId, query.code, publication);
+        redirect.searchParams.set("published", "1");
+      } catch {
+        // The authenticated delivery endpoint exposes the persisted, sanitized error.
+        redirect.searchParams.set("publication", "failed");
+      }
+      response.redirect(302, redirect.toString());
+      return;
+    }
+    if (query.error || !query.code) {
+      response.redirect(
+        302,
+        new URL(
+          "/integracoes/github/callback?error=authorization_cancelled",
+          this.config.webAppUrl,
+        ).toString(),
+      );
+      return;
+    }
     const installation =
       query.installation_id === undefined
         ? await this.integration.reconnect(ownerId, query.code)

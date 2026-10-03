@@ -62,6 +62,7 @@ export class GitHubApiService {
       "https://github.com/login/oauth/access_token",
       {
         method: "POST",
+        signal: AbortSignal.timeout(15000),
         headers: {
           Accept: "application/json",
           "Content-Type": "application/json",
@@ -195,6 +196,13 @@ export class GitHubApiService {
       this.githubRequest<T>(`${base}${path}`, token, { ...init, signal });
   }
 
+  // Personal repository creation requires a freshly authorized user token.
+  // The caller retains it only for this request, never in the database.
+  userClient(accessToken: string, signal: AbortSignal) {
+    return <T>(path: string, init: RequestInit = {}) =>
+      this.githubRequest<T>(path, accessToken, { ...init, signal });
+  }
+
   private async createAppJwt(): Promise<string> {
     const appId = this.config.require("GITHUB_APP_ID");
     const encodedPrivateKey = this.config.require(
@@ -268,6 +276,7 @@ export class GitHubApiService {
       throw new GitHubRequestError(response.status);
     }
 
+    if (response.status === 204) return undefined as T;
     const reader = response.body?.getReader();
     if (!reader) throw new BadGatewayException("Resposta vazia do GitHub.");
     const chunks: Uint8Array[] = [];

@@ -8,6 +8,7 @@ import { GitHubIntegrationService } from "./github-integration.service.js";
 import { GitHubOAuthStateService } from "./github-oauth-state.service.js";
 import { GitHubWebhookController } from "./github-webhook.controller.js";
 import { GitHubWebhookService } from "./github-webhook.service.js";
+import { CodebasePublisher } from "../codebase/codebase-publisher.js";
 
 @Module({
   imports: [AuthModule, RepositoriesModule],
@@ -18,7 +19,8 @@ import { GitHubWebhookService } from "./github-webhook.service.js";
     GitHubOAuthStateService,
     GitHubIntegrationService,
     GitHubWebhookService,
+    CodebasePublisher,
   ],
-  exports: [GitHubApiService],
+  exports: [GitHubApiService, GitHubConfig, GitHubOAuthStateService],
 })
 export class GitHubModule {}

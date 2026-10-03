@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { AgentModule } from "./agent/agent.module.js";
+import { CodebaseModule } from "./codebase/codebase.module.js";
 import { TerraformModule } from "./terraform/terraform.module.js";
 import { ConfigModule } from "@nestjs/config";
 import { validateEnvironment } from "./config/environment.js";
@@ -21,6 +22,7 @@ import { ObservabilityModule } from "./observability/observability.module.js";
     GitHubModule,
     AgentModule,
     TerraformModule,
+    CodebaseModule,
     ObservabilityModule,
   ],
 })

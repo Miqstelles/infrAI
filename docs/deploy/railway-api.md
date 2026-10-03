@@ -40,11 +40,15 @@ Para o deploy atual da API, use:
 
 ```dotenv
 API_PUBLIC_URL=https://infraiapi-production.up.railway.app
-WEB_APP_URL=http://localhost:3000
+WEB_APP_URL=https://infr-ai-pearl.vercel.app
 SUPABASE_URL=https://mgxasjuiqrpqoqunerul.supabase.co
 ```
 
-O `WEB_APP_URL` acima é temporário enquanto o frontend roda localmente. Substitua-o pela URL HTTPS do frontend assim que ele for publicado. O domínio público do Railway não leva `:8080`; essa é apenas a porta interna para a qual o edge encaminha as requisições.
+O `WEB_APP_URL` configura a origem permitida pelo CORS e os retornos da integração GitHub. Use o domínio do frontend, sem barra final. O domínio público do Railway não leva `:8080`; essa é apenas a porta interna para a qual o edge encaminha as requisições.
+
+O frontend está publicado na Vercel em `https://infr-ai-pearl.vercel.app`. No Supabase, em **Authentication → URL Configuration**, configure a **Site URL** com esse endereço e permita `https://infr-ai-pearl.vercel.app/login**` em **Redirect URLs**, incluindo os parâmetros de confirmação e recuperação de senha.
+
+O cadastro exige confirmação de e-mail. Configure um SMTP próprio em **Authentication → Emails → SMTP Settings** para atender usuários externos: o envio padrão do Supabase é limitado a dois e-mails por hora e a endereços da equipe do projeto. Veja a [documentação do Supabase](https://supabase.com/docs/guides/auth/auth-smtp).
 
 Não use uma URL com `127.0.0.1` ou `localhost` em `DATABASE_URL` no Railway. Para runtime, prefira a URL do pooler do Supabase; mantenha a conexão direta administrativa somente em `DIRECT_URL` para migrations.
 

@@ -12,7 +12,10 @@ function hashState(state: string): string {
 export class GitHubOAuthStateService {
   constructor(private readonly repository: GitHubRepository) {}
 
-  async create(ownerId: string): Promise<string> {
+  async create(
+    ownerId: string,
+    context?: Record<string, string>,
+  ): Promise<string> {
     const state = randomBytes(32).toString("base64url");
     const now = new Date();
 
@@ -21,6 +24,7 @@ export class GitHubOAuthStateService {
       hashState(state),
       now,
       new Date(now.getTime() + STATE_LIFETIME_MS),
+      context,
     );
 
     return state;
@@ -45,5 +49,10 @@ export class GitHubOAuthStateService {
     const now = new Date();
 
     return this.repository.consumeOAuthState(stateHash, now);
+  }
+  async consumeContext(state: string) {
+    const row = await this.repository.findOAuthState(hashState(state));
+    const ownerId = await this.consume(state);
+    return { ownerId, context: row?.context ?? null };
   }
 }

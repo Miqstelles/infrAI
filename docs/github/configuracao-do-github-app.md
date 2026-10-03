@@ -19,16 +19,18 @@ Crie um GitHub App para cada ambiente do infrAI. Configure:
 Para o deploy atual, use:
 
 ```text
-Homepage URL: https://infraiapi-production.up.railway.app
+Homepage URL: https://infr-ai-pearl.vercel.app
 Callback URL: https://infraiapi-production.up.railway.app/v1/integrations/github/callback
 Webhook URL: https://infraiapi-production.up.railway.app/v1/integrations/github/webhook
 ```
 
-Enquanto o frontend estiver local, a Homepage URL pode apontar para a API. Quando o frontend for publicado, troque somente a Homepage URL para o domínio dele e atualize `WEB_APP_URL` no Railway; Callback URL e Webhook URL continuam apontando para a API.
+A Homepage URL aponta para o frontend publicado na Vercel. Configure `WEB_APP_URL=https://infr-ai-pearl.vercel.app` no Railway; Callback URL e Webhook URL continuam apontando para a API.
 
 O `installation_id` recebido no callback não prova quem instalou o App. A API confere o acesso com o user access token obtido no OAuth e valida um `state` opaco, curto, expirável e de uso único. Somente o hash do `state` é persistido.
 
 ## Variáveis locais
+
+Para gerar uma codebase e criar um repositório na conta conectada, configure também **Administration: read and write** e **Contents: read and write**. Aprovar a alteração de permissões na instalação é necessário. O fluxo e o acesso a novos repositórios selecionados estão documentados em [Codebase com Better-T-Stack](codebase-better-t-stack.md).
 
 Copie as chaves de `.env.example` para `.env`. Converta a chave privada PEM para base64 sem quebras de linha:
 
@@ -47,12 +49,14 @@ NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable-key>
 ```
 
-Enquanto estiver local, inclua `http://localhost:3000/login` nas URLs de
-redirecionamento permitidas do Supabase Auth. No ambiente publicado, substitua
-pelo domínio HTTPS do frontend.
+Enquanto estiver local, inclua `http://localhost:3000/login**` nas URLs de
+redirecionamento permitidas do Supabase Auth. Em produção, use
+`https://infr-ai-pearl.vercel.app` como Site URL e
+`https://infr-ai-pearl.vercel.app/login**` nas URLs de redirecionamento permitidas.
+Na Vercel, configure `NEXT_PUBLIC_API_URL=https://infraiapi-production.up.railway.app`.
 
 O `apps/web/next.config.ts` carrega o `.env` da raiz do monorepo durante o
-desenvolvimento e o build local. No Railway, as variáveis `NEXT_PUBLIC_*`
+desenvolvimento e o build local. Na Vercel, as variáveis `NEXT_PUBLIC_*`
 precisam existir no serviço do frontend antes do build, pois o Next.js as
 incorpora ao bundle do navegador.
 

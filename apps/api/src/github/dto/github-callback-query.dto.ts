@@ -1,9 +1,28 @@
 import { Transform } from "class-transformer";
-import { IsIn, IsInt, IsOptional, IsString, Min } from "class-validator";
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Min,
+  ValidateIf,
+  MaxLength,
+} from "class-validator";
 
 export class GitHubCallbackQueryDto {
+  @ValidateIf((query: GitHubCallbackQueryDto) => !query.error)
   @IsString()
-  code!: string;
+  code?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  error?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  error_description?: string;
 
   @IsString()
   state!: string;

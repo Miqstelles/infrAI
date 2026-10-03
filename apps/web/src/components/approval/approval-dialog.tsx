@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
 import {
   Check,
   CircleAlert,
@@ -68,6 +69,7 @@ type ApprovalDialogProps = Readonly<{
   onGoHome: () => void;
   onReviewFiles: () => void;
   projectName: string;
+  projectId: string;
   origin: "code" | "idea";
   proposal: Proposal;
   repository: string | null;
@@ -83,6 +85,7 @@ export function ApprovalDialog({
   onGoHome,
   onReviewFiles,
   projectName,
+  projectId,
   origin,
   proposal,
   repository,
@@ -272,8 +275,9 @@ export function ApprovalDialog({
                     : "Custo não estimado: confira os preços antes de provisionar"}
                 </CheckRow>
                 <CheckRow state="pending">
-                  Terraform e projeto inicial com Better-T-Stack: ainda não
-                  disponíveis para ideias sem código
+                  Gere a codebase inicial com Better-T-Stack e publique em um
+                  novo repositório GitHub. A entrega de Terraform para ideias
+                  sem código ainda não está disponível.
                 </CheckRow>
               </>
             )}
@@ -398,12 +402,18 @@ export function ApprovalDialog({
                 </button>
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className="btn btn-secondary"
                   onClick={downloadReport}
                 >
                   <Download size={16} aria-hidden="true" />
                   Baixar proposta
                 </button>
+                <Link
+                  className="btn btn-primary"
+                  href={`/projetos/${projectId}/codebase`}
+                >
+                  Criar codebase
+                </Link>
               </>
             )}
           </div>

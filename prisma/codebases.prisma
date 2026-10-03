@@ -1,0 +1,28 @@
+/// Scaffold revisado e publicação recuperável; nenhum token OAuth é persistido.
+model CodebaseArtifact {
+  id             String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId      String             @unique @map("project_id") @db.Uuid
+  installationId String             @map("installation_id") @db.Uuid
+  repositoryName String             @map("repository_name") @db.VarChar(100)
+  private        Boolean            @default(true)
+  stack          Json               @db.JsonB
+  files          Json               @db.JsonB
+  contentHash    String             @map("content_hash") @db.Char(64)
+  status         String             @default("READY") @db.VarChar(20)
+  errorCode      String?            @map("error_code") @db.VarChar(80)
+  repositoryId   BigInt?            @map("repository_id")
+  repositoryUrl  String?            @map("repository_url") @db.Text
+  defaultBranch  String?            @map("default_branch") @db.VarChar(255)
+  baseCommitSha  String?            @map("base_commit_sha") @db.Char(40)
+  commitSha      String?            @map("commit_sha") @db.Char(40)
+  leaseId        String?            @map("lease_id") @db.Uuid
+  lockedUntil    DateTime?          @map("locked_until") @db.Timestamptz(6)
+  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  project        Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  installation   GitHubInstallation @relation(fields: [installationId], references: [id], onDelete: Restrict)
+
+  @@index([installationId])
+  @@map("codebase_artifacts")
+  @@schema("public")
+}

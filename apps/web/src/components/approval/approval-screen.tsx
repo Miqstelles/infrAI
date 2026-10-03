@@ -769,6 +769,7 @@ function Approval({ projectId }: { projectId: string }) {
             setTab("tf");
           }}
           projectName={project.name}
+          projectId={projectId}
           origin={isCode ? "code" : "idea"}
           proposal={proposal}
           repository={inspection.job?.repository ?? null}
