@@ -87,6 +87,7 @@ export class GenerationError extends Error {
   constructor(
     readonly code: string,
     readonly repairHint?: string,
+    readonly repairFiles?: ArtifactFile[],
   ) {
     super(code);
   }

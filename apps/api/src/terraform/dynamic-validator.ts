@@ -7,8 +7,16 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { ArtifactFile } from "./aws-template.js";
 import type { DynamicArchitecture } from "./architecture.contracts.js";
-import type { HclEncodingCorrection } from "./hcl-policy.js";
+import type {
+  HclDependencyCorrection,
+  HclEncodingCorrection,
+} from "./hcl-policy.js";
 import { policyRepairHint } from "./policy-diagnostic.js";
+import { compactProviderSchema } from "./provider-schema.js";
+import {
+  providerSchemaIdentifiers,
+  validationRepairHint,
+} from "./validation-diagnostic.js";
 import { errorFields, logEvent } from "../observability/logging.js";
 import {
   GenerationError,
@@ -44,7 +52,11 @@ export class DynamicValidator {
     architecture: DynamicArchitecture,
     signal: AbortSignal,
     normalize: boolean,
-  ): Promise<{ files: ArtifactFile[]; corrections: HclEncodingCorrection[] }> {
+  ): Promise<{
+    files: ArtifactFile[];
+    corrections: HclEncodingCorrection[];
+    dependencyCorrections?: HclDependencyCorrection[];
+  }> {
     const parsed = generatedFilesSchema.safeParse({ files });
     if (!parsed.success) throw new GenerationError("INVALID_FILES");
     // Strict AST gate BEFORE init/validate. No regex-only HCL security boundary.
@@ -92,7 +104,32 @@ export class DynamicValidator {
                 )
               )
                 throw new Error("Invalid correction metadata");
-              resolve({ files: output.files, corrections });
+              const dependencyCorrections: HclDependencyCorrection[] =
+                result.dependencyCorrections ?? [];
+              if (
+                !Array.isArray(dependencyCorrections) ||
+                dependencyCorrections.some(
+                  (correction) =>
+                    !correction ||
+                    !Number.isInteger(correction.fileIndex) ||
+                    correction.fileIndex < 0 ||
+                    correction.fileIndex >= output.files.length ||
+                    !Number.isInteger(correction.line) ||
+                    correction.line < 1 ||
+                    !Number.isInteger(correction.resourceIndex) ||
+                    correction.resourceIndex < 0 ||
+                    correction.resourceIndex >= architecture.resources.length ||
+                    correction.attribute !== "depends_on",
+                )
+              )
+                throw new Error("Invalid dependency correction metadata");
+              resolve({
+                files: output.files,
+                corrections,
+                ...(dependencyCorrections.length
+                  ? { dependencyCorrections }
+                  : {}),
+              });
             } else
               reject(
                 new GenerationError(
@@ -188,6 +225,7 @@ export class DynamicValidator {
         JSON.parse(stdout).provider_schemas[
           "registry.terraform.io/hashicorp/aws"
         ].resource_schemas;
+      const schemaIdentifiers = providerSchemaIdentifiers(schema);
       let previousPaths: string[] = [];
       return await work({
         schemas: async (types) => {
@@ -196,7 +234,7 @@ export class DynamicValidator {
             if (!Object.hasOwn(schema, type))
               throw new GenerationError("UNKNOWN_AWS_RESOURCE");
             // Preserve required/optional/type and nested blocks; discard verbose prose/computed-only attributes.
-            selected[type] = compactSchema(schema[type]);
+            selected[type] = compactProviderSchema(schema[type]);
           }
           if (Buffer.byteLength(JSON.stringify(selected)) > 65000)
             throw new GenerationError("ARCHITECTURE_TOO_LARGE");
@@ -207,6 +245,11 @@ export class DynamicValidator {
           files = prepared.files;
           for (const correction of prepared.corrections)
             logEvent("info", "terraform.function_corrected", correction);
+          for (const correction of prepared.dependencyCorrections ?? [])
+            logEvent("info", "terraform.dependencies_corrected", {
+              fileIndex: correction.fileIndex,
+              line: correction.line,
+            });
           for (const path of previousPaths)
             await rm(join(directory, path), { force: true });
           previousPaths = files.map((file) =>
@@ -219,6 +262,17 @@ export class DynamicValidator {
               { mode: 0o600 },
             );
           await execute("terraform", ["fmt", "-no-color"], options);
+          const formatted = await Promise.all(
+            files.map(async (file) => ({
+              path: file.path,
+              content: await readFile(
+                join(directory, file.path.slice("infra/terraform/".length)),
+                "utf8",
+              ),
+            })),
+          );
+          if (!generatedFilesSchema.safeParse({ files: formatted }).success)
+            throw new GenerationError("INVALID_FILES");
           let output: string;
           try {
             output = (
@@ -230,25 +284,16 @@ export class DynamicValidator {
           }
           const result = JSON.parse(output);
           if (!result.valid || result.error_count) {
-            // Give the model bounded diagnostics, never snippets/host paths/attribute values.
-            const diagnostics = (result.diagnostics ?? [])
-              .slice(0, 8)
-              .map((d: { summary?: string }) =>
-                String(d.summary).slice(0, 150),
-              );
             throw new GenerationError(
-              `VALIDATION_FAILED: ${diagnostics.join("; ")}`,
+              "VALIDATION_FAILED",
+              validationRepairHint(
+                result.diagnostics ?? [],
+                formatted,
+                schemaIdentifiers,
+              ),
+              formatted,
             );
           }
-          const formatted = await Promise.all(
-            files.map(async (file) => ({
-              path: file.path,
-              content: await readFile(
-                join(directory, file.path.slice("infra/terraform/".length)),
-                "utf8",
-              ),
-            })),
-          );
           // Recheck formatted output. The reviewed hash will cover these exact bytes.
           await this.policy(formatted, architecture, signal);
           return {
@@ -268,6 +313,8 @@ export class DynamicValidator {
               applied: false,
               warningCount: result.warning_count,
               automaticCorrections: prepared.corrections,
+              automaticDependencyCorrections:
+                prepared.dependencyCorrections ?? [],
               commands: [
                 "HCL AST policy",
                 "terraform fmt",
@@ -282,26 +329,4 @@ export class DynamicValidator {
       await rm(directory, { recursive: true, force: true });
     }
   }
-}
-
-function compactSchema(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(compactSchema);
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(
-        ([key, item]) =>
-          key !== "description" &&
-          key !== "description_kind" &&
-          key !== "deprecated" &&
-          !(
-            item &&
-            typeof item === "object" &&
-            "computed" in item &&
-            item.computed &&
-            !("optional" in item && item.optional)
-          ),
-      )
-      .map(([key, item]) => [key, compactSchema(item)]),
-  );
 }

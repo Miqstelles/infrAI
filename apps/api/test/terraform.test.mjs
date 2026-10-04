@@ -160,7 +160,7 @@ test("should inspect a pinned commit without reading excluded files", async (t) 
   const mockRepository = {
     checkpoint: t.mock.fn(),
     files: async () => stored,
-    storeFile: async (_id, _lease, file) => stored.push(file),
+    storeFiles: async (_id, _lease, files) => stored.push(...files),
     finish: t.mock.fn(async (_id, _lease, data) => data),
   };
   const target = new SourceService(

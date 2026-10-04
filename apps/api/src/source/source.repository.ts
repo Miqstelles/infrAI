@@ -7,6 +7,15 @@ import { randomUUID } from "node:crypto";
 import { PrismaService } from "../database/prisma.service.js";
 import type { Prisma } from "../generated/prisma/client.js";
 
+export type SourceFileInput = {
+  path: string;
+  sha: string;
+  content: string | null;
+  sizeBytes: number;
+  skipped: boolean;
+  reason: string | null;
+};
+
 @Injectable()
 export class SourceRepository {
   constructor(private readonly db: PrismaService) {}
@@ -144,22 +153,15 @@ export class SourceRepository {
       });
     });
   }
-  async storeFile(
-    id: string,
-    leaseId: string,
-    file: {
-      path: string;
-      sha: string;
-      content: string | null;
-      sizeBytes: number;
-      skipped: boolean;
-      reason: string | null;
-    },
-  ) {
+  storeFile(id: string, leaseId: string, file: SourceFileInput) {
+    return this.storeFiles(id, leaseId, [file]);
+  }
+  async storeFiles(id: string, leaseId: string, files: SourceFileInput[]) {
+    if (!files.length) return;
     await this.db.$transaction(async (tx) => {
       await this.fence(tx, id, leaseId);
       const added = await tx.sourceInspectionFile.createMany({
-        data: [{ ...file, inspectionId: id }],
+        data: files.map((file) => ({ ...file, inspectionId: id })),
         skipDuplicates: true,
       });
       await tx.sourceInspection.update({

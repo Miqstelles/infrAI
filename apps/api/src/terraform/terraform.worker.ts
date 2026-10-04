@@ -74,6 +74,7 @@ export class TerraformWorker implements OnModuleInit, OnModuleDestroy {
     return withLogContext({ worker: "terraform", jobId: job.id }, async () => {
       const started = performance.now();
       logEvent("info", "job.started");
+      let generationSignal: AbortSignal | undefined;
       try {
         const input = generationInputSchema.parse(job.jobInput);
         const project =
@@ -113,6 +114,7 @@ export class TerraformWorker implements OnModuleInit, OnModuleDestroy {
           this.stopping.signal,
           AbortSignal.timeout(10 * 60000),
         ]);
+        generationSignal = signal;
         const generated = await this.generator.generate(
           {
             ...input,
@@ -147,9 +149,13 @@ export class TerraformWorker implements OnModuleInit, OnModuleDestroy {
         });
       } catch (error) {
         const code =
-          error instanceof GenerationError || error instanceof LlmError
-            ? error.code.split(":")[0]!
-            : "GENERATION_INTERRUPTED";
+          generationSignal?.aborted &&
+          generationSignal.reason instanceof DOMException &&
+          generationSignal.reason.name === "TimeoutError"
+            ? "GENERATION_EXPIRED"
+            : error instanceof GenerationError || error instanceof LlmError
+              ? error.code.split(":")[0]!
+              : "GENERATION_INTERRUPTED";
         logEvent("error", "job.failed", {
           ...errorFields(error),
           code,

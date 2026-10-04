@@ -74,14 +74,14 @@ Retorne SOMENTE JSON {"files":[{"path":"infra/terraform/variables.tf","content":
 Não gere main.tf: provider hashicorp/aws 6.0.0 e required_version são fornecidos pelo servidor. Declare aws_region em variables.tf sem default.
 Gere arquivos por assunto, por exemplo alb.tf, ecs.tf, network.tf, iam.tf, outputs.tf. Máximo 24 arquivos, 200KB no total.
 Implemente EXATAMENTE os recursos aprovados com os mesmos type/name. quantity > 1 usa count inteiro literal; quantity 1 pode omitir count. Nunca use for_each nos recursos.
-Declare depends_on exatamente com os endereços da lista aprovada de cada recurso (lista vazia pode ser omitida). Não adicione recursos auxiliares sem aprovação.
+O servidor materializa depends_on exatamente a partir da lista aprovada de cada recurso. Você pode omitir depends_on. Não adicione recursos auxiliares sem aprovação.
 Use referências entre os recursos aprovados. Para infraestrutura externa, IDs/ARNs/certificados/imagem de container são variáveis explícitas sem valores inventados.
 Blocos de topo permitidos: resource, variable, locals, output. Proibidos: terraform, provider, module, data, import, removed, check, ephemeral, provisioner, connection, dynamic.
 Proibidos: user_data/scripts, credenciais, senhas literais, secret_string, arquivos locais, funções file/templatefile/pathexpand/fileset e funções de provider. Use jsonencode para políticas IAM e container_definitions. A função encode NÃO existe em Terraform: use jsonencode({...}) ou jsonencode([...]) para JSON, nunca encode(...). base64encode é apenas para texto em Base64, não JSON. Nunca inclua segredos em variáveis default ou outputs.
 Funções permitidas pela política HCL (lista completa): ${ALLOWED_HCL_FUNCTIONS.join(", ")}. Toda função fora desta lista será rejeitada, mesmo que exista no Terraform. Reescreva com funções permitidas ou use uma variável de entrada obrigatória, sem default sensível, preservando os recursos aprovados.
 Prefira nomes estáveis derivados das entradas; evite timestamp/plantimestamp/uuid em nomes de recursos. Não use templatestring: templates dinâmicos podem ocultar acesso ao filesystem. Os aliases core:: dos built-ins permitidos são aceitos.
 Priorize buckets e bancos privados, criptografia, TLS e menor privilégio IAM. Exposição pública apenas se necessária e aprovada no propósito do recurso.
-Consulte o schema fornecido, respeitando required/optional e blocos aninhados. Não declare atributos computed-only.
+Consulte providerSchemas: a=attributes; b=block_types; t=tipo Terraform; nt=nested_type; r=required; o=optional; c=computed; s=sensitive; d=deprecated. Os nomes de recursos/atributos e block, nesting_mode, min_items e max_items são preservados. Respeite tipos, campos obrigatórios e blocos aninhados. Não declare atributos computed-only, que foram omitidos; evite atributos deprecated.
 Não invente preços nem declare que tudo foi lido ou auditado. Se faltar configuração operacional, declare variáveis descritivas obrigatórias.
 Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a arquitetura aprovada.`,
         },
@@ -201,7 +201,13 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
           messages.splice(
             2,
             messages.length,
-            { role: "assistant", content: result.message.content },
+            {
+              role: "assistant",
+              content:
+                code === "VALIDATION_FAILED" && error.repairFiles
+                  ? JSON.stringify({ files: error.repairFiles })
+                  : result.message.content,
+            },
             {
               role: "user",
               content: `Corrija: ${error.code}. ${error.repairHint ?? ""} Preserve o escopo aprovado e retorne todos os arquivos.`,

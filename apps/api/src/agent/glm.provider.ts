@@ -71,6 +71,13 @@ export class GlmProvider {
     logEvent("info", "glm.request_started", {
       model: this.config.model,
       jsonOutput: options.jsonOutput ?? false,
+      inputChars: messages.reduce(
+        (total, message) =>
+          total +
+          (message.content?.length ?? 0) +
+          (message.reasoning_content?.length ?? 0),
+        0,
+      ),
     });
     const response = await fetch(
       "https://api.z.ai/api/paas/v4/chat/completions",
@@ -161,6 +168,7 @@ export class GlmProvider {
       logEvent("info", "glm.request_completed", {
         inputTokens: result.data.usage.prompt_tokens,
         outputTokens: result.data.usage.completion_tokens,
+        outputChars: content?.length ?? 0,
         durationMs: Math.round(performance.now() - started),
       });
       return {

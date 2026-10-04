@@ -349,3 +349,117 @@ test("should allow repeated indexing beyond the former daily quota", async () =>
   assert.equal(next.status, "PENDENTE");
   await r.source.cancel(f.ownerId, f.project.id, next.id);
 });
+
+const batchFile = (filePath) => ({
+  path: filePath,
+  sha,
+  content: code,
+  sizeBytes: Buffer.byteLength(code),
+  skipped: false,
+  reason: null,
+});
+
+test("should persist a batch and count only new paths under concurrent duplicate writes", async () => {
+  // GIVEN
+  const f = await fixture();
+  await f.source.inspect(f.ownerId, f.project.id);
+  const job = await r.source.claim();
+  const files = [batchFile("src/one.ts"), batchFile("src/two.ts")];
+  await r.source.checkpoint(job.id, job.leaseId, sha, {}, 2);
+
+  // WHEN
+  await Promise.all([
+    r.source.storeFiles(job.id, job.leaseId, [...files, files[0]]),
+    r.source.storeFiles(job.id, job.leaseId, files),
+  ]);
+
+  // THEN
+  const stored = await r.source.files(job.id);
+  assert.deepEqual(
+    stored.map((file) => file.path),
+    ["src/one.ts", "src/two.ts"],
+  );
+  assert.deepEqual(
+    stored.map((file) => file.content),
+    [code, code],
+  );
+  assert.equal(
+    (await f.source.status(f.ownerId, f.project.id)).processedFiles,
+    2,
+  );
+});
+
+test("should roll back all files and progress when one batch entry is invalid", async () => {
+  // GIVEN
+  const f = await fixture();
+  await f.source.inspect(f.ownerId, f.project.id);
+  const job = await r.source.claim();
+  const before = await r.source.ownedJob(f.ownerId, f.project.id, job.id);
+
+  // WHEN
+  await assert.rejects(
+    r.source.storeFiles(job.id, job.leaseId, [
+      batchFile("src/valid.ts"),
+      batchFile("x".repeat(1025)),
+    ]),
+    (error) => error.code === "P2000",
+  );
+
+  // THEN
+  const after = await r.source.ownedJob(f.ownerId, f.project.id, job.id);
+  assert.deepEqual(await r.source.files(job.id), []);
+  assert.equal(after.processedFiles, 0);
+  assert.equal(after.lockedUntil.getTime(), before.lockedUntil.getTime());
+});
+
+test("should fence every file in a batch after a lease is reclaimed", async () => {
+  // GIVEN
+  const f = await fixture();
+  await f.source.inspect(f.ownerId, f.project.id);
+  const job = await r.source.claim();
+  await r.source.seedUpdateInspection({
+    where: { id: job.id },
+    data: { lockedUntil: new Date(0) },
+  });
+  const reclaimed = await r.source.claim();
+
+  // WHEN
+  await assert.rejects(
+    r.source.storeFiles(job.id, job.leaseId, [
+      batchFile("src/one.ts"),
+      batchFile("src/two.ts"),
+    ]),
+    /INSPECTION_LEASE_LOST/,
+  );
+
+  // THEN
+  assert.notEqual(reclaimed.leaseId, job.leaseId);
+  assert.deepEqual(await r.source.files(job.id), []);
+  assert.equal(
+    (await f.source.status(f.ownerId, f.project.id)).processedFiles,
+    0,
+  );
+});
+
+test("should fence the full downloaded batch after cancellation", async () => {
+  // GIVEN
+  const f = await fixture();
+  await f.source.inspect(f.ownerId, f.project.id);
+  const job = await r.source.claim();
+  await r.source.cancel(f.ownerId, f.project.id, job.id);
+
+  // WHEN
+  await assert.rejects(
+    r.source.storeFiles(job.id, job.leaseId, [
+      batchFile("src/one.ts"),
+      batchFile("src/two.ts"),
+    ]),
+    /INSPECTION_LEASE_LOST/,
+  );
+
+  // THEN
+  assert.deepEqual(await r.source.files(job.id), []);
+  const status = await f.source.status(f.ownerId, f.project.id);
+  assert.equal(status.processedFiles, 0);
+  assert.equal(status.errorCode, "CANCELLED");
+});

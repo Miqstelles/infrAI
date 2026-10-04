@@ -6,7 +6,7 @@ import { PROVIDER_HCL } from "../dist/terraform/dynamic-files.js";
 import { TerraformGenerator } from "../dist/terraform/terraform.generator.js";
 import { functionArguments } from "./fixtures/hcl-function-examples.mjs";
 
-// GIVEN: Approved AWS resources and model output with JSON encoding typos in known and generic contexts.
+// GIVEN: Approved AWS resources and model output with encoding typos and multiple dependency mismatches.
 const architecture = {
   provider: "aws",
   resources: [
@@ -22,14 +22,14 @@ const architecture = {
       name: "app",
       quantity: 1,
       purpose: "Cluster da aplicação",
-      dependsOn: [],
+      dependsOn: ["aws_lb.app"],
     },
     {
       type: "aws_iam_role",
       name: "task",
       quantity: 1,
       purpose: "Role de execução da tarefa",
-      dependsOn: [],
+      dependsOn: ["aws_ecs_cluster.app"],
     },
     {
       type: "aws_ecs_task_definition",
@@ -99,7 +99,7 @@ resource "aws_ecs_task_definition" "app" {
   cpu = "256"
   memory = "512"
   execution_role_arn = aws_iam_role.task.arn
-  depends_on = [aws_iam_role.task]
+  depends_on = [aws_ecs_cluster.app]
   container_definitions = encode(local.task_containers)
 }
 `,
@@ -117,13 +117,26 @@ const target = new TerraformGenerator(
     complete: async (messages) => {
       attempts++;
       assert.ok(
-        attempts <= 2,
-        "encode must be corrected locally, not by another LLM call",
+        attempts <= 3,
+        "encoding and approved dependencies must not require another LLM call",
       );
       if (attempts === 2) {
         assert.match(messages[3].content, /Função bloqueada: file\./);
         assert.match(messages[3].content, /Função bloqueada: templatestring\./);
         assert.doesNotMatch(messages[3].content, /Função bloqueada: encode\./);
+      }
+      if (attempts === 3) {
+        assert.match(messages[3].content, /VALIDATION_FAILED/);
+        const location = messages[3].content.match(
+          /files\[4\], linha (\d+): Unsupported argument/,
+        );
+        assert.ok(location, "provider diagnostic must identify the IAM file");
+        const repairFiles = JSON.parse(messages[2].content).files;
+        assert.match(
+          repairFiles[4].content.split("\n")[Number(location[1]) - 1],
+          /unsupported_review_field/,
+        );
+        assert.doesNotMatch(messages[3].content, /unsupported_review_field/);
       }
       return {
         message: {
@@ -139,7 +152,19 @@ const target = new TerraformGenerator(
                         'locals {\n blocked_a = file("must-not-read")\n blocked_b = templatestring(local.template, {})\n}\n',
                     },
                   ]
-                : files,
+                : attempts === 2
+                  ? files.map((file) =>
+                      file.path.endsWith("iam.tf")
+                        ? {
+                            ...file,
+                            content: file.content.replace(
+                              'name = "infrai-smoke-task"',
+                              'name = "infrai-smoke-task"\n unsupported_review_field = true',
+                            ),
+                          }
+                        : file,
+                    )
+                  : files,
           }),
         },
         usage: { prompt_tokens: 1, completion_tokens: 1 },
@@ -161,7 +186,20 @@ const target = new TerraformGenerator(
         await assert.rejects(runtime.schemas(["aws_invented_resource"]), {
           code: "UNKNOWN_AWS_RESOURCE",
         });
-        return work(runtime);
+        return work({
+          ...runtime,
+          validate: async (...args) => {
+            try {
+              return await runtime.validate(...args);
+            } catch (error) {
+              // This smoke uses only fixed test fixtures; expose CLI diagnostics
+              // here so a runtime failure is not hidden by the production gate.
+              if (!(error instanceof Error) || !("code" in error)) throw error;
+              if (typeof error.code === "number") console.error(error);
+              throw error;
+            }
+          },
+        });
       }),
   },
 );
@@ -178,8 +216,9 @@ const result = await target.generate(
   AbortSignal.timeout(300000),
   async () => {},
 );
-// THEN: Only the intentionally unsafe functions require one model repair.
-assert.equal(attempts, 2);
+// THEN: Unsafe functions and a real provider validation error each require one
+// model repair; encoding and dependencies are corrected locally on every pass.
+assert.equal(attempts, 3);
 assert.equal(result.validation.valid, true);
 assert.equal(result.validation.applied, false);
 assert.equal(result.validation.warningCount, 0);
@@ -221,6 +260,19 @@ assert.match(
   result.files.find((f) => f.path.endsWith("ecs.tf")).content,
   /resource "aws_ecs_cluster" "app"/,
 );
+for (const [filename, dependency] of [
+  ["ecs.tf", "aws_lb.app"],
+  ["iam.tf", "aws_ecs_cluster.app"],
+  ["ecs-task.tf", "aws_iam_role.task"],
+]) {
+  const content = result.files.find((f) => f.path.endsWith(filename)).content;
+  assert.match(
+    content,
+    new RegExp(
+      `depends_on\\s*=\\s*\\[\\s*${dependency.replaceAll(".", "\\.")}\\s*\\]`,
+    ),
+  );
+}
 assert.equal(
   result.files.some((f) => f.path.endsWith(".terraform.lock.hcl")),
   true,

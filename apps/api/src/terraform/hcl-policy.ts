@@ -80,6 +80,13 @@ export type HclEncodingCorrection = {
   replacement: string;
 };
 
+export type HclDependencyCorrection = {
+  fileIndex: number;
+  line: number;
+  resourceIndex: number;
+  attribute: "depends_on";
+};
+
 type JsonShape = "object" | "tuple";
 
 // Parentheses are transparent only when they enclose exactly one expression.
@@ -478,10 +485,124 @@ export async function normalizeHclJsonEncoding(
   }
 }
 
+function dependencyAddresses(expression: Node): string[] | null {
+  const parts = children(expression);
+  const tuple =
+    parts.length === 1 && parts[0]?.type === "collection_value"
+      ? child(parts[0], "tuple")
+      : undefined;
+  if (!tuple) return null;
+  const addresses: string[] = [];
+  for (const item of children(tuple).filter(
+    (part) => part.type === "expression",
+  )) {
+    const traversal = children(item);
+    if (
+      traversal.length !== 2 ||
+      traversal[0]?.type !== "variable_expr" ||
+      traversal[1]?.type !== "get_attr"
+    )
+      return null;
+    addresses.push(
+      `${child(traversal[0], "identifier")!.text}.${child(traversal[1], "identifier")!.text}`,
+    );
+  }
+  return addresses;
+}
+
+/** Creation order is approved input, not something a model needs to regenerate. */
+export async function normalizeHclDependencies(
+  files: ArtifactFile[],
+  architecture: DynamicArchitecture,
+) {
+  // Check every other rule first: replacing an expression must never hide a
+  // forbidden function, credential, unapproved resource or duplicate attribute.
+  await checkHclPolicy(files, architecture, { checkDependencies: false });
+  const parser = new Parser();
+  const approved = new Map(
+    architecture.resources.map((resource, resourceIndex) => [
+      `${resource.type}.${resource.name}`,
+      { resource, resourceIndex },
+    ]),
+  );
+  const dependencyCorrections: HclDependencyCorrection[] = [];
+  const normalized: ArtifactFile[] = [];
+  try {
+    parser.setLanguage(await loadLanguage());
+    for (const [fileIndex, file] of files.entries()) {
+      const tree = parser.parse(file.content);
+      if (!tree || tree.rootNode.hasError) fail("HCL_PARSE_ERROR");
+      try {
+        const edits: Array<{ start: number; end: number; text: string }> = [];
+        for (const block of topLevelBlocksOf(tree)) {
+          const identity = resourceIdentity(block);
+          if (!identity) continue;
+          const { resource, resourceIndex } = approved.get(
+            `${identity.type}.${identity.name}`,
+          )!;
+          const expression = attributes(block).get("depends_on");
+          const actual = expression ? dependencyAddresses(expression) : [];
+          const expected = [...resource.dependsOn].sort();
+          if (
+            actual !== null &&
+            JSON.stringify([...actual].sort()) === JSON.stringify(expected)
+          )
+            continue;
+          const replacement = `[${expected.join(", ")}]`;
+          const start = expression ?? child(block, "block_start")!;
+          edits.push(
+            expression
+              ? {
+                  start: expression.startIndex,
+                  end: expression.endIndex,
+                  text: replacement,
+                }
+              : {
+                  start: start.endIndex,
+                  end: start.endIndex,
+                  text: `\n  depends_on = ${replacement}\n`,
+                },
+          );
+          if (!expression) {
+            const body = child(block, "body");
+            const end = child(block, "block_end")!;
+            // Inserting an argument makes the block multiline; Terraform then
+            // requires a newline before the original closing brace as well.
+            if (body && body.endPosition.row === end.startPosition.row)
+              edits.push({
+                start: end.startIndex,
+                end: end.startIndex,
+                text: "\n",
+              });
+          }
+          dependencyCorrections.push({
+            fileIndex,
+            line: start.startPosition.row + 1,
+            resourceIndex,
+            attribute: "depends_on",
+          });
+        }
+        let content = file.content;
+        for (const edit of edits.sort((a, b) => b.start - a.start))
+          content =
+            content.slice(0, edit.start) + edit.text + content.slice(edit.end);
+        normalized.push({ ...file, content });
+      } finally {
+        tree.delete();
+      }
+    }
+    await checkHclPolicy(normalized, architecture);
+    return { files: normalized, dependencyCorrections };
+  } finally {
+    parser.delete();
+  }
+}
+
 /** Static policy only: does not evaluate HCL or replace Terraform validation. */
 export async function checkHclPolicy(
   files: ArtifactFile[],
   architecture: DynamicArchitecture,
+  options: { checkDependencies?: boolean } = {},
 ) {
   await loadLanguage();
   const parser = new Parser();
@@ -597,7 +718,9 @@ export async function checkHclPolicy(
             )
               fail("RESOURCE_COUNT_NOT_APPROVED");
             const dependencyExpression = attrs.get("depends_on");
-            const dependencies: string[] = [];
+            const dependencies = dependencyExpression
+              ? dependencyAddresses(dependencyExpression)
+              : [];
             const rejectDependencies: (
               actualDependencies: string[] | null,
             ) => never = (actualDependencies) => {
@@ -611,31 +734,11 @@ export async function checkHclPolicy(
                 ),
               );
             };
-            if (dependencyExpression) {
-              const parts = children(dependencyExpression);
-              const tuple =
-                parts.length === 1 && parts[0]?.type === "collection_value"
-                  ? child(parts[0], "tuple")
-                  : undefined;
-              if (!tuple) rejectDependencies(null);
-              for (const expression of children(tuple).filter(
-                (item) => item.type === "expression",
-              )) {
-                const traversal = children(expression);
-                if (
-                  traversal.length !== 2 ||
-                  traversal[0]?.type !== "variable_expr" ||
-                  traversal[1]?.type !== "get_attr"
-                )
-                  rejectDependencies(null);
-                dependencies.push(
-                  `${child(traversal[0], "identifier")!.text}.${child(traversal[1], "identifier")!.text}`,
-                );
-              }
-            }
             if (
-              JSON.stringify(dependencies.sort()) !==
-              JSON.stringify([...resource.dependsOn].sort())
+              options.checkDependencies !== false &&
+              (dependencies === null ||
+                JSON.stringify(dependencies.sort()) !==
+                  JSON.stringify([...resource.dependsOn].sort()))
             )
               rejectDependencies(dependencies);
             actual.set(address, count);

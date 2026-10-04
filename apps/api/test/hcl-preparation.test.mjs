@@ -159,11 +159,6 @@ for (const [description, content, code] of [
     'resource "aws_iam_role" "app" {\n assume_role_policy = encode({})\n count = 2\n}',
     "RESOURCE_COUNT_NOT_APPROVED",
   ],
-  [
-    "wrong dependencies",
-    'resource "aws_iam_role" "app" {\n assume_role_policy = encode({})\n depends_on = [aws_s3_bucket.other]\n}',
-    "DEPENDENCIES_NOT_APPROVED",
-  ],
 ]) {
   test(`should still reject ${description} after preparing JSON encoding`, async () => {
     // Arrange
@@ -176,6 +171,40 @@ for (const [description, content, code] of [
     });
   });
 }
+
+test("should correct encoding and restore approved dependencies in the same preparation", async () => {
+  // Arrange
+  const target = new DynamicValidator();
+  const input = [
+    files[0],
+    {
+      ...files[1],
+      content:
+        'resource "aws_iam_role" "app" {\n assume_role_policy = encode({})\n depends_on = [aws_s3_bucket.other]\n}',
+    },
+  ];
+
+  // Act
+  const result = await target.prepare(input, architecture, signal());
+
+  // Assert
+  assert.equal(
+    result.files[1].content,
+    'resource "aws_iam_role" "app" {\n assume_role_policy = jsonencode({})\n depends_on = []\n}',
+  );
+  assert.deepEqual(result.corrections, [
+    {
+      fileIndex: 1,
+      line: 2,
+      functionName: "encode",
+      replacement: "jsonencode",
+    },
+  ]);
+  assert.deepEqual(result.dependencyCorrections, [
+    { fileIndex: 1, line: 3, resourceIndex: 0, attribute: "depends_on" },
+  ]);
+  await target.policy(result.files, architecture, signal());
+});
 
 test("should repair encode in locals without a second model call", async (t) => {
   // Arrange: locals have no provider attribute to establish JSON intent.

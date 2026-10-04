@@ -3,7 +3,7 @@ import { logEvent } from "../observability/logging.js";
 import { createHash } from "node:crypto";
 import { GitHubRepository } from "../github/github.repository.js";
 import { GitHubApiService } from "../github/github-api.service.js";
-import { SourceRepository } from "./source.repository.js";
+import { SourceRepository, type SourceFileInput } from "./source.repository.js";
 import {
   eligibleSource,
   sanitizeSource,
@@ -23,6 +23,9 @@ type Manifest = {
   deferredFiles: number;
   hasExistingTerraform: boolean;
 };
+// Keep each batch below the 120-second lease, even at the GitHub request timeout.
+const SOURCE_FETCH_CONCURRENCY = 4;
+const SOURCE_BATCH_SIZE = 20;
 export class InspectionError extends Error {
   constructor(readonly code: string) {
     super(code);
@@ -161,10 +164,9 @@ export class SourceService {
       processedFiles,
       totalFiles: manifest.entries.length,
     });
-    for (const entry of manifest.entries) {
+    const pending = manifest.entries.filter((entry) => !done.has(entry.path));
+    const fetchFile = async (entry: TreeEntry): Promise<SourceFileInput> => {
       signal.throwIfAborted();
-      if (done.has(entry.path)) continue;
-      await ensureConnection();
       const blob = await request<{
         encoding: string;
         content: string;
@@ -180,25 +182,49 @@ export class SourceService {
       const content = skipped
         ? null
         : sanitizeSource(entry.path, raw!.toString("utf8"));
-      await this.repository.storeFile(job.id, leaseId, {
+      return {
         path: entry.path,
         sha: entry.sha,
         content,
         sizeBytes: raw?.length ?? entry.size!,
         skipped: !!skipped,
         reason: skipped ? "BINARY_OR_SIZE" : null,
+      };
+    };
+    for (let offset = 0; offset < pending.length; offset += SOURCE_BATCH_SIZE) {
+      signal.throwIfAborted();
+      await ensureConnection();
+      const started = performance.now();
+      const batch = pending.slice(offset, offset + SOURCE_BATCH_SIZE);
+      const downloaded: SourceFileInput[] = [];
+      for (
+        let index = 0;
+        index < batch.length;
+        index += SOURCE_FETCH_CONCURRENCY
+      ) {
+        // Wait for every in-flight request before releasing the job on failure.
+        const results = await Promise.allSettled(
+          batch.slice(index, index + SOURCE_FETCH_CONCURRENCY).map(fetchFile),
+        );
+        for (const result of results) {
+          if (result.status === "rejected") throw result.reason;
+          downloaded.push(result.value);
+        }
+      }
+      signal.throwIfAborted();
+      await ensureConnection();
+      signal.throwIfAborted();
+      await this.repository.storeFiles(job.id, leaseId, downloaded);
+      processedFiles += downloaded.length;
+      logEvent("info", "source.progress", {
+        processedFiles,
+        totalFiles: manifest.entries.length,
+        batchFiles: downloaded.length,
+        durationMs: Math.round(performance.now() - started),
       });
-      processedFiles++;
-      if (
-        processedFiles % 25 === 0 ||
-        processedFiles === manifest.entries.length
-      )
-        logEvent("info", "source.progress", {
-          processedFiles,
-          totalFiles: manifest.entries.length,
-        });
     }
     await ensureConnection();
+    signal.throwIfAborted();
     const completed = await this.repository.files(job.id);
     const readable = completed.filter(
       (file) => !file.skipped && file.content !== null,
