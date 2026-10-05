@@ -11,7 +11,7 @@
     "dev": "nest start --watch --env-file ../../.env",
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit",
-    "test:logging": "pnpm build && node --test test/logging.test.mjs",
+    "test:logging": "pnpm build && node --test test/logging.test.mjs test/log-messages.test.mjs test/ai-output-logging.test.mjs",
     "test:github": "pnpm build && node --test test/github-reconnection.test.mjs",
     "test:architecture": "pnpm build && node --test test/architecture-connections.test.mjs",
     "test:codebase": "pnpm build && node --test test/codebase.test.mjs test/codebase-terraform.test.mjs test/codebase-guided.test.mjs",

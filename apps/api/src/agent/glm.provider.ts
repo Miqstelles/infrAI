@@ -2,7 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { z } from "zod";
 import { AgentConfig } from "./agent.config.js";
 import { toolDefinitions } from "./agent.contracts.js";
-import { logEvent } from "../observability/logging.js";
+import { logEvent, logAiOutput } from "../observability/logging.js";
 
 export type LlmMessage = {
   role: "system" | "user" | "assistant" | "tool";
@@ -162,6 +162,16 @@ export class GlmProvider {
       );
       if (!result.success) throw new LlmError("INVALID_RESPONSE");
       const choice = result.data.choices[0]!;
+      logAiOutput(choice.message.content);
+      for (const call of (choice.message as LlmMessage).tool_calls ?? []) {
+        logEvent("info", "glm.tool_requested", { tool: call.function.name });
+        if (
+          ["propor_plano", "propor_arquitetura_sem_custo"].includes(
+            call.function.name,
+          )
+        )
+          logAiOutput(call.function.arguments);
+      }
       if (!["stop", "tool_calls"].includes(choice.finish_reason))
         throw new LlmError("INCOMPLETE_RESPONSE");
       const { content, ...rest } = choice.message;

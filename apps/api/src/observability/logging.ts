@@ -1,10 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { HttpException, type LoggerService } from "@nestjs/common";
+import { humanLogMessage } from "./log-messages.js";
+import { aiOutputPreview } from "./ai-output.js";
 
 type Level = "debug" | "info" | "warn" | "error";
 type Fields = Record<string, unknown>;
-const levels = { debug: 10, info: 20, warn: 30, error: 40 };
+const levels = { debug: 10, info: 20, warn: 30, error: 40, silent: Infinity };
 const context = new AsyncLocalStorage<Fields>();
 const textFields = new Set([
   "requestId",
@@ -51,6 +53,9 @@ const numberFields = new Set([
   "operationsCount",
   "fileIndex",
   "line",
+  "outputPart",
+  "outputParts",
+  "loggedBytes",
 ]);
 const boolFields = new Set([
   "retryable",
@@ -59,6 +64,7 @@ const boolFields = new Set([
   "jsonOutput",
   "valid",
   "focused",
+  "truncated",
 ]);
 
 // Deliberate allowlist: never serialize arbitrary objects, messages, arguments or response bodies.
@@ -91,21 +97,69 @@ export function withLogContext<T>(fields: Fields, work: () => T): T {
   return context.run({ ...context.getStore(), ...safeLogFields(fields) }, work);
 }
 
-export function logEvent(level: Level, event: string, fields: Fields = {}) {
+function writeEvent(
+  level: Level,
+  event: string,
+  fields: Fields,
+  outputMessage?: string,
+) {
   const configured = process.env.LOG_LEVEL ?? "info";
-  if (levels[level] < (levels[configured as Level] ?? levels.info)) return;
+  if (configured === "silent") return;
+  if (
+    levels[level] < (levels[configured as keyof typeof levels] ?? levels.info)
+  )
+    return;
   try {
+    const safe = safeLogFields({ ...context.getStore(), ...fields });
+    const message = outputMessage ?? humanLogMessage(event, safe);
     const record = {
       timestamp: new Date().toISOString(),
       level,
       service: "infrai-api",
       event: /^[a-z][a-z0-9_.]{0,100}$/.test(event) ? event : "invalid_event",
-      ...safeLogFields({ ...context.getStore(), ...fields }),
+      ...safe,
+      ...(message ? { message } : {}),
     };
     // Logging is best-effort and must never change application results.
     process.stdout.write(`${JSON.stringify(record)}\n`);
   } catch {
     /* Never throw or recurse when the log sink fails. */
+  }
+}
+
+export function logEvent(level: Level, event: string, fields: Fields = {}) {
+  writeEvent(level, event, fields);
+}
+
+/** Explicit opt-in: only model output, sanitized before UTF-8 bounds/chunking. */
+export function logAiOutput(content: string | null | undefined) {
+  if (
+    process.env.LOG_LEVEL === "silent" ||
+    process.env.LOG_LEVEL === "error" ||
+    process.env.LOG_LEVEL === "warn"
+  )
+    return;
+  const mode = process.env.LOG_AI_OUTPUT ?? "off";
+  if ((mode !== "preview" && mode !== "full") || !content?.trim()) return;
+  try {
+    const preview = aiOutputPreview(content, mode);
+    preview.parts.forEach((part, index) =>
+      writeEvent(
+        "info",
+        "glm.output",
+        {
+          outputChars: content.length,
+          loggedBytes: preview.loggedBytes,
+          outputPart: index + 1,
+          outputParts: preview.parts.length,
+          truncated: preview.truncated,
+        },
+        `Resposta da IA (${index + 1}/${preview.parts.length})${preview.truncated ? " — saída limitada" : ""}:\n${part}`,
+      ),
+    );
+  } catch {
+    // Previewing a response must never alter generation or expose a raw fallback.
+    logEvent("warn", "glm.output_unavailable");
   }
 }
 
