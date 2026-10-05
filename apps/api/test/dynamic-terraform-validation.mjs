@@ -117,54 +117,54 @@ const target = new TerraformGenerator(
     complete: async (messages) => {
       attempts++;
       assert.ok(
-        attempts <= 3,
+        attempts <= 2,
         "encoding and approved dependencies must not require another LLM call",
       );
       if (attempts === 2) {
-        assert.match(messages[3].content, /Função bloqueada: file\./);
-        assert.match(messages[3].content, /Função bloqueada: templatestring\./);
-        assert.doesNotMatch(messages[3].content, /Função bloqueada: encode\./);
-      }
-      if (attempts === 3) {
         assert.match(messages[3].content, /VALIDATION_FAILED/);
         const location = messages[3].content.match(
           /files\[4\], linha (\d+): Unsupported argument/,
         );
         assert.ok(location, "provider diagnostic must identify the IAM file");
         const repairFiles = JSON.parse(messages[2].content).files;
+        assert.equal(repairFiles.length, 1);
+        assert.equal(repairFiles[0].path, "infra/terraform/iam.tf");
         assert.match(
-          repairFiles[4].content.split("\n")[Number(location[1]) - 1],
+          repairFiles[0].content.split("\n")[Number(location[1]) - 1],
           /unsupported_review_field/,
         );
-        assert.doesNotMatch(messages[3].content, /unsupported_review_field/);
+        assert.match(messages[3].content, /"field":"unsupported_review_field"/);
+        return {
+          message: {
+            role: "assistant",
+            content: JSON.stringify({
+              files: repairFiles.map((file) => ({
+                ...file,
+                content: file.content.replace(
+                  /^\s*unsupported_review_field\s*=\s*true\n/m,
+                  "",
+                ),
+              })),
+            }),
+          },
+          usage: { prompt_tokens: 1, completion_tokens: 1 },
+        };
       }
       return {
         message: {
           role: "assistant",
           content: JSON.stringify({
-            files:
-              attempts === 1
-                ? [
-                    ...files,
-                    {
-                      path: "infra/terraform/invalid.tf",
-                      content:
-                        'locals {\n blocked_a = file("must-not-read")\n blocked_b = templatestring(local.template, {})\n}\n',
-                    },
-                  ]
-                : attempts === 2
-                  ? files.map((file) =>
-                      file.path.endsWith("iam.tf")
-                        ? {
-                            ...file,
-                            content: file.content.replace(
-                              'name = "infrai-smoke-task"',
-                              'name = "infrai-smoke-task"\n unsupported_review_field = true',
-                            ),
-                          }
-                        : file,
-                    )
-                  : files,
+            files: files.map((file) =>
+              file.path.endsWith("iam.tf")
+                ? {
+                    ...file,
+                    content: file.content.replace(
+                      'name = "infrai-smoke-task"',
+                      'name = "infrai-smoke-task"\n unsupported_review_field = true',
+                    ),
+                  }
+                : file,
+            ),
           }),
         },
         usage: { prompt_tokens: 1, completion_tokens: 1 },
@@ -216,9 +216,9 @@ const result = await target.generate(
   AbortSignal.timeout(300000),
   async () => {},
 );
-// THEN: Unsafe functions and a real provider validation error each require one
-// model repair; encoding and dependencies are corrected locally on every pass.
-assert.equal(attempts, 3);
+// THEN: A real provider error needs one targeted repair. Encoding and dependencies
+// are corrected locally and their provenance survives the partial repair.
+assert.equal(attempts, 2);
 assert.equal(result.validation.valid, true);
 assert.equal(result.validation.applied, false);
 assert.equal(result.validation.warningCount, 0);

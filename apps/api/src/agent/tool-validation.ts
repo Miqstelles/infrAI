@@ -56,6 +56,8 @@ const rules: Record<string, string> = {
     "dependsOn deve apontar para type.name de um recurso declarado. Integrações existentes ficam nas premissas, não em dependsOn.",
   cyclic_dependencies:
     "Remova dependências circulares, incluindo referências ao próprio recurso.",
+  ecs_execution_role_order:
+    "A role de execução de tarefas ECS deve existir antes da task definition e do serviço. Remova de dependsOn caminhos para aws_ecs_task_definition ou aws_ecs_service; relações de uso pertencem a connections.",
   unknown_connection_endpoint:
     "connections deve apontar para users ou type.name de um recurso declarado; integrações externas ficam nas premissas.",
   connection_instance_required:

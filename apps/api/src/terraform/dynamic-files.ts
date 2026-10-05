@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ArtifactFile } from "./aws-template.js";
+import type { ValidationDiagnosticMetadata } from "./validation-diagnostic.js";
 
 export const DYNAMIC_VERSION = "aws-ai@1";
 export const PROVIDER_HCL = `terraform {
@@ -88,6 +89,7 @@ export class GenerationError extends Error {
     readonly code: string,
     readonly repairHint?: string,
     readonly repairFiles?: ArtifactFile[],
+    readonly validationDiagnostics?: ValidationDiagnosticMetadata[],
   ) {
     super(code);
   }

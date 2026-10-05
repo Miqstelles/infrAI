@@ -42,6 +42,44 @@ export function resourceGraphIssue(
         rule: "unknown_dependency",
       };
   }
+  const resourcesByAddress = new Map(
+    resources.map((item) => [`${item.type}.${item.name}`, item]),
+  );
+  const reachesEcsWorkload = (
+    address: string,
+    visited: Set<string>,
+  ): boolean => {
+    if (visited.has(address)) return false;
+    visited.add(address);
+    const item = resourcesByAddress.get(address)!;
+    if (
+      item.type === "aws_ecs_task_definition" ||
+      item.type === "aws_ecs_service"
+    )
+      return true;
+    return item.dependsOn.some((dependency) =>
+      reachesEcsWorkload(dependency, visited),
+    );
+  };
+  for (const [index, item] of resources.entries()) {
+    // Target only roles identified as ECS task/execution roles, not arbitrary IAM roles.
+    if (
+      item.type !== "aws_iam_role" ||
+      !/(?:^|_)(?:execution|execucao|task_role|taskrole)(?:_|$)/.test(
+        item.name,
+      ) ||
+      !/\b(?:ecs|fargate|tasks?|tarefas?)\b/i.test(item.purpose)
+    )
+      continue;
+    const dependency = item.dependsOn.findIndex((address) =>
+      reachesEcsWorkload(address, new Set()),
+    );
+    if (dependency !== -1)
+      return {
+        path: ["resources", index, "dependsOn", dependency],
+        rule: "ecs_execution_role_order",
+      };
+  }
   const visiting = new Set<string>();
   const visited = new Set<string>();
   const visit = (address: string): boolean => {

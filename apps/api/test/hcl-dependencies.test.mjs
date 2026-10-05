@@ -425,7 +425,7 @@ test("should expand a single-line resource with existing attributes into valid m
   assert.equal(result.dependencyCorrections.length, 1);
 });
 
-test("should send the complete formatted artifact on validation repair so reported lines match the model context", async (t) => {
+test("should send the focused formatted artifact on validation repair and map its original line", async (t) => {
   // Arrange
   const requests = [];
   const formatted = [
@@ -489,9 +489,14 @@ test("should send the complete formatted artifact on validation repair so report
   assert.equal(mockProvider.complete.mock.callCount(), 2);
   assert.equal(mockValidate.mock.callCount(), 2);
   assert.equal(result.validation.attempts, 2);
-  assert.deepEqual(JSON.parse(requests[1][2].content), { files: formatted });
+  assert.deepEqual(JSON.parse(requests[1][2].content), {
+    files: [formatted[1]],
+  });
+  assert.deepEqual(JSON.parse(requests[1][1].content).sourceFileIndices, [
+    { fileIndex: 1, path: formatted[1].path },
+  ]);
   assert.equal(
-    JSON.parse(requests[1][2].content).files[1].content.split("\n")[3],
+    JSON.parse(requests[1][2].content).files[0].content.split("\n")[3],
     "  unsupported_field = 1",
   );
   assert.match(
@@ -499,4 +504,8 @@ test("should send the complete formatted artifact on validation repair so report
     /files\[1\], linha 4: Unsupported argument/,
   );
   assert.equal(Object.hasOwn(result.validation, "repairFiles"), false);
+  assert.deepEqual(
+    result.files.find((file) => file.path === variables.path),
+    variables,
+  );
 });

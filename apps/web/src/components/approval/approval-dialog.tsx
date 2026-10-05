@@ -286,7 +286,11 @@ export function ApprovalDialog({
               <>
                 {generationRow}
                 <CheckRow state={valid ? "done" : "pending"}>
-                  terraform fmt e validate sem erros
+                  {valid
+                    ? "terraform fmt e validate sem erros"
+                    : failed
+                      ? "Não foi possível concluir a validação"
+                      : "Validação dos arquivos pendente"}
                 </CheckRow>
                 {pullRequestUrl ? (
                   <CheckRow state="done">

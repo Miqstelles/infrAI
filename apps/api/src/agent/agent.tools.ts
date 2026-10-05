@@ -47,6 +47,14 @@ export class AgentTools {
         input.inspectionId,
       );
     }
+    if (name === "propor_arquitetura_sem_custo") {
+      await this.projects.assertOwned(ownerId, projectId);
+      signal.throwIfAborted();
+      const plan = sanitize(
+        parseToolInput(toolSchemas.propor_arquitetura_sem_custo, args),
+      );
+      return { plan, quote: null, requiresConfirmation: true };
+    }
     return this.repository.readContext(async (reader) => {
       const project = await reader.project(ownerId, projectId);
       signal.throwIfAborted();
@@ -65,11 +73,6 @@ export class AgentTools {
           items,
           await reader.prices(items.map((item) => item.priceId)),
         );
-      } else if (name === "propor_arquitetura_sem_custo") {
-        const plan = sanitize(
-          parseToolInput(toolSchemas.propor_arquitetura_sem_custo, args),
-        );
-        result = { plan, quote: null, requiresConfirmation: true };
       } else if (name === "propor_plano") {
         const plan = sanitize(parseToolInput(toolSchemas.propor_plano, args));
         const quote = calculateQuote(

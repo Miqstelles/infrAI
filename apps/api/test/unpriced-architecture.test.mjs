@@ -39,7 +39,7 @@ test("should propose an unpriced architecture without fetching prices or saving 
   };
   const target = new AgentTools(
     { readContext: (work) => work(reader) },
-    {},
+    { assertOwned: t.mock.fn(async () => ({ id: "project" })) },
     {},
   );
   const dynamicPlan = {

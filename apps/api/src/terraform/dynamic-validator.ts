@@ -15,6 +15,7 @@ import { policyRepairHint } from "./policy-diagnostic.js";
 import { compactProviderSchema } from "./provider-schema.js";
 import {
   providerSchemaIdentifiers,
+  validationDiagnosticMetadata,
   validationRepairHint,
 } from "./validation-diagnostic.js";
 import { errorFields, logEvent } from "../observability/logging.js";
@@ -227,6 +228,8 @@ export class DynamicValidator {
         ].resource_schemas;
       const schemaIdentifiers = providerSchemaIdentifiers(schema);
       let previousPaths: string[] = [];
+      const automaticCorrections: HclEncodingCorrection[] = [];
+      const automaticDependencyCorrections: HclDependencyCorrection[] = [];
       return await work({
         schemas: async (types) => {
           const selected: Record<string, unknown> = {};
@@ -243,13 +246,30 @@ export class DynamicValidator {
         validate: async (files, architecture) => {
           const prepared = await this.prepare(files, architecture, signal);
           files = prepared.files;
-          for (const correction of prepared.corrections)
+          for (const correction of prepared.corrections) {
+            if (
+              !automaticCorrections.some(
+                (item) =>
+                  item.fileIndex === correction.fileIndex &&
+                  item.line === correction.line &&
+                  item.functionName === correction.functionName,
+              )
+            )
+              automaticCorrections.push(correction);
             logEvent("info", "terraform.function_corrected", correction);
-          for (const correction of prepared.dependencyCorrections ?? [])
+          }
+          for (const correction of prepared.dependencyCorrections ?? []) {
+            if (
+              !automaticDependencyCorrections.some(
+                (item) => item.resourceIndex === correction.resourceIndex,
+              )
+            )
+              automaticDependencyCorrections.push(correction);
             logEvent("info", "terraform.dependencies_corrected", {
               fileIndex: correction.fileIndex,
               line: correction.line,
             });
+          }
           for (const path of previousPaths)
             await rm(join(directory, path), { force: true });
           previousPaths = files.map((file) =>
@@ -284,6 +304,18 @@ export class DynamicValidator {
           }
           const result = JSON.parse(output);
           if (!result.valid || result.error_count) {
+            const diagnostics = validationDiagnosticMetadata(
+              result.diagnostics ?? [],
+              formatted,
+              schemaIdentifiers,
+            );
+            for (const diagnostic of diagnostics)
+              logEvent("warn", "terraform.validation_rejected", {
+                validationRule: diagnostic.rule,
+                fileIndex: diagnostic.fileIndex,
+                line: diagnostic.line,
+                field: diagnostic.field,
+              });
             throw new GenerationError(
               "VALIDATION_FAILED",
               validationRepairHint(
@@ -292,6 +324,7 @@ export class DynamicValidator {
                 schemaIdentifiers,
               ),
               formatted,
+              diagnostics,
             );
           }
           // Recheck formatted output. The reviewed hash will cover these exact bytes.
@@ -312,9 +345,8 @@ export class DynamicValidator {
               valid: true,
               applied: false,
               warningCount: result.warning_count,
-              automaticCorrections: prepared.corrections,
-              automaticDependencyCorrections:
-                prepared.dependencyCorrections ?? [],
+              automaticCorrections,
+              automaticDependencyCorrections,
               commands: [
                 "HCL AST policy",
                 "terraform fmt",

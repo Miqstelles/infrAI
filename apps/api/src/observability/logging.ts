@@ -40,6 +40,10 @@ const numberFields = new Set([
   "inputChars",
   "outputChars",
   "batchFiles",
+  "repairFileCount",
+  "preservedFileCount",
+  "schemaTypeCount",
+  "contextBytes",
   "filesCount",
   "processedFiles",
   "totalFiles",
@@ -54,6 +58,7 @@ const boolFields = new Set([
   "enabled",
   "jsonOutput",
   "valid",
+  "focused",
 ]);
 
 // Deliberate allowlist: never serialize arbitrary objects, messages, arguments or response bodies.

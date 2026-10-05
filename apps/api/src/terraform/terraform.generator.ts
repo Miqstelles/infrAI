@@ -1,5 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { GlmProvider, type LlmMessage } from "../agent/glm.provider.js";
 import { redact } from "../agent/agent.contracts.js";
 import { sourcePriority } from "../source/source-policy.js";
@@ -16,6 +18,115 @@ import {
   blockedFunctionNames,
 } from "./function-policy.js";
 import { errorFields, logEvent } from "../observability/logging.js";
+import type { ArtifactFile } from "./aws-template.js";
+import { validationRepairPaths } from "./validation-diagnostic.js";
+
+const snapshotPath = fileURLToPath(
+  new URL("./terraform-repair-snapshot.runner.js", import.meta.url),
+);
+type RepairSnapshot = {
+  canonical: Array<{ path: string; content: string }>;
+  declarations: Array<{ path: string; kind: string; name: string }>;
+};
+
+async function repairSnapshot(
+  files: ArtifactFile[],
+  signal: AbortSignal,
+): Promise<RepairSnapshot | undefined> {
+  return new Promise((resolve) => {
+    const child = execFile(
+      process.execPath,
+      ["--max-old-space-size=128", snapshotPath],
+      {
+        signal,
+        timeout: 10000,
+        maxBuffer: 500000,
+        env: { PATH: process.env.PATH },
+      },
+      (error, stdout) => {
+        if (error) {
+          logEvent("warn", "terraform.repair_snapshot_failed", {});
+          resolve(undefined);
+          return;
+        }
+        try {
+          const result = JSON.parse(stdout) as RepairSnapshot;
+          const paths = new Set(files.map((file) => file.path));
+          if (
+            !Array.isArray(result.canonical) ||
+            result.canonical.length !== files.length ||
+            result.canonical.some(
+              (file) =>
+                !paths.has(file.path) || !/^[a-f0-9]{64}$/.test(file.content),
+            ) ||
+            !Array.isArray(result.declarations) ||
+            result.declarations.some(
+              (declaration) =>
+                !paths.has(declaration.path) ||
+                !["resource", "variable", "locals", "output"].includes(
+                  declaration.kind,
+                ) ||
+                !/^[a-zA-Z_][a-zA-Z0-9_.-]{0,180}$/.test(declaration.name),
+            )
+          )
+            throw new Error("Invalid snapshot metadata");
+          resolve(result);
+        } catch {
+          resolve(undefined);
+        }
+      },
+    );
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(JSON.stringify({ files }));
+  });
+}
+
+function parseRepairResponse(
+  content: string | null,
+  previous: ArtifactFile[],
+  paths: ReadonlySet<string>,
+) {
+  let value: { files?: ArtifactFile[] };
+  try {
+    value = JSON.parse(content ?? "");
+  } catch {
+    return parseGenerationResponse(content);
+  }
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Object.keys(value).length !== 1 ||
+    !Array.isArray(value.files) ||
+    !value.files.length ||
+    value.files.length > 24 ||
+    value.files.some((file) => !file || typeof file !== "object") ||
+    new Set(value.files.map((file) => file.path)).size !== value.files.length
+  )
+    return parseGenerationResponse(content);
+  const existing = new Set(previous.map((file) => file.path));
+  if (value.files.some((file) => !existing.has(file.path)))
+    throw new GenerationError(
+      "INVALID_GENERATION_FILES",
+      "O reparo deve retornar somente os paths solicitados; adicione declarações necessárias nesses arquivos existentes.",
+    );
+  // Some models keep returning the whole corpus. Never overwrite unaffected
+  // files with those responses: merge only the requested repair paths.
+  const replacements = new Map(
+    value.files
+      .filter((file) => paths.has(file.path))
+      .map((file) => [file.path, file]),
+  );
+  if (!replacements.size)
+    throw new GenerationError(
+      "INVALID_GENERATION_FILES",
+      "Retorne pelo menos um dos arquivos solicitados para reparo.",
+    );
+  return parseGenerationResponse(
+    JSON.stringify({
+      files: previous.map((file) => replacements.get(file.path) ?? file),
+    }),
+  );
+}
 
 @Injectable()
 export class TerraformGenerator {
@@ -74,6 +185,7 @@ Retorne SOMENTE JSON {"files":[{"path":"infra/terraform/variables.tf","content":
 Não gere main.tf: provider hashicorp/aws 6.0.0 e required_version são fornecidos pelo servidor. Declare aws_region em variables.tf sem default.
 Gere arquivos por assunto, por exemplo alb.tf, ecs.tf, network.tf, iam.tf, outputs.tf. Máximo 24 arquivos, 200KB no total.
 Implemente EXATAMENTE os recursos aprovados com os mesmos type/name. quantity > 1 usa count inteiro literal; quantity 1 pode omitir count. Nunca use for_each nos recursos.
+quantity conta instâncias Terraform, não tarefas ECS: um aws_ecs_service de quantity 1 permanece um único serviço mesmo com desired_count 2 ou mais. Não converta o número de réplicas descrito no propósito em count do controlador.
 O servidor materializa depends_on exatamente a partir da lista aprovada de cada recurso. Você pode omitir depends_on. Não adicione recursos auxiliares sem aprovação.
 Use referências entre os recursos aprovados. Para infraestrutura externa, IDs/ARNs/certificados/imagem de container são variáveis explícitas sem valores inventados.
 Blocos de topo permitidos: resource, variable, locals, output. Proibidos: terraform, provider, module, data, import, removed, check, ephemeral, provisioner, connection, dynamic.
@@ -83,7 +195,7 @@ Prefira nomes estáveis derivados das entradas; evite timestamp/plantimestamp/uu
 Priorize buckets e bancos privados, criptografia, TLS e menor privilégio IAM. Exposição pública apenas se necessária e aprovada no propósito do recurso.
 Consulte providerSchemas: a=attributes; b=block_types; t=tipo Terraform; nt=nested_type; r=required; o=optional; c=computed; s=sensitive; d=deprecated. Os nomes de recursos/atributos e block, nesting_mode, min_items e max_items são preservados. Respeite tipos, campos obrigatórios e blocos aninhados. Não declare atributos computed-only, que foram omitidos; evite atributos deprecated.
 Não invente preços nem declare que tudo foi lido ou auditado. Se faltar configuração operacional, declare variáveis descritivas obrigatórias.
-Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a arquitetura aprovada.`,
+Na primeira geração retorne o conjunto completo. Em reparos com paths solicitados, retorne apenas esses arquivos completos: o servidor preserva os demais. Não relaxe a arquitetura aprovada.`,
         },
         {
           role: "user",
@@ -106,6 +218,8 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
       ];
       let usage = 0;
       const rejectedOutputs = new Set<string>();
+      let repairBase: ArtifactFile[] | undefined;
+      let repairPaths: Set<string> | undefined;
       for (let attempt = 1; ; attempt++) {
         logEvent("info", "terraform.attempt_started", { attempt });
         signal.throwIfAborted();
@@ -116,8 +230,17 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
           jsonOutput: true,
         });
         usage += result.usage.prompt_tokens + result.usage.completion_tokens;
+        let attemptedFiles: ArtifactFile[] | undefined;
         try {
-          const files = parseGenerationResponse(result.message.content);
+          const files =
+            repairBase && repairPaths
+              ? parseRepairResponse(
+                  result.message.content,
+                  repairBase,
+                  repairPaths,
+                )
+              : parseGenerationResponse(result.message.content);
+          attemptedFiles = files;
           try {
             await progress("VALIDATING");
           } catch {
@@ -146,11 +269,54 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
             },
           };
         } catch (error) {
-          // No attempt/token quota: continue meaningful repairs. An identical
-          // rejected artifact is not a correction and must not loop indefinitely.
+          // Compare the actual, server-normalized repair corpus rather than raw
+          // JSON. Comments, formatting and materialized dependencies are not progress.
+          const rejectedFiles =
+            error instanceof GenerationError
+              ? (error.repairFiles ?? attemptedFiles ?? repairBase)
+              : attemptedFiles;
+          const envelopeFailure =
+            error instanceof GenerationError &&
+            [
+              "INVALID_GENERATION_JSON",
+              "INVALID_GENERATION_FILES",
+              "INVALID_FILES",
+            ].includes(error.code);
+          const focusedPaths =
+            envelopeFailure && repairPaths
+              ? [...repairPaths]
+              : error instanceof GenerationError && rejectedFiles
+                ? validationRepairPaths(error.repairHint, rejectedFiles)
+                : [];
+          const snapshot = rejectedFiles
+            ? await repairSnapshot(rejectedFiles, signal)
+            : undefined;
+          const diagnostic =
+            error instanceof GenerationError
+              ? [
+                  ...new Set(
+                    (error.repairHint ?? "")
+                      .replace(/linha \d+/g, "linha")
+                      .split("\n"),
+                  ),
+                ]
+                  .sort()
+                  .join("\n")
+              : "runtime";
           const fingerprint = createHash("sha256")
-            .update(result.message.content ?? "")
+            .update(
+              snapshot && !envelopeFailure
+                ? JSON.stringify(
+                    snapshot.canonical.filter(
+                      (file) =>
+                        !focusedPaths.length ||
+                        focusedPaths.includes(file.path),
+                    ),
+                  )
+                : (result.message.content ?? ""),
+            )
             .update(error instanceof GenerationError ? error.code : "runtime")
+            .update(diagnostic)
             .digest("hex");
           const repeated = rejectedOutputs.has(fingerprint);
           rejectedOutputs.add(fingerprint);
@@ -197,20 +363,66 @@ Corrija erros retornados enviando o conjunto COMPLETO novamente; não relaxe a a
             throw new GenerationError("VALIDATION_RUNTIME_FAILED");
           const code = error.code.split(":")[0]!;
           if (!retryable) throw new GenerationError(code);
-          // Replace the previous output instead of growing conversation without bound.
+          repairBase = focusedPaths.length ? rejectedFiles : undefined;
+          repairPaths = focusedPaths.length ? new Set(focusedPaths) : undefined;
+          const repairFiles = rejectedFiles?.filter(
+            (file) => !repairPaths || repairPaths.has(file.path),
+          );
+          const selectedTypes = new Set<string>();
+          for (const file of repairFiles ?? [])
+            for (const resource of input.architecture.resources)
+              if (file.content.includes(resource.type))
+                selectedTypes.add(resource.type);
+          const repairSchemas = !focusedPaths.length
+            ? schemas
+            : Object.fromEntries(
+                Object.entries(schemas).filter(([type]) =>
+                  selectedTypes.has(type),
+                ),
+              );
+          const repairContext = {
+            architecture: input.architecture,
+            providerSchemas: repairSchemas,
+            mode: repairPaths ? "replace_requested_files" : "complete_files",
+            requestedPaths: focusedPaths,
+            sourceFileIndices: rejectedFiles?.flatMap((file, fileIndex) =>
+              !repairPaths || repairPaths.has(file.path)
+                ? [{ fileIndex, path: file.path }]
+                : [],
+            ),
+            preservedDeclarations: snapshot?.declarations.filter(
+              (declaration) =>
+                !repairPaths || !repairPaths.has(declaration.path),
+            ),
+          };
+          logEvent("info", "terraform.repair_prepared", {
+            attempt,
+            focused: Boolean(repairPaths),
+            repairFileCount: repairFiles?.length ?? 0,
+            preservedFileCount:
+              (rejectedFiles?.length ?? 0) - (repairFiles?.length ?? 0),
+            schemaTypeCount: Object.keys(repairSchemas).length,
+            contextBytes: Buffer.byteLength(JSON.stringify(repairContext)),
+          });
+          // Repairs do not need repository excerpts, inspection prose or the
+          // initial generation context. Retain only relevant schemas and symbols.
           messages.splice(
-            2,
+            1,
             messages.length,
+            { role: "user", content: JSON.stringify(repairContext) },
             {
               role: "assistant",
-              content:
-                code === "VALIDATION_FAILED" && error.repairFiles
-                  ? JSON.stringify({ files: error.repairFiles })
-                  : result.message.content,
+              content: repairFiles
+                ? JSON.stringify({ files: repairFiles })
+                : result.message.content,
             },
             {
               role: "user",
-              content: `Corrija: ${error.code}. ${error.repairHint ?? ""} Preserve o escopo aprovado e retorne todos os arquivos.`,
+              content: `Corrija: ${error.code}. ${error.repairHint ?? ""} Preserve o escopo aprovado. ${
+                repairPaths
+                  ? `Nos diagnósticos, files[N] usa o índice do corpus original, mapeado para path em sourceFileIndices, não a posição na lista reduzida. Retorne somente os arquivos completos dos paths solicitados: ${focusedPaths.join(", ")}. O servidor mescla o reparo e preserva os outros arquivos e suas declarações. Se faltar uma variável/local, adicione a declaração num desses arquivos, sem duplicar os símbolos preservados.`
+                  : "Retorne todos os arquivos."
+              }`,
             },
           );
         }

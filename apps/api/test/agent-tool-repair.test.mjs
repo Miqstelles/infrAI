@@ -62,7 +62,11 @@ function fixture(t, responses, overrides = {}, readerOverrides = {}) {
     catalog: t.mock.fn(async () => []),
     ...readerOverrides,
   };
-  const tools = new AgentTools({ readContext: (work) => work(reader) }, {}, {});
+  const tools = new AgentTools(
+    { readContext: (work) => work(reader) },
+    { assertOwned: (ownerId, projectId) => reader.project(ownerId, projectId) },
+    {},
+  );
   const mockExecute = t.mock.method(tools, "execute");
   const snapshots = [];
   const mockProvider = {

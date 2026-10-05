@@ -218,6 +218,11 @@ export class ProjectsRepository {
       select: { id: true },
     });
   }
+  async assertOwned(ownerId: string, projectId: string) {
+    const project = await this.findOwned(ownerId, projectId);
+    if (!project) throw new NotFoundException("Projeto não encontrado.");
+    return project;
+  }
   createDemandProfile(
     data: Prisma.DemandProfileUncheckedCreateInput,
     client: Prisma.TransactionClient = this.db,

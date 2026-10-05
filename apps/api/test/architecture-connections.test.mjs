@@ -515,11 +515,13 @@ test("should preserve connections when the agent proposes unpriced architecture 
     project: t.mock.fn(async () => ({ id: "project" })),
     prices: t.mock.fn(),
   };
-  const target = new AgentTools(
-    { readContext: (work) => work(mockReader) },
-    {},
-    {},
-  );
+  const mockProjects = {
+    assertOwned: t.mock.fn(async () => ({ id: "project" })),
+  };
+  const mockRepository = {
+    readContext: t.mock.fn((work) => work(mockReader)),
+  };
+  const target = new AgentTools(mockRepository, mockProjects, {});
 
   // Act
   const actual = await target.execute(
@@ -536,11 +538,13 @@ test("should preserve connections when the agent proposes unpriced architecture 
     quote: null,
     requiresConfirmation: true,
   });
-  assert.equal(mockReader.project.mock.callCount(), 1);
-  assert.deepEqual(mockReader.project.mock.calls[0].arguments, [
+  assert.equal(mockProjects.assertOwned.mock.callCount(), 1);
+  assert.deepEqual(mockProjects.assertOwned.mock.calls[0].arguments, [
     "owner",
     "project",
   ]);
+  assert.equal(mockRepository.readContext.mock.callCount(), 0);
+  assert.equal(mockReader.project.mock.callCount(), 0);
   assert.equal(mockReader.prices.mock.callCount(), 0);
 });
 
