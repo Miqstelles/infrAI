@@ -48,6 +48,7 @@ real. Ele não faz parte do build do frontend nem da API.
 
 ## Modelagem e arquitetura
 
+- [Arquitetura atual com ícones de infraestrutura — draw.io editável](diagramas/README.md)
 - [Modelagem, arquitetura, integração e testes](modelagem/modelagem-e-arquitetura.md)
 - [Prisma: configuração, migrations e regras de integridade](modelagem/prisma.md)
 - [Repositories: organização da camada de persistência](modelagem/repositories.md)

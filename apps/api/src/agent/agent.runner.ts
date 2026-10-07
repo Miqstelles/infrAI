@@ -10,6 +10,10 @@ import {
 import { GlmProvider, LlmError, type LlmMessage } from "./glm.provider.js";
 import { errorFields, logEvent } from "../observability/logging.js";
 import { ToolInputError, type ToolInputIssue } from "./tool-validation.js";
+import {
+  normalizeProposalInput,
+  modelIssueField,
+} from "./proposal-input-normalization.js";
 
 export type Trace = {
   sequence: number;
@@ -54,6 +58,8 @@ export class AgentRunner {
     };
     const seen = new Map<string, string>();
     let validationFailures = 0;
+    let connectionRepair:
+      { tool: string; input: Record<string, unknown> } | undefined;
     const pendingValidation = new Map<string, ToolInputIssue[]>();
     const pendingIssues = () =>
       [...pendingValidation.values()].flat().slice(0, 12);
@@ -66,10 +72,46 @@ export class AgentRunner {
     try {
       while (true) {
         signal.throwIfAborted();
-        const availableTools = finalize ? [] : toolDefinitions;
+        const availableTools = finalize
+          ? []
+          : connectionRepair
+            ? toolDefinitions
+                .filter(
+                  (definition) =>
+                    definition.function.name === connectionRepair!.tool,
+                )
+                .map((definition) => ({
+                  ...definition,
+                  function: {
+                    ...definition.function,
+                    description:
+                      "Corrigir apenas connections da proposta rejeitada. Os demais campos já estão retidos no servidor; a proposta completa ainda será validada e precisa de confirmação humana.",
+                    parameters: {
+                      ...definition.function.parameters,
+                      type: "object" as const,
+                      properties: {
+                        connections:
+                          definition.function.parameters.properties!
+                            .connections!,
+                      },
+                      required: ["connections"],
+                      additionalProperties: false,
+                    },
+                  },
+                }))
+            : toolDefinitions;
         const requestMessages = finalize
           ? [...messages, finalInstruction]
-          : messages;
+          : connectionRepair
+            ? [
+                ...messages,
+                {
+                  role: "system" as const,
+                  content:
+                    "Reparo focado: envie somente {connections:[...]} na mesma ferramenta de proposta. Cada conexão usa from/target/kind/label. O servidor preservou os demais campos e revalidará o objeto completo; não há proposta aceita nem confirmação.",
+                },
+              ]
+            : messages;
         const response = await this.provider.complete(
           requestMessages,
           signal,
@@ -109,6 +151,46 @@ export class AgentRunner {
             args = JSON.parse(call.function.arguments);
           } catch {
             argumentError = ToolInputError.invalidJson();
+          }
+          if (
+            !argumentError &&
+            connectionRepair?.tool === call.function.name &&
+            args &&
+            typeof args === "object" &&
+            !Array.isArray(args) &&
+            Object.keys(args).length === 1 &&
+            Object.hasOwn(args, "connections")
+          ) {
+            args = {
+              ...connectionRepair.input,
+              connections: (args as { connections: unknown }).connections,
+            };
+          }
+          if (!argumentError) {
+            const normalized = normalizeProposalInput(call.function.name, args);
+            args = normalized.input;
+            const {
+              providerCase,
+              pricingCase,
+              dependencyAddresses,
+              singletonEndpoints,
+              duplicateConnections,
+            } = normalized.corrections;
+            if (
+              providerCase ||
+              pricingCase ||
+              dependencyAddresses ||
+              singletonEndpoints ||
+              duplicateConnections
+            )
+              logEvent("info", "agent.tool_input_normalized", {
+                tool: call.function.name,
+                providerCase,
+                pricingCase,
+                dependencyAddresses,
+                singletonEndpoints,
+                duplicateConnections,
+              });
           }
           const signature = `${call.function.name}:${JSON.stringify(canonical(args))}`;
           const cached = seen.get(signature);
@@ -153,14 +235,43 @@ export class AgentRunner {
             });
             if (error instanceof ToolInputError && tool !== "unknown_tool") {
               validationFailures++;
-              pendingValidation.set(tool, error.issues);
+              if (
+                ["propor_plano", "propor_arquitetura_sem_custo"].includes(
+                  tool,
+                ) &&
+                args &&
+                typeof args === "object" &&
+                !Array.isArray(args) &&
+                error.issues.length &&
+                error.issues.every(
+                  (issue) =>
+                    issue.field === "connections" ||
+                    issue.field.startsWith("connections."),
+                )
+              ) {
+                connectionRepair = {
+                  tool,
+                  input: args as Record<string, unknown>,
+                };
+              } else if (connectionRepair?.tool === tool)
+                connectionRepair = undefined;
+              const issues = error.issues.map((issue) => ({
+                ...issue,
+                field: modelIssueField(tool, issue.field),
+              }));
+              pendingValidation.set(tool, issues);
               const retryable = true;
               const feedback = {
                 error: error.code,
                 retryable,
-                issues: error.issues,
+                issues,
+                ...(connectionRepair?.tool === tool
+                  ? { repairFields: ["connections"] }
+                  : {}),
                 message:
-                  "A ferramenta não aceitou a entrada. Corrija os campos indicados e reenvie o objeto completo; não há proposta validada nem confirmação.",
+                  connectionRepair?.tool === tool
+                    ? "Corrija e envie apenas connections. O servidor manteve os outros campos, revalidará toda a proposta e ainda exige confirmação do usuário."
+                    : "A ferramenta não aceitou a entrada. Corrija os campos indicados e reenvie o objeto completo; não há proposta validada nem confirmação.",
               };
               result.calls.push({
                 sequence: result.calls.length + 1,
@@ -169,7 +280,7 @@ export class AgentRunner {
                 result: feedback,
                 durationMs: Date.now() - started,
               });
-              for (const issue of error.issues)
+              for (const issue of issues)
                 logEvent("warn", "agent.tool_input_invalid", {
                   tool,
                   code: error.code,
@@ -206,6 +317,7 @@ export class AgentRunner {
             durationMs: Date.now() - started,
           });
           pendingValidation.delete(tool);
+          if (connectionRepair?.tool === tool) connectionRepair = undefined;
           result.calls.push({
             sequence: result.calls.length + 1,
             name: call.function.name,

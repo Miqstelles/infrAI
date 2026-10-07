@@ -37,6 +37,9 @@ const textFields = new Set([
 const numberFields = new Set([
   "durationMs",
   "queueWaitMs",
+  "singletonEndpoints",
+  "duplicateConnections",
+  "dependencyAddresses",
   "concurrency",
   "queues",
   "status",
@@ -64,6 +67,8 @@ const numberFields = new Set([
 ]);
 const boolFields = new Set([
   "retryable",
+  "providerCase",
+  "pricingCase",
   "cacheHit",
   "repeatedOutput",
   "enabled",

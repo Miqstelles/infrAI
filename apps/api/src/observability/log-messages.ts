@@ -268,6 +268,8 @@ export function humanLogMessage(
       return `Consultor concluiu ${tool}${duration(fields)}.`;
     case "agent.tool_failed":
       return `Consultor falhou na ${tool}${duration(fields)}: ${reason(fields)}.`;
+    case "agent.tool_input_normalized":
+      return "Representações equivalentes da proposta ajustadas localmente; a validação completa e a confirmação do usuário permanecem obrigatórias.";
     case "agent.tool_input_invalid":
       return `Entrada da ${tool} rejeitada${position(fields)}${attemptText}: ${lookup(reasons, fields, "validationRule", "entrada fora das regras da ferramenta")}.${retry(fields)}`;
     case "terraform.stage":

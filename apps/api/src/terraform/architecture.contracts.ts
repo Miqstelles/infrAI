@@ -107,11 +107,17 @@ export const architectureConnectionsSchema = z
         .string()
         .regex(
           /^(?:users|aws_[a-z0-9_]{1,100}\.[a-z][a-z0-9_]{0,63}(?:\[(?:0|[1-9][0-9]*)\])?)$/,
+        )
+        .describe(
+          'Origem: UMA string JSON "users" ou "aws_tipo.nome[indice]". Nunca objeto, array ou null.',
         ),
       to: z
         .string()
         .regex(
           /^(?:users|aws_[a-z0-9_]{1,100}\.[a-z][a-z0-9_]{0,63}(?:\[(?:0|[1-9][0-9]*)\])?)$/,
+        )
+        .describe(
+          'Destino: UMA string JSON, ex. "aws_s3_bucket.site". Nunca objeto, array ou null; um fluxo por destino.',
         ),
       kind: z.enum([
         "request",
@@ -121,10 +127,32 @@ export const architectureConnectionsSchema = z
         "security",
         "observability",
       ]),
-      label: z.string().trim().min(1).max(100),
+      label: z
+        .string()
+        .trim()
+        .min(1)
+        .max(100)
+        .describe(
+          "Descrição objetiva. Não duplique endpoints/kind para mudar a label.",
+        ),
     }),
   )
-  .max(200);
+  .max(200)
+  .describe(
+    "Fluxos runtime, separados de dependsOn. Endpoints STRING; um par/kind por fluxo. Use [] se desconhecidos.",
+  )
+  .meta({
+    examples: [
+      [
+        {
+          from: "users",
+          to: "aws_cloudfront_distribution.web",
+          kind: "request",
+          label: "Acesso HTTPS",
+        },
+      ],
+    ],
+  });
 
 export type ArchitectureConnection = z.infer<
   typeof architectureConnectionsSchema
