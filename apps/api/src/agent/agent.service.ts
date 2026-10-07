@@ -117,11 +117,17 @@ export class AgentService {
             this.config.model,
             Date.now() - started,
           );
+          const proposalAttempts = result.calls.filter((call) =>
+            ["propor_plano", "propor_arquitetura_sem_custo"].includes(call.name),
+          ).length;
           logEvent(
             result.stopReason === "final_answer" ? "info" : "warn",
             "agent.turn_completed",
             {
               code: result.stopReason,
+              proposalAttempts,
+              proposalAccepted: !!result.draft,
+              firstAttemptSuccess: !!result.draft && proposalAttempts === 1,
               inputTokens: result.inputTokens,
               outputTokens: result.outputTokens,
               durationMs: Date.now() - started,

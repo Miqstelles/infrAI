@@ -21,9 +21,20 @@ export function normalizeProposalInput(tool: string, input: unknown) {
     singletonEndpoints: 0,
     duplicateConnections: 0,
     dependencyAddresses: 0,
+    numericBudget: false,
   };
   if (!proposalTools.has(tool) || !record(input)) return { input, corrections };
   const normalized = { ...input };
+  // Prisma Decimal values in project context serialize as decimal strings.
+  // Convert only an unambiguous number representation, never guess a budget.
+  if (
+    typeof normalized.monthlyBudget === "string" &&
+    /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(normalized.monthlyBudget.trim()) &&
+    Number.isFinite(Number(normalized.monthlyBudget))
+  ) {
+    normalized.monthlyBudget = Number(normalized.monthlyBudget);
+    corrections.numericBudget = true;
+  }
   // Fixed by the selected AWS/no-quote tool, not inferred architecture decisions.
   if (tool === "propor_arquitetura_sem_custo") {
     if (!Object.hasOwn(normalized, "provider")) normalized.provider = "aws";
@@ -54,6 +65,10 @@ export function normalizeProposalInput(tool: string, input: unknown) {
     );
     const declared = new Map(resources.map((r) => [`${r.type}.${r.name}`, r]));
     normalized.resources = normalized.resources.map((value: unknown) => {
+      // New model input omits creation dependencies. Never erase explicit
+      // edges in old/full payloads: their graph still must pass validation.
+      if (record(value) && !Object.hasOwn(value, "dependsOn"))
+        return { ...value, dependsOn: [] };
       if (
         !record(value) ||
         !Array.isArray(value.dependsOn) ||

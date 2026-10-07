@@ -58,8 +58,8 @@ export class AgentRunner {
     };
     const seen = new Map<string, string>();
     let validationFailures = 0;
-    let connectionRepair:
-      { tool: string; input: Record<string, unknown> } | undefined;
+    let proposalRepair:
+      { tool: string; input: Record<string, unknown>; fields: string[] } | undefined;
     const pendingValidation = new Map<string, ToolInputIssue[]>();
     const pendingIssues = () =>
       [...pendingValidation.values()].flat().slice(0, 12);
@@ -74,27 +74,25 @@ export class AgentRunner {
         signal.throwIfAborted();
         const availableTools = finalize
           ? []
-          : connectionRepair
+          : proposalRepair
             ? toolDefinitions
                 .filter(
                   (definition) =>
-                    definition.function.name === connectionRepair!.tool,
+                    definition.function.name === proposalRepair!.tool,
                 )
                 .map((definition) => ({
                   ...definition,
                   function: {
                     ...definition.function,
                     description:
-                      "Corrigir apenas connections da proposta rejeitada. Os demais campos já estão retidos no servidor; a proposta completa ainda será validada e precisa de confirmação humana.",
+                      `Corrigir apenas ${proposalRepair!.fields.join(", ")} da proposta rejeitada. Os demais campos estão retidos; a proposta completa ainda será validada e precisa de confirmação humana.`,
                     parameters: {
                       ...definition.function.parameters,
                       type: "object" as const,
-                      properties: {
-                        connections:
-                          definition.function.parameters.properties!
-                            .connections!,
-                      },
-                      required: ["connections"],
+                      properties: Object.fromEntries(proposalRepair!.fields.map((field) => [
+                        field, definition.function.parameters.properties![field]!,
+                      ])),
+                      required: proposalRepair!.fields,
                       additionalProperties: false,
                     },
                   },
@@ -102,13 +100,13 @@ export class AgentRunner {
             : toolDefinitions;
         const requestMessages = finalize
           ? [...messages, finalInstruction]
-          : connectionRepair
+          : proposalRepair
             ? [
                 ...messages,
                 {
                   role: "system" as const,
                   content:
-                    "Reparo focado: envie somente {connections:[...]} na mesma ferramenta de proposta. Cada conexão usa from/target/kind/label. O servidor preservou os demais campos e revalidará o objeto completo; não há proposta aceita nem confirmação.",
+                    `Reparo focado: envie somente os campos ${proposalRepair.fields.join(", ")} na mesma ferramenta. Para resources, use type/name/quantity/purpose, sem dependsOn. Para connections, use from/target/kind/label. O servidor preservou os demais campos e revalidará tudo; não há proposta aceita nem confirmação.`,
                 },
               ]
             : messages;
@@ -154,16 +152,16 @@ export class AgentRunner {
           }
           if (
             !argumentError &&
-            connectionRepair?.tool === call.function.name &&
+            proposalRepair?.tool === call.function.name &&
             args &&
             typeof args === "object" &&
             !Array.isArray(args) &&
-            Object.keys(args).length === 1 &&
-            Object.hasOwn(args, "connections")
+            Object.keys(args).length > 0 &&
+            Object.keys(args).every((field) => proposalRepair!.fields.includes(field))
           ) {
             args = {
-              ...connectionRepair.input,
-              connections: (args as { connections: unknown }).connections,
+              ...proposalRepair.input,
+              ...args,
             };
           }
           if (!argumentError) {
@@ -172,6 +170,7 @@ export class AgentRunner {
             const {
               providerCase,
               pricingCase,
+              numericBudget,
               dependencyAddresses,
               singletonEndpoints,
               duplicateConnections,
@@ -179,6 +178,7 @@ export class AgentRunner {
             if (
               providerCase ||
               pricingCase ||
+              numericBudget ||
               dependencyAddresses ||
               singletonEndpoints ||
               duplicateConnections
@@ -187,6 +187,7 @@ export class AgentRunner {
                 tool: call.function.name,
                 providerCase,
                 pricingCase,
+                numericBudget,
                 dependencyAddresses,
                 singletonEndpoints,
                 duplicateConnections,
@@ -243,18 +244,19 @@ export class AgentRunner {
                 typeof args === "object" &&
                 !Array.isArray(args) &&
                 error.issues.length &&
-                error.issues.every(
-                  (issue) =>
-                    issue.field === "connections" ||
-                    issue.field.startsWith("connections."),
-                )
+                error.issues.every((issue) => {
+                  const root = issue.field.split(".")[0]!;
+                  const definition = toolDefinitions.find((item) => item.function.name === tool)!;
+                  return Object.hasOwn(definition.function.parameters.properties!, root);
+                })
               ) {
-                connectionRepair = {
+                proposalRepair = {
                   tool,
                   input: args as Record<string, unknown>,
+                  fields: [...new Set(error.issues.map((issue) => issue.field.split(".")[0]!))],
                 };
-              } else if (connectionRepair?.tool === tool)
-                connectionRepair = undefined;
+              } else if (proposalRepair?.tool === tool)
+                proposalRepair = undefined;
               const issues = error.issues.map((issue) => ({
                 ...issue,
                 field: modelIssueField(tool, issue.field),
@@ -265,12 +267,12 @@ export class AgentRunner {
                 error: error.code,
                 retryable,
                 issues,
-                ...(connectionRepair?.tool === tool
-                  ? { repairFields: ["connections"] }
+                ...(proposalRepair?.tool === tool
+                  ? { repairFields: proposalRepair.fields }
                   : {}),
                 message:
-                  connectionRepair?.tool === tool
-                    ? "Corrija e envie apenas connections. O servidor manteve os outros campos, revalidará toda a proposta e ainda exige confirmação do usuário."
+                  proposalRepair?.tool === tool
+                    ? `Corrija e envie apenas ${proposalRepair.fields.join(", ")}. O servidor manteve os outros campos, revalidará toda a proposta e ainda exige confirmação do usuário.`
                     : "A ferramenta não aceitou a entrada. Corrija os campos indicados e reenvie o objeto completo; não há proposta validada nem confirmação.",
               };
               result.calls.push({
@@ -317,7 +319,7 @@ export class AgentRunner {
             durationMs: Date.now() - started,
           });
           pendingValidation.delete(tool);
-          if (connectionRepair?.tool === tool) connectionRepair = undefined;
+          if (proposalRepair?.tool === tool) proposalRepair = undefined;
           result.calls.push({
             sequence: result.calls.length + 1,
             name: call.function.name,
