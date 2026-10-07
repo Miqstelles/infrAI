@@ -1,4 +1,6 @@
-import { Injectable, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
+import { UnrecoverableError } from "bullmq";
+import { type JobAttempt, retryableGeneration } from "../jobs/job-contracts.js";
+import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { z } from "zod";
 import { TerraformRepository } from "./terraform.repository.js";
@@ -28,9 +30,7 @@ export const generationInputSchema = z.object({
 });
 
 @Injectable()
-export class TerraformWorker implements OnModuleInit, OnModuleDestroy {
-  private timer?: ReturnType<typeof setTimeout>;
-  private active?: Promise<void>;
+export class TerraformWorker {
   private readonly stopping = new AbortController();
   constructor(
     private readonly repository: TerraformRepository,
@@ -40,36 +40,8 @@ export class TerraformWorker implements OnModuleInit, OnModuleDestroy {
     private readonly config: ConfigService,
     private readonly agentConfig: AgentConfig,
   ) {}
-  onModuleInit() {
-    logEvent("info", "worker.configured", {
-      worker: "terraform",
-      enabled:
-        this.config.get("TERRAFORM_WORKER_ENABLED") !== "false" &&
-        this.agentConfig.enabled,
-    });
-    if (
-      this.config.get("TERRAFORM_WORKER_ENABLED") === "false" ||
-      !this.agentConfig.enabled
-    )
-      return;
-    this.schedule(0);
-  }
-  private schedule(delay: number) {
-    if (this.stopping.signal.aborted) return;
-    this.timer = setTimeout(() => {
-      this.active = this.tick()
-        .catch((error) =>
-          logEvent("error", "worker.poll_failed", {
-            worker: "terraform",
-            ...errorFields(error),
-          }),
-        )
-        .finally(() => this.schedule(5000));
-    }, delay);
-    this.timer.unref();
-  }
-  async tick() {
-    const job = await this.repository.claimGeneration();
+  async process(id: string, attempt: JobAttempt) {
+    const job = await this.repository.claimGeneration(id, attempt.queueJobId);
     if (!job) return;
     return withLogContext({ worker: "terraform", jobId: job.id }, async () => {
       const started = performance.now();
@@ -153,22 +125,24 @@ export class TerraformWorker implements OnModuleInit, OnModuleDestroy {
           generationSignal.reason instanceof DOMException &&
           generationSignal.reason.name === "TimeoutError"
             ? "GENERATION_EXPIRED"
-            : error instanceof GenerationError || error instanceof LlmError
-              ? error.code.split(":")[0]!
-              : "GENERATION_INTERRUPTED";
+            : error instanceof z.ZodError
+              ? "INVALID_GENERATION_INPUT"
+              : error instanceof GenerationError || error instanceof LlmError
+                ? error.code.split(":")[0]!
+                : "GENERATION_INTERRUPTED";
         logEvent("error", "job.failed", {
           ...errorFields(error),
           code,
           durationMs: Math.round(performance.now() - started),
         });
-        await this.repository.failGeneration(job.id, job.leaseId!, code);
+        const retry = !attempt.lastAttempt && retryableGeneration(code);
+        await this.repository.failGeneration(job.id, job.leaseId!, code, retry);
+        if (retry) throw new Error(code);
+        throw new UnrecoverableError(code);
       }
     });
   }
-  async onModuleDestroy() {
-    logEvent("info", "worker.stopping", { worker: "terraform" });
+  stop() {
     this.stopping.abort();
-    clearTimeout(this.timer);
-    await this.active;
   }
 }

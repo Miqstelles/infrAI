@@ -216,6 +216,18 @@ async function fixture(unpriced = false, dynamic = false) {
   };
 }
 
+async function claimGeneration(f) {
+  const delivery = await r.terraform.latest(f.ownerId, f.projectId);
+  return r.terraform.claimGeneration(delivery.id, delivery.queueJobId);
+}
+async function processGeneration(target, f) {
+  const delivery = await r.terraform.latest(f.ownerId, f.projectId);
+  return target.process(delivery.id, {
+    queueJobId: delivery.queueJobId,
+    lastAttempt: true,
+  });
+}
+
 test("should queue one durable dynamic generation for concurrent clicks", async () => {
   // GIVEN: A confirmed resource graph and a pinned snapshot in real PostgreSQL.
   const f = await fixture(true, true);
@@ -236,7 +248,7 @@ test("should queue one durable dynamic generation for concurrent clicks", async 
     f.target.publish(f.ownerId, f.projectId, results[0].id, ""),
     { status: 409 },
   );
-  const job = await r.terraform.claimGeneration();
+  const job = await claimGeneration(f);
   assert.equal(job.id, results[0].id);
   await r.terraform.failGeneration(job.id, job.leaseId, "TEST_FINISHED");
 });
@@ -281,7 +293,7 @@ test("should finish a queued job through the worker without opening a PR", async
     { enabled: true },
   );
   // WHEN: One worker claims and processes the job.
-  await target.tick();
+  await processGeneration(target, f);
   // THEN: Exact reviewed files are persisted, no PR yet, and retry reuses the same artifact.
   const actual = await f.target.get(f.ownerId, f.projectId, queued.id);
   assert.equal(actual.generationStatus, "CONCLUIDA");
@@ -302,13 +314,13 @@ test("should fence a stale worker after its lease is reclaimed", async () => {
     f.projectId,
     f.recommendationId,
   );
-  const first = await r.terraform.claimGeneration();
+  const first = await claimGeneration(f);
   await r.terraform.updateGenerationForMaintenance({
     where: { id: queued.id },
     data: { lockedUntil: new Date(Date.now() - 1000) },
   });
   // WHEN: A new worker reclaims it.
-  const second = await r.terraform.claimGeneration();
+  const second = await claimGeneration(f);
   // THEN: Only the second lease can make progress; the first cannot mark it failed.
   assert.equal(second.id, first.id);
   assert.notEqual(second.leaseId, first.leaseId);
@@ -345,7 +357,7 @@ test("should persist a provider failure without exposing unfinished artifacts", 
     { enabled: true },
   );
   // WHEN: Processing fails.
-  await target.tick();
+  await assert.rejects(processGeneration(target, f));
   // THEN: The user sees a terminal reason, no files and no publication.
   const actual = await f.target.get(f.ownerId, f.projectId, queued.id);
   assert.equal(actual.generationStatus, "FALHOU");
@@ -365,7 +377,7 @@ test("should allow dynamic generations beyond the former daily quota", async () 
       f.recommendationId,
     );
     ids.add(queued.id);
-    const job = await r.terraform.claimGeneration();
+    const job = await claimGeneration(f);
     await r.terraform.failGeneration(job.id, job.leaseId, "TEST_FINISHED");
   }
   // WHEN: A sixth job is requested after five failures.
@@ -378,7 +390,7 @@ test("should allow dynamic generations beyond the former daily quota", async () 
   assert.equal(ids.size, 5);
   assert.equal(ids.has(next.id), false);
   assert.equal(next.generationStatus, "PENDENTE");
-  const job = await r.terraform.claimGeneration();
+  const job = await claimGeneration(f);
   await r.terraform.failGeneration(job.id, job.leaseId, "TEST_FINISHED");
   assert.equal(f.published(), 0);
 });

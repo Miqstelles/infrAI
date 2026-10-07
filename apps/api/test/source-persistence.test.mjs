@@ -106,6 +106,10 @@ async function fixture() {
     r.source,
   );
   const result = {
+    claim: async () => {
+      const delivery = await r.source.ownedJob(ownerId, project.id);
+      return r.source.claim(delivery.id, delivery.queueJobId);
+    },
     ownerId,
     project,
     source,
@@ -119,12 +123,12 @@ async function fixture() {
 }
 async function complete(f) {
   await f.source.inspect(f.ownerId, f.project.id);
-  const job = await r.source.claim();
+  const job = await f.claim();
   await f.source.process(job, new AbortController().signal);
   return job;
 }
 
-test("should deduplicate simultaneous submissions and permit only one worker", async () => {
+test("should deduplicate simultaneous submissions into one durable Redis handoff", async () => {
   // GIVEN
   const f = await fixture();
   // WHEN
@@ -132,17 +136,18 @@ test("should deduplicate simultaneous submissions and permit only one worker", a
     f.source.inspect(f.ownerId, f.project.id),
     f.source.inspect(f.ownerId, f.project.id),
   ]);
-  const claims = await Promise.all([r.source.claim(), r.source.claim()]);
   // THEN
   assert.equal(jobs[0].id, jobs[1].id);
-  assert.equal(claims.filter(Boolean).length, 1);
+  const claimed = await f.claim();
+  assert.equal(claimed.id, jobs[0].id);
+  assert.match(claimed.queueJobId, /^[a-f0-9-]{36}$/);
   assert.equal(f.calls.length, 0);
 });
 test("should persist full filtered files, progress and compact evidence", async () => {
   // GIVEN
   const f = await fixture();
   await f.source.inspect(f.ownerId, f.project.id);
-  const job = await r.source.claim();
+  const job = await f.claim();
   // WHEN
   await f.source.process(job, new AbortController().signal);
   // THEN
@@ -213,7 +218,7 @@ test("should resume a lost lease without fetching persisted blobs or changing co
   // GIVEN
   const f = await fixture();
   await f.source.inspect(f.ownerId, f.project.id);
-  const first = await r.source.claim();
+  const first = await f.claim();
   await r.source.checkpoint(
     first.id,
     first.leaseId,
@@ -241,7 +246,7 @@ test("should resume a lost lease without fetching persisted blobs or changing co
     data: { lockedUntil: new Date(0) },
   });
   // WHEN
-  const resumed = await r.source.claim();
+  const resumed = await f.claim();
   await f.source.process(resumed, new AbortController().signal);
   // THEN
   assert.notEqual(resumed.leaseId, first.leaseId);
@@ -260,7 +265,7 @@ test("should prevent cancelled workers from persisting more files", async () => 
   // GIVEN
   const f = await fixture();
   await f.source.inspect(f.ownerId, f.project.id);
-  const job = await r.source.claim();
+  const job = await f.claim();
   // WHEN
   await r.source.cancel(f.ownerId, f.project.id, job.id);
   // THEN
@@ -285,17 +290,18 @@ test("should stop access to indexed code after project deletion", async () => {
     (e) => e.getStatus() === 404,
   );
 });
-test("should fail an exhausted lease instead of leaving the project stuck", async () => {
+test("should persist an exhausted delivery without leaving the project stuck", async () => {
   // GIVEN
   const f = await fixture();
   await f.source.inspect(f.ownerId, f.project.id);
-  const job = await r.source.claim();
+  const job = await f.claim();
   await r.source.seedUpdateInspection({
     where: { id: job.id },
     data: { attempts: 3, lockedUntil: new Date(0) },
   });
   // WHEN
-  const next = await r.source.claim();
+  await r.source.fail(job.id, job.leaseId, "QUEUE_RETRY_EXHAUSTED", false);
+  const next = await f.claim();
   // THEN
   assert.equal(next, null);
   assert.equal(
@@ -304,7 +310,7 @@ test("should fail an exhausted lease instead of leaving the project stuck", asyn
   );
   assert.equal(
     (await f.source.status(f.ownerId, f.project.id)).errorCode,
-    "RETRY_EXHAUSTED",
+    "QUEUE_RETRY_EXHAUSTED",
   );
 });
 
@@ -363,7 +369,7 @@ test("should persist a batch and count only new paths under concurrent duplicate
   // GIVEN
   const f = await fixture();
   await f.source.inspect(f.ownerId, f.project.id);
-  const job = await r.source.claim();
+  const job = await f.claim();
   const files = [batchFile("src/one.ts"), batchFile("src/two.ts")];
   await r.source.checkpoint(job.id, job.leaseId, sha, {}, 2);
 
@@ -393,7 +399,7 @@ test("should roll back all files and progress when one batch entry is invalid", 
   // GIVEN
   const f = await fixture();
   await f.source.inspect(f.ownerId, f.project.id);
-  const job = await r.source.claim();
+  const job = await f.claim();
   const before = await r.source.ownedJob(f.ownerId, f.project.id, job.id);
 
   // WHEN
@@ -416,12 +422,12 @@ test("should fence every file in a batch after a lease is reclaimed", async () =
   // GIVEN
   const f = await fixture();
   await f.source.inspect(f.ownerId, f.project.id);
-  const job = await r.source.claim();
+  const job = await f.claim();
   await r.source.seedUpdateInspection({
     where: { id: job.id },
     data: { lockedUntil: new Date(0) },
   });
-  const reclaimed = await r.source.claim();
+  const reclaimed = await f.claim();
 
   // WHEN
   await assert.rejects(
@@ -445,7 +451,7 @@ test("should fence the full downloaded batch after cancellation", async () => {
   // GIVEN
   const f = await fixture();
   await f.source.inspect(f.ownerId, f.project.id);
-  const job = await r.source.claim();
+  const job = await f.claim();
   await r.source.cancel(f.ownerId, f.project.id, job.id);
 
   // WHEN

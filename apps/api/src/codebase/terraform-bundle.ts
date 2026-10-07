@@ -32,7 +32,10 @@ export const generationInputSchema = z.strictObject({
   alternativeId: z.uuid(),
   plan: terraformPlanSchema,
   planHash: z.string().regex(/^[a-f0-9]{64}$/),
-  scaffoldHash: z.string().regex(/^[a-f0-9]{64}$/),
+  scaffoldHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .nullable(),
   summary: z.string().max(2000),
   assumptions: z.unknown(),
   deliveryMode: z.enum(["INITIAL", "TERRAFORM_PR"]),

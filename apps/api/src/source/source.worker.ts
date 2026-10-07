@@ -1,4 +1,6 @@
-import { Injectable, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
+import { UnrecoverableError } from "bullmq";
+import { type JobAttempt, retryableGeneration } from "../jobs/job-contracts.js";
+import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { SourceRepository } from "./source.repository.js";
 import { InspectionError, SourceService } from "./source.service.js";
@@ -10,39 +12,15 @@ import {
 } from "../observability/logging.js";
 
 @Injectable()
-export class SourceWorker implements OnModuleInit, OnModuleDestroy {
-  private timer?: ReturnType<typeof setTimeout>;
-  private active?: Promise<void>;
+export class SourceWorker {
   private readonly stopping = new AbortController();
   constructor(
     private readonly repository: SourceRepository,
     private readonly source: SourceService,
     private readonly config: ConfigService,
   ) {}
-  onModuleInit() {
-    logEvent("info", "worker.configured", {
-      worker: "source",
-      enabled: this.config.get("SOURCE_WORKER_ENABLED") !== "false",
-    });
-    if (this.config.get("SOURCE_WORKER_ENABLED") === "false") return;
-    this.schedule(0);
-  }
-  private schedule(delay: number) {
-    if (this.stopping.signal.aborted) return;
-    this.timer = setTimeout(() => {
-      this.active = this.tick()
-        .catch((error) =>
-          logEvent("error", "worker.poll_failed", {
-            worker: "source",
-            ...errorFields(error),
-          }),
-        )
-        .finally(() => this.schedule(5000));
-    }, delay);
-    this.timer.unref();
-  }
-  async tick() {
-    const job = await this.repository.claim();
+  async process(id: string, attempt: JobAttempt) {
+    const job = await this.repository.claim(id, attempt.queueJobId);
     if (!job) return;
     return withLogContext(
       { worker: "source", jobId: job.id, projectId: job.projectId },
@@ -73,7 +51,7 @@ export class SourceWorker implements OnModuleInit, OnModuleDestroy {
               error instanceof GitHubRequestError &&
               [401, 404, 422].includes(error.upstreamStatus)
             ) &&
-            job.attempts < 3;
+            !attempt.lastAttempt;
           logEvent("error", "job.failed", {
             ...errorFields(error),
             code,
@@ -81,14 +59,13 @@ export class SourceWorker implements OnModuleInit, OnModuleDestroy {
             durationMs: Math.round(performance.now() - started),
           });
           await this.repository.fail(job.id, job.leaseId!, code, retry);
+          if (retry) throw new Error(code);
+          throw new UnrecoverableError(code);
         }
       },
     );
   }
-  async onModuleDestroy() {
-    logEvent("info", "worker.stopping", { worker: "source" });
+  stop() {
     this.stopping.abort();
-    clearTimeout(this.timer);
-    await this.active;
   }
 }

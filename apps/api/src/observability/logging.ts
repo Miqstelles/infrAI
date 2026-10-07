@@ -14,6 +14,8 @@ const textFields = new Set([
   "parentOperationId",
   "operation",
   "jobId",
+  "queueJobId",
+  "queue",
   "projectId",
   "runId",
   "worker",
@@ -34,6 +36,9 @@ const textFields = new Set([
 ]);
 const numberFields = new Set([
   "durationMs",
+  "queueWaitMs",
+  "concurrency",
+  "queues",
   "status",
   "upstreamStatus",
   "attempt",
@@ -59,6 +64,7 @@ const numberFields = new Set([
 ]);
 const boolFields = new Set([
   "retryable",
+  "cacheHit",
   "repeatedOutput",
   "enabled",
   "jsonOutput",

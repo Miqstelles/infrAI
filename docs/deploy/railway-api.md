@@ -14,6 +14,10 @@ A API é publicada como um serviço persistente construído pelo Dockerfile do m
 
 O Railway injeta `PORT` automaticamente. A API usa esse valor antes do `API_PORT` local e escuta em `0.0.0.0`.
 
+## Workers e filas
+
+A API apenas produz jobs. Publique também um serviço de workers com `node dist/worker-main.js` e Redis persistente. Siga [o guia de BullMQ](./bullmq-workers.md) para variáveis, concorrência, recuperação e ordem de migração.
+
 ## Variáveis
 
 Configure no Railway, sem versionar valores reais:
@@ -21,6 +25,9 @@ Configure no Railway, sem versionar valores reais:
 ```dotenv
 DATABASE_URL=<URL de runtime do PostgreSQL/Supabase>
 DATABASE_POOL_MAX=5
+REDIS_URL=<URL privada do Redis>
+QUEUE_PREFIX=infrai-production
+GLM_GLOBAL_CONCURRENCY=4
 WEB_APP_URL=https://<dominio-do-frontend>
 SUPABASE_URL=https://<project-ref>.supabase.co
 SUPABASE_JWT_AUDIENCE=authenticated

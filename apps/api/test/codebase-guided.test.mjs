@@ -175,10 +175,8 @@ test("should reuse the approved concrete stack without a new IA request or profi
   await target.prepare(ownerId, projectId, input);
   // Assert
   assert.deepEqual(state.saved.stack, frontendStack);
-  assert.deepEqual(mockGenerator.generate.mock.calls[0].arguments, [
-    "landing",
-    frontendStack,
-  ]);
+  assert.equal(mockGenerator.generate.mock.callCount(), 0);
+  assert.deepEqual(state.saved.files, []);
   assert.equal(mockProvider.complete.mock.callCount(), 0);
   assert.equal(mockRepository.guidedProfile.mock.callCount(), 0);
 });
@@ -279,7 +277,7 @@ test("should select the new approved stack when a different recommendation repla
   await target.prepare(ownerId, projectId, input);
   // Assert
   assert.deepEqual(state.saved.stack, frontendStack);
-  assert.equal(mockGenerator.generate.mock.callCount(), 1);
+  assert.equal(mockGenerator.generate.mock.callCount(), 0);
 });
 
 test("should preserve a published repository's stack even when the new approval suggests another stack", async (t) => {

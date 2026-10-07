@@ -1,9 +1,11 @@
+import { recordJob } from "../jobs/outbox.repository.js";
 import {
   ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { PrismaService } from "../database/prisma.service.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { scaffoldHash, type ScaffoldFile } from "./codebase.contracts.js";
@@ -81,6 +83,7 @@ export class CodebaseRepository {
           current.installationId === input.installationId &&
           current.repositoryName === input.repositoryName &&
           current.private === input.private &&
+          isDeepStrictEqual(current.stack, input.stack) &&
           previous?.deliveryMode === incoming.deliveryMode
         )
           return current;
@@ -105,11 +108,19 @@ export class CodebaseRepository {
           "A publicação já começou. Retome a entrega existente.",
         );
       const { deliveryMode, ...data } = input;
-      return tx.codebaseArtifact.upsert({
+      const queueJobId = randomUUID();
+      const saved = await tx.codebaseArtifact.upsert({
         where: { projectId },
-        create: { projectId, ...data, status: "GENERATING", stage: "QUEUED" },
+        create: {
+          projectId,
+          ...data,
+          queueJobId,
+          status: "GENERATING",
+          stage: "QUEUED",
+        },
         update: {
           ...data,
+          queueJobId,
           status: "GENERATING",
           stage: "QUEUED",
           generationAttempts: 0,
@@ -119,6 +130,8 @@ export class CodebaseRepository {
           lockedUntil: null,
         },
       });
+      await recordJob(tx, "codebase", saved.id, queueJobId);
+      return saved;
     });
   }
   async claim(ownerId: string, id: string, contentHash: string) {
@@ -183,39 +196,53 @@ export class CodebaseRepository {
     });
   }
 
-  async claimGeneration() {
+  async claimGeneration(id: string, queueJobId: string) {
     return this.db.$transaction(async (tx) => {
-      await tx.codebaseArtifact.updateMany({
+      const claimed = await tx.codebaseArtifact.updateMany({
         where: {
+          id,
+          queueJobId,
           status: "GENERATING",
-          generationAttempts: { gte: 2 },
-          lockedUntil: { lte: new Date() },
+          project: { archivedAt: null },
         },
-        data: {
-          status: "FAILED",
-          stage: "FAILED",
-          errorCode: "GENERATION_EXPIRED",
-          leaseId: null,
-          lockedUntil: null,
-        },
-      });
-      const rows = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT a.id FROM public.codebase_artifacts a JOIN public.projects p ON p.id=a.project_id
-        WHERE a.status='GENERATING' AND a.generation_attempts < 2 AND p.archived_at IS NULL
-        AND (a.locked_until IS NULL OR a.locked_until < now())
-        ORDER BY a.created_at FOR UPDATE OF a SKIP LOCKED LIMIT 1`;
-      if (!rows[0]) return null;
-      return tx.codebaseArtifact.update({
-        where: { id: rows[0].id },
         data: {
           leaseId: randomUUID(),
           lockedUntil: new Date(Date.now() + 12 * 60000),
           stage: "CONTEXT",
+          errorCode: null,
           generationAttempts: { increment: 1 },
         },
+      });
+      if (!claimed.count) return null;
+      return tx.codebaseArtifact.findUnique({
+        where: { id },
         include: { project: true, installation: true },
       });
     });
+  }
+  async storeScaffold(
+    id: string,
+    leaseId: string,
+    files: ScaffoldFile[],
+    generationInput: unknown,
+  ) {
+    const updated = await this.db.codebaseArtifact.updateMany({
+      where: {
+        id,
+        leaseId,
+        status: "GENERATING",
+        lockedUntil: { gt: new Date() },
+        project: { archivedAt: null },
+      },
+      data: {
+        files,
+        contentHash: scaffoldHash(files),
+        generationInput: generationInput as Prisma.InputJsonValue,
+        stage: "CONTEXT",
+      },
+    });
+    if (updated.count !== 1)
+      throw new ConflictException("GENERATION_LEASE_LOST");
   }
   async generationStage(id: string, leaseId: string, stage: string) {
     const updated = await this.db.codebaseArtifact.updateMany({
@@ -259,12 +286,17 @@ export class CodebaseRepository {
     if (updated.count !== 1)
       throw new ConflictException("GENERATION_LEASE_LOST");
   }
-  failGeneration(id: string, leaseId: string, errorCode: string) {
+  failGeneration(
+    id: string,
+    leaseId: string,
+    errorCode: string,
+    retry = false,
+  ) {
     return this.db.codebaseArtifact.updateMany({
       where: { id, leaseId, status: "GENERATING" },
       data: {
-        status: "FAILED",
-        stage: "FAILED",
+        status: retry ? "GENERATING" : "FAILED",
+        stage: retry ? "QUEUED" : "FAILED",
         errorCode,
         leaseId: null,
         lockedUntil: null,

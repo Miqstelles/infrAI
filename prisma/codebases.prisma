@@ -1,5 +1,6 @@
 /// Scaffold revisado e publicação recuperável; nenhum token OAuth é persistido.
 model CodebaseArtifact {
+  queueJobId          String?            @map("queue_job_id") @db.Uuid
   id                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   projectId           String             @unique @map("project_id") @db.Uuid
   installationId      String             @map("installation_id") @db.Uuid

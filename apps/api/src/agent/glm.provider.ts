@@ -1,3 +1,4 @@
+import { LlmLimiter } from "../jobs/llm-limiter.js";
 import { Injectable } from "@nestjs/common";
 import { z } from "zod";
 import { AgentConfig } from "./agent.config.js";
@@ -55,7 +56,10 @@ const responseSchema = z.object({
 
 @Injectable()
 export class GlmProvider {
-  constructor(private readonly config: AgentConfig) {}
+  constructor(
+    private readonly config: AgentConfig,
+    private readonly limiter: LlmLimiter,
+  ) {}
   async complete(
     messages: LlmMessage[],
     signal: AbortSignal,
@@ -65,6 +69,18 @@ export class GlmProvider {
       maxContent?: number;
       jsonOutput?: boolean;
     } = {},
+  ) {
+    if (this.limiter)
+      return this.limiter.run(signal, (limitedSignal) =>
+        this.request(messages, limitedSignal, availableTools, options),
+      );
+    return this.request(messages, signal, availableTools, options);
+  }
+  private async request(
+    messages: LlmMessage[],
+    signal: AbortSignal,
+    availableTools: typeof toolDefinitions,
+    options: { maxOutput?: number; maxContent?: number; jsonOutput?: boolean },
   ) {
     signal.throwIfAborted();
     const started = performance.now();

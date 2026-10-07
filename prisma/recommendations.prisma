@@ -97,6 +97,7 @@ model InfrastructurePlan {
 }
 
 model ArtifactGeneration {
+  queueJobId           String?                  @map("queue_job_id") @db.Uuid
   id                   String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   infrastructurePlanId String                   @map("infrastructure_plan_id") @db.Uuid
   sourceSnapshotId     String?                  @map("source_snapshot_id") @db.Uuid

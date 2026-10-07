@@ -1,5 +1,6 @@
 const STAGES: Record<string, string> = {
   QUEUED: "Na fila de geração",
+  SCAFFOLD: "Preparando os arquivos da aplicação",
   CONTEXT: "Preparando o contexto do commit",
   SCHEMA: "Consultando o schema do provider AWS",
   GENERATING: "A IA está escrevendo os arquivos",
@@ -12,6 +13,8 @@ export function generationStage(stage?: string | null): string {
 }
 
 const ERRORS: Record<string, string> = {
+  QUEUE_RETRY_EXHAUSTED:
+    "A entrega foi interrompida após novas tentativas. Gere novamente; se persistir, fale com o suporte.",
   PROVIDER_RATE_LIMIT:
     "O provedor de IA atingiu o limite de requisições. Aguarde um pouco e gere de novo.",
   PROVIDER_AUTH:

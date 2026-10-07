@@ -24,7 +24,11 @@
     "test:projects:db": "pnpm build && node --test test/project-deletion.test.mjs",
     "test:source": "pnpm build && node --test test/source-inspection.test.mjs",
     "test:source:db": "pnpm build && node --test test/source-persistence.test.mjs",
-    "test:agent:db": "pnpm build && node --test test/agent-persistence.test.mjs"
+    "test:agent:db": "pnpm build && node --test test/agent-persistence.test.mjs",
+    "start:worker": "node dist/worker-main.js",
+    "dev:worker": "node --env-file ../../.env --watch dist/worker-main.js",
+    "test:jobs": "pnpm build && node --test test/jobs.test.mjs",
+    "test:jobs:integration": "pnpm build && node --test test/jobs.integration.test.mjs"
   },
   "dependencies": {
     "@nestjs/common": "12.1.0",
@@ -34,11 +38,13 @@
     "@prisma/adapter-pg": "7.10.0",
     "@prisma/client": "7.10.0",
     "@tree-sitter-grammars/tree-sitter-hcl": "1.2.0",
+    "bullmq": "^6.3.11",
     "class-transformer": "0.5.1",
     "class-validator": "0.15.1",
     "cookie-parser": "1.4.7",
     "create-better-t-stack": "3.44.2",
     "helmet": "8.1.0",
+    "ioredis": "^6.0.0",
     "jose": "6.2.12",
     "pg": "8.23.0",
     "reflect-metadata": "0.2.2",

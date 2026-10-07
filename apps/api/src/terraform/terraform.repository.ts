@@ -1,3 +1,4 @@
+import { recordJob } from "../jobs/outbox.repository.js";
 import {
   ConflictException,
   Injectable,
@@ -69,8 +70,12 @@ export class TerraformRepository {
         },
       });
       if (existing) return existing;
+      const id = randomUUID();
+      const queueJobId = await recordJob(tx, "terraform", id);
       return tx.artifactGeneration.create({
         data: {
+          id,
+          queueJobId,
           infrastructurePlanId: plan.id,
           sourceSnapshotId: input.snapshotId,
           kind: "CODEBASE_WITH_TERRAFORM",
@@ -82,49 +87,29 @@ export class TerraformRepository {
       });
     });
   }
-  async claimGeneration() {
+  async claimGeneration(id: string, queueJobId: string) {
     return this.db.$transaction(async (tx) => {
-      const now = new Date();
-      await tx.artifactGeneration.updateMany({
+      const claimed = await tx.artifactGeneration.updateMany({
         where: {
+          id,
+          queueJobId,
           generatorVersion: DYNAMIC_VERSION,
           status: { in: ["PENDENTE", "PROCESSANDO"] },
-          OR: [
-            {
-              status: "PROCESSANDO",
-              lockedUntil: { lt: now },
-              attempts: { gte: 2 },
-            },
-            { createdAt: { lt: new Date(Date.now() - 86400000) } },
-          ],
         },
-        data: {
-          status: "FALHOU",
-          stage: "FAILED",
-          startedAt: now,
-          completedAt: now,
-          sanitizedError: { code: "GENERATION_EXPIRED" },
-          leaseId: null,
-          lockedUntil: null,
-        },
-      });
-      const rows = await tx.$queryRaw<
-        Array<{ id: string }>
-      >`SELECT id FROM public.artifact_generations
-        WHERE generator_version = ${DYNAMIC_VERSION} AND attempts < 2 AND
-          (status = 'PENDENTE' OR (status = 'PROCESSANDO' AND locked_until < now()))
-        ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`;
-      if (!rows[0]) return null;
-      return tx.artifactGeneration.update({
-        where: { id: rows[0].id },
         data: {
           status: "PROCESSANDO",
           stage: "CONTEXT",
-          startedAt: now,
+          startedAt: new Date(),
+          completedAt: null,
+          sanitizedError: Prisma.DbNull,
           attempts: { increment: 1 },
           leaseId: randomUUID(),
           lockedUntil: new Date(Date.now() + 12 * 60000),
         },
+      });
+      if (!claimed.count) return null;
+      return tx.artifactGeneration.findUnique({
+        where: { id },
         include: {
           sourceSnapshot: true,
           infrastructurePlan: {
@@ -215,13 +200,13 @@ export class TerraformRepository {
       });
     });
   }
-  failGeneration(id: string, leaseId: string, code: string) {
+  failGeneration(id: string, leaseId: string, code: string, retry = false) {
     return this.db.artifactGeneration.updateMany({
       where: { id, leaseId, status: "PROCESSANDO" },
       data: {
-        status: "FALHOU",
-        stage: "FAILED",
-        completedAt: new Date(),
+        status: retry ? "PENDENTE" : "FALHOU",
+        stage: retry ? "QUEUED" : "FAILED",
+        completedAt: retry ? null : new Date(),
         leaseId: null,
         lockedUntil: null,
         sanitizedError: { code },

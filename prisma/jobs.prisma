@@ -1,0 +1,12 @@
+/// Transactional handoff to Redis. No code, credentials or model prompts.
+model QueueOutbox {
+  id           String    @id @db.Uuid
+  queue        String    @db.VarChar(20)
+  entityId     String    @map("entity_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  dispatchedAt DateTime? @map("dispatched_at") @db.Timestamptz(6)
+
+  @@index([createdAt], map: "queue_outbox_pending_idx", where: raw("(dispatched_at IS NULL)"))
+  @@map("queue_outbox")
+  @@schema("public")
+}

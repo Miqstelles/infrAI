@@ -36,7 +36,10 @@
     "db:local:logs": "docker compose logs -f db",
     "typecheck": "pnpm check:repositories && pnpm db:generate && pnpm --filter @infrai/web typecheck && pnpm --filter @infrai/api typecheck",
     "typecheck:web": "pnpm db:generate && pnpm --filter @infrai/web typecheck",
-    "typecheck:api": "pnpm db:generate && pnpm --filter @infrai/api typecheck"
+    "typecheck:api": "pnpm db:generate && pnpm --filter @infrai/api typecheck",
+    "start:worker": "pnpm --filter @infrai/api start:worker",
+    "dev:worker": "pnpm --filter @infrai/api dev:worker",
+    "queue:local:up": "docker compose up -d --wait redis"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.0",

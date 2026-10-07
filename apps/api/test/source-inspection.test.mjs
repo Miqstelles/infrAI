@@ -101,7 +101,9 @@ test("should retry transient worker errors without exposing exception secrets", 
     new ConfigService({}),
   );
   // Act
-  await target.tick();
+  await assert.rejects(
+    target.process("job", { queueJobId: "queue-job", lastAttempt: false }),
+  );
   // Assert
   assert.deepEqual(mockRepository.fail.mock.calls[0].arguments, [
     "job",
@@ -124,7 +126,9 @@ test("should stop retries for a changed connection", async (t) => {
     },
     new ConfigService({}),
   );
-  await target.tick();
+  await assert.rejects(
+    target.process("job", { queueJobId: "queue-job", lastAttempt: false }),
+  );
   assert.deepEqual(mockRepository.fail.mock.calls[0].arguments, [
     "job",
     "lease",

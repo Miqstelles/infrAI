@@ -26,11 +26,55 @@ export function validateEnvironment(
   const port = Number(
     environment.PORT ?? environment.API_PORT ?? DEFAULT_API_PORT,
   );
+  for (const name of ["SOURCE", "TERRAFORM", "CODEBASE"]) {
+    const enabled = `${name}_WORKER_ENABLED`;
+    if (
+      environment[enabled] !== undefined &&
+      !["true", "false"].includes(String(environment[enabled]))
+    )
+      throw new Error(`${enabled} must be true or false`);
+    const concurrency = `${name}_WORKER_CONCURRENCY`;
+    if (
+      environment[concurrency] !== undefined &&
+      (!Number.isInteger(Number(environment[concurrency])) ||
+        Number(environment[concurrency]) < 1 ||
+        Number(environment[concurrency]) > 100)
+    )
+      throw new Error(`${concurrency} must be an integer between 1 and 100`);
+  }
   if (
-    environment.SOURCE_WORKER_ENABLED !== undefined &&
-    !["true", "false"].includes(String(environment.SOURCE_WORKER_ENABLED))
+    environment.GLM_GLOBAL_CONCURRENCY !== undefined &&
+    (!Number.isInteger(Number(environment.GLM_GLOBAL_CONCURRENCY)) ||
+      Number(environment.GLM_GLOBAL_CONCURRENCY) < 1 ||
+      Number(environment.GLM_GLOBAL_CONCURRENCY) > 100)
   )
-    throw new Error("SOURCE_WORKER_ENABLED must be true or false");
+    throw new Error(
+      "GLM_GLOBAL_CONCURRENCY must be an integer between 1 and 100",
+    );
+  if (
+    environment.QUEUE_PREFIX !== undefined &&
+    !/^[a-zA-Z0-9_-]{1,80}$/.test(String(environment.QUEUE_PREFIX))
+  )
+    throw new Error(
+      "QUEUE_PREFIX must contain only letters, digits, underscores and hyphens",
+    );
+  if (environment.NODE_ENV === "production" && !environment.REDIS_URL)
+    throw new Error("REDIS_URL is required in production");
+  if (environment.REDIS_URL) {
+    let redis: URL;
+    try {
+      redis = new URL(String(environment.REDIS_URL));
+    } catch {
+      throw new Error("REDIS_URL must be a valid redis:// or rediss:// URL");
+    }
+    if (
+      !["redis:", "rediss:"].includes(redis.protocol) ||
+      !/^\/\d*$/.test(redis.pathname || "/")
+    )
+      throw new Error(
+        "REDIS_URL must be a redis:// or rediss:// URL with a numeric database",
+      );
+  }
 
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     throw new Error("PORT or API_PORT must be an integer between 1 and 65535");

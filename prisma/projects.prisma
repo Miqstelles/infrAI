@@ -82,6 +82,7 @@ model SourceSnapshot {
 
 /// Durable queue and checkpoint for authorized, commit-pinned source indexing.
 model SourceInspection {
+  queueJobId             String?                @map("queue_job_id") @db.Uuid
   id                     String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   projectId              String                 @map("project_id") @db.Uuid
   repositoryConnectionId String                 @map("repository_connection_id") @db.Uuid

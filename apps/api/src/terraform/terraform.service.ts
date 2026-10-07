@@ -1,3 +1,4 @@
+import { JobsService } from "../jobs/jobs.service.js";
 import {
   BadRequestException,
   ConflictException,
@@ -44,6 +45,7 @@ export class TerraformService {
     private readonly validator: TerraformValidator,
     private readonly publisher: GitHubPublisher,
     private readonly agentConfig: AgentConfig,
+    private readonly jobs: JobsService,
   ) {}
   async prepare(ownerId: string, projectId: string, recommendationId: string) {
     const connection = await this.github.connectedProject(ownerId, projectId);
@@ -78,8 +80,6 @@ export class TerraformService {
     } | null;
     if (spec?.resources) {
       this.agentConfig.requireKey();
-      if (process.env.TERRAFORM_WORKER_ENABLED === "false")
-        throw new ConflictException("Worker Terraform desabilitado na API.");
       const parsed = dynamicArchitectureSchema.safeParse({
         provider: spec.provider,
         resources: spec.resources,
@@ -111,6 +111,7 @@ export class TerraformService {
         jobId: generation.id,
         projectId,
       });
+      await this.jobs?.dispatchAfterCommit(generation.queueJobId);
       return this.get(ownerId, projectId, generation.id);
     }
     if (

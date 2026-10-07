@@ -1,3 +1,4 @@
+import { recordJob } from "../jobs/outbox.repository.js";
 import {
   ConflictException,
   Injectable,
@@ -71,8 +72,12 @@ export class SourceRepository {
         where: { projectId, status: { in: ["PENDENTE", "PROCESSANDO"] } },
       });
       if (active) return active;
+      const id = randomUUID();
+      const queueJobId = await recordJob(tx, "source", id);
       return tx.sourceInspection.create({
         data: {
+          id,
+          queueJobId,
           projectId,
           repositoryConnectionId: connection.id,
           repositoryId: connection.githubRepositoryId,
@@ -83,40 +88,41 @@ export class SourceRepository {
       });
     });
   }
-  async claim() {
+  async claim(id: string, queueJobId: string) {
     return this.db.$transaction(async (tx) => {
-      const now = new Date();
       await tx.sourceInspection.updateMany({
         where: {
+          id,
+          queueJobId,
           status: { in: ["PENDENTE", "PROCESSANDO"] },
-          OR: [
-            { expiresAt: { lte: now } },
-            { attempts: { gte: 3 }, lockedUntil: { lt: now } },
-          ],
+          expiresAt: { lte: new Date() },
         },
         data: {
           status: "FALHOU",
-          errorCode: "RETRY_EXHAUSTED",
+          errorCode: "INSPECTION_EXPIRED",
           leaseId: null,
           lockedUntil: null,
         },
       });
-      const rows = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM public.source_inspections
-        WHERE expires_at > now() AND attempts < 3 AND (attempts = 0 OR available_at <= now())
-          AND (status = 'PENDENTE' OR (status = 'PROCESSANDO' AND locked_until < now()))
-        ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
-      `;
-      if (!rows[0]) return null;
-      return tx.sourceInspection.update({
-        where: { id: rows[0].id },
+      const claimed = await tx.sourceInspection.updateMany({
+        where: {
+          id,
+          queueJobId,
+          status: { in: ["PENDENTE", "PROCESSANDO"] },
+          expiresAt: { gt: new Date() },
+          project: { archivedAt: null },
+        },
         data: {
           status: "PROCESSANDO",
           leaseId: randomUUID(),
-          lockedUntil: new Date(Date.now() + 120000),
+          lockedUntil: new Date(Date.now() + 16 * 60000),
           attempts: { increment: 1 },
           errorCode: null,
         },
+      });
+      if (!claimed.count) return null;
+      return tx.sourceInspection.findUnique({
+        where: { id },
         include: { project: { select: { ownerId: true } } },
       });
     });
@@ -133,7 +139,7 @@ export class SourceRepository {
         status: "PROCESSANDO",
         lockedUntil: { gt: new Date() },
       },
-      data: { lockedUntil: new Date(Date.now() + 120000) },
+      data: { lockedUntil: new Date(Date.now() + 16 * 60000) },
     });
     if (touched.count !== 1)
       throw new ConflictException("INSPECTION_LEASE_LOST");

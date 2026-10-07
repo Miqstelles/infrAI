@@ -1,9 +1,8 @@
-import {
-  Injectable,
-  OnModuleInit,
-  OnModuleDestroy,
-  HttpException,
-} from "@nestjs/common";
+import { z } from "zod";
+import { ScaffoldGenerator } from "./scaffold-generator.js";
+import { UnrecoverableError } from "bullmq";
+import { type JobAttempt, retryableGeneration } from "../jobs/job-contracts.js";
+import { Injectable, HttpException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { CodebaseRepository } from "./codebase.repository.js";
 import {
@@ -13,7 +12,11 @@ import {
   mergeBundle,
   planHash,
 } from "./terraform-bundle.js";
-import { scaffoldFilesSchema, scaffoldHash } from "./codebase.contracts.js";
+import {
+  scaffoldFilesSchema,
+  scaffoldHash,
+  scaffoldStackSchema,
+} from "./codebase.contracts.js";
 import { TerraformRepository } from "../terraform/terraform.repository.js";
 import { TerraformGenerator } from "../terraform/terraform.generator.js";
 import { TerraformValidator } from "../terraform/terraform-validator.js";
@@ -23,9 +26,7 @@ import { LlmError } from "../agent/glm.provider.js";
 import { errorFields, logEvent } from "../observability/logging.js";
 
 @Injectable()
-export class CodebaseWorker implements OnModuleInit, OnModuleDestroy {
-  private timer?: ReturnType<typeof setTimeout>;
-  private active?: Promise<void>;
+export class CodebaseWorker {
   private readonly stopping = new AbortController();
   constructor(
     private readonly repository: CodebaseRepository,
@@ -33,28 +34,10 @@ export class CodebaseWorker implements OnModuleInit, OnModuleDestroy {
     private readonly generator: TerraformGenerator,
     private readonly validator: TerraformValidator,
     private readonly config: ConfigService,
+    private readonly scaffold: ScaffoldGenerator,
   ) {}
-  onModuleInit() {
-    const enabled = this.config.get("CODEBASE_WORKER_ENABLED") !== "false";
-    logEvent("info", "worker.configured", { worker: "codebase", enabled });
-    if (enabled) this.schedule(0);
-  }
-  private schedule(delay: number) {
-    if (this.stopping.signal.aborted) return;
-    this.timer = setTimeout(() => {
-      this.active = this.tick()
-        .catch((error) =>
-          logEvent("error", "worker.poll_failed", {
-            worker: "codebase",
-            ...errorFields(error),
-          }),
-        )
-        .finally(() => this.schedule(5000));
-    }, delay);
-    this.timer.unref();
-  }
-  async tick() {
-    const job = await this.repository.claimGeneration();
+  async process(id: string, attempt: JobAttempt) {
+    const job = await this.repository.claimGeneration(id, attempt.queueJobId);
     if (!job) return;
     const started = performance.now();
     const fields = {
@@ -63,7 +46,12 @@ export class CodebaseWorker implements OnModuleInit, OnModuleDestroy {
       projectId: job.projectId,
     };
     logEvent("info", "job.started", fields);
+    const signal = AbortSignal.any([
+      this.stopping.signal,
+      AbortSignal.timeout(10 * 60000),
+    ]);
     try {
+      signal.throwIfAborted();
       const input = generationInputSchema.parse(job.generationInput);
       if (
         planHash(input.recommendationId, input.alternativeId, input.plan) !==
@@ -84,13 +72,22 @@ export class CodebaseWorker implements OnModuleInit, OnModuleDestroy {
         input.recommendationId,
         input.alternativeId,
       );
-      const files = scaffoldFilesSchema.parse(job.files);
+      let files;
+      if (input.scaffoldHash === null) {
+        await this.repository.generationStage(job.id, job.leaseId!, "SCAFFOLD");
+        const generatedScaffold = await this.scaffold.generate(
+          job.repositoryName,
+          scaffoldStackSchema.parse(job.stack),
+        );
+        signal.throwIfAborted();
+        files = generatedScaffold.files;
+        input.scaffoldHash = generatedScaffold.contentHash;
+        await this.repository.storeScaffold(job.id, job.leaseId!, files, input);
+      } else {
+        files = scaffoldFilesSchema.parse(job.files);
+      }
       if (scaffoldHash(files) !== input.scaffoldHash)
         throw new GenerationError("SOURCE_CHANGED");
-      const signal = AbortSignal.any([
-        this.stopping.signal,
-        AbortSignal.timeout(10 * 60000),
-      ]);
       const progress = (stage: string) =>
         this.repository.generationStage(job.id, job.leaseId!, stage);
       let generated;
@@ -159,22 +156,31 @@ export class CodebaseWorker implements OnModuleInit, OnModuleDestroy {
       });
     } catch (error) {
       const code =
-        error instanceof GenerationError || error instanceof LlmError
-          ? error.code.split(":")[0]!
-          : error instanceof HttpException && error.getStatus() === 503
-            ? "TERRAFORM_UNAVAILABLE"
-            : "GENERATION_INTERRUPTED";
-      await this.repository.failGeneration(job.id, job.leaseId!, code);
+        signal.aborted &&
+        signal.reason instanceof DOMException &&
+        signal.reason.name === "TimeoutError"
+          ? "GENERATION_EXPIRED"
+          : error instanceof z.ZodError
+            ? "INVALID_GENERATION_INPUT"
+            : error instanceof GenerationError || error instanceof LlmError
+              ? error.code.split(":")[0]!
+              : error instanceof HttpException && error.getStatus() === 503
+                ? "TERRAFORM_UNAVAILABLE"
+                : error instanceof HttpException && error.getStatus() < 500
+                  ? "CODEBASE_INPUT_INVALID"
+                  : "GENERATION_INTERRUPTED";
+      const retry = !attempt.lastAttempt && retryableGeneration(code);
+      await this.repository.failGeneration(job.id, job.leaseId!, code, retry);
       logEvent("error", "job.failed", {
         ...fields,
         ...errorFields(error),
         code,
       });
+      if (retry) throw new Error(code);
+      throw new UnrecoverableError(code);
     }
   }
-  async onModuleDestroy() {
+  stop() {
     this.stopping.abort();
-    clearTimeout(this.timer);
-    await this.active;
   }
 }

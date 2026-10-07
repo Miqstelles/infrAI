@@ -1,3 +1,4 @@
+import { JobsService } from "../jobs/jobs.service.js";
 import { Injectable } from "@nestjs/common";
 import { logEvent } from "../observability/logging.js";
 import { createHash } from "node:crypto";
@@ -38,6 +39,7 @@ export class SourceService {
     private readonly github: GitHubRepository,
     private readonly api: GitHubApiService,
     private readonly repository: SourceRepository,
+    private readonly jobs: JobsService,
   ) {}
   async inspect(ownerId: string, projectId: string) {
     const job = await this.repository.enqueue(ownerId, projectId);
@@ -46,6 +48,7 @@ export class SourceService {
       jobId: job.id,
       projectId,
     });
+    await this.jobs?.dispatchAfterCommit(job.queueJobId);
     return this.dto(job);
   }
   async status(ownerId: string, projectId: string, id?: string) {

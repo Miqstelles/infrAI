@@ -6,7 +6,6 @@ import { CodebaseController } from "./codebase.controller.js";
 import { CodebaseService } from "./codebase.service.js";
 import { ScaffoldGenerator } from "./scaffold-generator.js";
 import { TerraformModule } from "../terraform/terraform.module.js";
-import { CodebaseWorker } from "./codebase.worker.js";
 import { TerraformValidator } from "../terraform/terraform-validator.js";
 import { GlmProvider } from "../agent/glm.provider.js";
 import { CodebaseStackResolver } from "./codebase-stack-resolver.js";
@@ -16,10 +15,10 @@ import { CodebaseStackResolver } from "./codebase-stack-resolver.js";
   providers: [
     CodebaseService,
     ScaffoldGenerator,
-    CodebaseWorker,
     TerraformValidator,
     GlmProvider,
     CodebaseStackResolver,
   ],
+  exports: [ScaffoldGenerator, CodebaseStackResolver],
 })
 export class CodebaseModule {}

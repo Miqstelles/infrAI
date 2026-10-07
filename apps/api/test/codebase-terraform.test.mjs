@@ -116,7 +116,8 @@ test("should queue a scaffold bound to the owner's confirmed recommendation and 
     recommendationId,
     alternativeId,
   ]);
-  assert.equal(saved().generationInput.scaffoldHash, scaffoldHash(files));
+  assert.equal(saved().generationInput.scaffoldHash, null);
+  assert.deepEqual(saved().files, []);
   assert.deepEqual(saved().generationInput.plan, templatePlan);
   assert.equal(saved().deliveryMode, "INITIAL");
   assert.equal(
@@ -291,7 +292,7 @@ test("should merge validated Terraform with the exact scaffold before marking th
   // Arrange
   const { target, output, stages, failures } = workerFixture();
   // Act
-  await target.tick();
+  await target.process("job", { queueJobId: "queue-job", lastAttempt: true });
   // Assert
   assert.deepEqual(output().files, [...files, ...tf]);
   assert.equal(
@@ -326,7 +327,7 @@ test("should use scaffold provenance rather than invent a Git commit for dynamic
     return { files: tf, validation: { valid: true, applied: false } };
   };
   // Act
-  await target.tick();
+  await target.process("job", { queueJobId: "queue-job", lastAttempt: true });
   // Assert
   assert.equal(source.commitSha, undefined);
   assert.equal(source.scaffoldHash, scaffoldHash(files));
@@ -341,7 +342,9 @@ test("should retain an explicit failed state without releasing a partial bundle 
     throw new GenerationError("VALIDATION_FAILED");
   };
   // Act
-  await target.tick();
+  await assert.rejects(
+    target.process("job", { queueJobId: "queue-job", lastAttempt: true }),
+  );
   // Assert
   assert.equal(output(), undefined);
   assert.equal(failures[0].code, "VALIDATION_FAILED");
@@ -354,7 +357,9 @@ test("should discard a scaffold modified after enqueueing", async () => {
   mockValidator.validate = async () =>
     assert.fail("must not validate changed source");
   // Act
-  await target.tick();
+  await assert.rejects(
+    target.process("job", { queueJobId: "queue-job", lastAttempt: true }),
+  );
   // Assert
   assert.equal(output(), undefined);
   assert.equal(failures[0].code, "SOURCE_CHANGED");

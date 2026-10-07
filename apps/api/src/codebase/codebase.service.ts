@@ -1,8 +1,8 @@
+import { JobsService } from "../jobs/jobs.service.js";
 import {
   ConflictException,
   Injectable,
   NotFoundException,
-  ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { CodebaseRepository } from "./codebase.repository.js";
@@ -44,6 +44,7 @@ export class CodebaseService {
     private readonly agentConfig: AgentConfig,
     private readonly environment: ConfigService,
     private readonly stackResolver: CodebaseStackResolver,
+    private readonly jobs: JobsService,
   ) {}
   async prepare(
     ownerId: string,
@@ -56,10 +57,6 @@ export class CodebaseService {
     if (!(await this.repository.installation(ownerId, input.installationId)))
       throw new NotFoundException(
         "Conecte uma instalação GitHub ativa da sua conta.",
-      );
-    if (this.environment.get("CODEBASE_WORKER_ENABLED") === "false")
-      throw new ServiceUnavailableException(
-        "O worker da entrega com Terraform está desabilitado na API.",
       );
     const alternative = await this.terraform.alternative(
       ownerId,
@@ -193,19 +190,20 @@ export class CodebaseService {
             summary: alternative.description.slice(0, 2000),
             assumptions: alternative.recommendation.assumptions ?? [],
           })));
-    const generated = reuseScaffold
-      ? (() => {
-          const files = scaffoldFilesSchema
-            .parse(current!.files)
-            .filter((file) => !file.path.startsWith("infra/terraform/"));
-          return { files, contentHash: scaffoldHash(files) };
-        })()
-      : await this.generator.generate(input.repositoryName, stack);
+    const generated =
+      reuseScaffold && Array.isArray(current?.files) && current.files.length > 0
+        ? (() => {
+            const files = scaffoldFilesSchema
+              .parse(current!.files)
+              .filter((file) => !file.path.startsWith("infra/terraform/"));
+            return { files, contentHash: scaffoldHash(files) };
+          })()
+        : { files: [], contentHash: scaffoldHash([]) };
     const deliveryMode = backfill
       ? ("TERRAFORM_PR" as const)
       : ("INITIAL" as const);
     const { recommendationId, alternativeId, ...target } = input;
-    await this.repository.save(ownerId, projectId, {
+    const queued = await this.repository.save(ownerId, projectId, {
       ...target,
       stack,
       ...generated,
@@ -218,12 +216,13 @@ export class CodebaseService {
         alternativeId,
         plan,
         planHash: planHash(recommendationId, alternativeId, plan),
-        scaffoldHash: generated.contentHash,
+        scaffoldHash: generated.files.length ? generated.contentHash : null,
         summary: alternative.description.slice(0, 2000),
         assumptions: alternative.recommendation.assumptions ?? [],
         deliveryMode,
       },
     });
+    await this.jobs?.dispatchAfterCommit(queued?.queueJobId ?? null);
     return this.latest(ownerId, projectId);
   }
   async latest(ownerId: string, projectId: string) {
@@ -232,7 +231,12 @@ export class CodebaseService {
     });
     const artifact = await this.repository.get(ownerId, projectId);
     if (!artifact) return null;
-    const files = scaffoldFilesSchema.parse(artifact.files);
+    const files =
+      Array.isArray(artifact.files) &&
+      artifact.files.length === 0 &&
+      ["GENERATING", "FAILED"].includes(artifact.status)
+        ? []
+        : scaffoldFilesSchema.parse(artifact.files);
     if (scaffoldHash(files) !== artifact.contentHash)
       throw new ConflictException("A codebase precisa ser gerada novamente.");
     return {

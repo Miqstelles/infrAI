@@ -96,7 +96,9 @@ for (const wrapped of [false, true]) {
     );
 
     // Act
-    await target.tick();
+    await assert.rejects(
+      target.process("job", { queueJobId: "queue-job", lastAttempt: true }),
+    );
 
     // Assert
     assert.equal(mockGenerator.generate.mock.callCount(), 1);
@@ -104,6 +106,7 @@ for (const wrapped of [false, true]) {
       job.id,
       job.leaseId,
       "GENERATION_EXPIRED",
+      false,
     ]);
     assert.equal(mockRepository.finishGeneration.mock.callCount(), 0);
   });
@@ -116,13 +119,16 @@ test("should preserve provider failures before the generation deadline", async (
   });
 
   // Act
-  await target.tick();
+  await assert.rejects(
+    target.process("job", { queueJobId: "queue-job", lastAttempt: true }),
+  );
 
   // Assert
   assert.deepEqual(mockRepository.failGeneration.mock.calls[0].arguments, [
     job.id,
     job.leaseId,
     "PROVIDER_RATE_LIMIT",
+    false,
   ]);
   assert.equal(mockRepository.finishGeneration.mock.callCount(), 0);
 });
@@ -132,16 +138,19 @@ test("should distinguish worker shutdown from deadline expiry", async (t) => {
   const { target, mockRepository, job } = fixture(t, async (_input, signal) => {
     signal.throwIfAborted();
   });
-  await target.onModuleDestroy();
+  target.stop();
 
   // Act
-  await target.tick();
+  await assert.rejects(
+    target.process("job", { queueJobId: "queue-job", lastAttempt: true }),
+  );
 
   // Assert
   assert.deepEqual(mockRepository.failGeneration.mock.calls[0].arguments, [
     job.id,
     job.leaseId,
     "GENERATION_INTERRUPTED",
+    false,
   ]);
   assert.equal(mockRepository.finishGeneration.mock.callCount(), 0);
 });

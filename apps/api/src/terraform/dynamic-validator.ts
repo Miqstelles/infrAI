@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm, copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -32,6 +32,7 @@ const policyPath = fileURLToPath(
 
 @Injectable()
 export class DynamicValidator {
+  private providerSchema: Record<string, unknown> | undefined;
   async policy(
     files: ArtifactFile[],
     architecture: DynamicArchitecture,
@@ -177,7 +178,21 @@ export class DynamicValidator {
         timeout: 90000,
         maxBuffer: 32_000_000,
       };
-      await writeFile(join(directory, "terraform.rc"), "", { mode: 0o600 });
+      const mirror = process.env.TERRAFORM_PROVIDER_MIRROR;
+      if (mirror && !/^\/[a-zA-Z0-9_./-]+$/.test(mirror))
+        throw new GenerationError("TERRAFORM_RUNTIME_UNAVAILABLE");
+      if (mirror)
+        await copyFile(
+          join(mirror, ".terraform.lock.hcl"),
+          join(directory, ".terraform.lock.hcl"),
+        );
+      await writeFile(
+        join(directory, "terraform.rc"),
+        mirror
+          ? `provider_installation { filesystem_mirror { path = "${mirror}" } }\n`
+          : "",
+        { mode: 0o600 },
+      );
       await writeFile(join(directory, "main.tf"), PROVIDER_HCL, {
         mode: 0o600,
       });
@@ -187,7 +202,8 @@ export class DynamicValidator {
         { mode: 0o600 },
       );
       // Init only trusted config and one pinned official provider, never model config/modules.
-      let stdout: string;
+      let schema = this.providerSchema;
+      const schemaCacheHit = !!schema;
       let runtimeStage = "INIT";
       try {
         let stepStarted = performance.now();
@@ -208,12 +224,24 @@ export class DynamicValidator {
         logEvent("info", "terraform.runtime_step_started", {
           stage: runtimeStage,
         });
-        stdout = (
-          await execute("terraform", ["providers", "schema", "-json"], options)
-        ).stdout;
+        if (!schema) {
+          const stdout = (
+            await execute(
+              "terraform",
+              ["providers", "schema", "-json"],
+              options,
+            )
+          ).stdout;
+          schema =
+            JSON.parse(stdout).provider_schemas[
+              "registry.terraform.io/hashicorp/aws"
+            ].resource_schemas;
+          this.providerSchema = schema;
+        }
         logEvent("info", "terraform.runtime_step_completed", {
           stage: runtimeStage,
           durationMs: Math.round(performance.now() - stepStarted),
+          cacheHit: schemaCacheHit,
         });
       } catch (error) {
         logEvent("error", "terraform.runtime_failed", {
@@ -222,10 +250,7 @@ export class DynamicValidator {
         });
         throw new GenerationError("TERRAFORM_RUNTIME_UNAVAILABLE");
       }
-      const schema =
-        JSON.parse(stdout).provider_schemas[
-          "registry.terraform.io/hashicorp/aws"
-        ].resource_schemas;
+      if (!schema) throw new GenerationError("TERRAFORM_RUNTIME_UNAVAILABLE");
       const schemaIdentifiers = providerSchemaIdentifiers(schema);
       let previousPaths: string[] = [];
       const automaticCorrections: HclEncodingCorrection[] = [];
@@ -234,10 +259,10 @@ export class DynamicValidator {
         schemas: async (types) => {
           const selected: Record<string, unknown> = {};
           for (const type of new Set(types)) {
-            if (!Object.hasOwn(schema, type))
+            if (!Object.hasOwn(schema!, type))
               throw new GenerationError("UNKNOWN_AWS_RESOURCE");
             // Preserve required/optional/type and nested blocks; discard verbose prose/computed-only attributes.
-            selected[type] = compactProviderSchema(schema[type]);
+            selected[type] = compactProviderSchema(schema![type]);
           }
           if (Buffer.byteLength(JSON.stringify(selected)) > 65000)
             throw new GenerationError("ARCHITECTURE_TOO_LARGE");
