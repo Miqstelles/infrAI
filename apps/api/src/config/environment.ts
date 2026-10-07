@@ -12,6 +12,15 @@ export function validateEnvironment(
   environment: Record<string, unknown>,
 ): Record<string, unknown> {
   if (
+    environment.REPOSITORY_ANALYSIS_MODE !== undefined &&
+    !["architecture-ir", "legacy-full-context"].includes(
+      String(environment.REPOSITORY_ANALYSIS_MODE),
+    )
+  )
+    throw new Error(
+      "REPOSITORY_ANALYSIS_MODE must be architecture-ir or legacy-full-context",
+    );
+  if (
     environment.LOG_AI_OUTPUT !== undefined &&
     !["off", "preview", "full"].includes(String(environment.LOG_AI_OUTPUT))
   )

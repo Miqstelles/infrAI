@@ -23,6 +23,7 @@
     "test:terraform:db": "pnpm build && node --test test/terraform-persistence.test.mjs",
     "test:projects:db": "pnpm build && node --test test/project-deletion.test.mjs",
     "test:source": "pnpm build && node --test test/source-inspection.test.mjs",
+    "test:repository-analysis": "pnpm build && node --test test/repository-analysis.test.mjs test/source-inspection.test.mjs",
     "test:source:db": "pnpm build && node --test test/source-persistence.test.mjs",
     "test:agent:db": "pnpm build && node --test test/agent-persistence.test.mjs",
     "start:worker": "node dist/worker-main.js",
@@ -49,6 +50,7 @@
     "pg": "8.23.0",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
+    "typescript": "5.9.3",
     "web-tree-sitter": "0.25.10",
     "zod": "^4.6.5"
   },
@@ -57,7 +59,6 @@
     "@types/cookie-parser": "1.4.10",
     "@types/express": "5.0.6",
     "@types/node": "20.19.43",
-    "@types/pg": "8.23.1",
-    "typescript": "5.9.3"
+    "@types/pg": "8.23.1"
   }
 }

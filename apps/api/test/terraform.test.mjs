@@ -112,8 +112,14 @@ test("should expose dependency names only and redact code secrets", () => {
     "[LINHA SENSÍVEL REMOVIDA]\nconst port = 3000;",
   );
 });
-test("should inspect a pinned commit without reading excluded files", async (t) => {
+test("should inspect a legacy pinned commit without reading excluded files", async (t) => {
   // Arrange
+  const previousMode = process.env.REPOSITORY_ANALYSIS_MODE;
+  process.env.REPOSITORY_ANALYSIS_MODE = "legacy-full-context";
+  t.after(() => {
+    if (previousMode === undefined) delete process.env.REPOSITORY_ANALYSIS_MODE;
+    else process.env.REPOSITORY_ANALYSIS_MODE = previousMode;
+  });
   const connection = {
     id,
     fullName: "owner/repo",

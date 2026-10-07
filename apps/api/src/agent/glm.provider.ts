@@ -4,6 +4,7 @@ import { z } from "zod";
 import { AgentConfig } from "./agent.config.js";
 import { toolDefinitions } from "./agent.contracts.js";
 import { logEvent, logAiOutput } from "../observability/logging.js";
+import { sanitizeLlmText } from "../repository-analysis/source-sanitizer.js";
 
 export type LlmMessage = {
   role: "system" | "user" | "assistant" | "tool";
@@ -83,6 +84,25 @@ export class GlmProvider {
     options: { maxOutput?: number; maxContent?: number; jsonOutput?: boolean },
   ) {
     signal.throwIfAborted();
+    messages = messages.map((message) => ({
+      ...message,
+      content:
+        message.content === null ? null : sanitizeLlmText(message.content),
+      ...(message.reasoning_content
+        ? { reasoning_content: sanitizeLlmText(message.reasoning_content) }
+        : {}),
+      ...(message.tool_calls
+        ? {
+            tool_calls: message.tool_calls.map((call) => ({
+              ...call,
+              function: {
+                ...call.function,
+                arguments: sanitizeLlmText(call.function.arguments),
+              },
+            })),
+          }
+        : {}),
+    }));
     const started = performance.now();
     logEvent("info", "glm.request_started", {
       model: this.config.model,

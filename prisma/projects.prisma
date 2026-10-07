@@ -93,6 +93,7 @@ model SourceInspection {
   commitSha              String?                @map("commit_sha") @db.Char(40)
   status                 SourceInspectionStatus @default(PENDENTE)
   manifest               Json?                  @db.JsonB
+  analysisMetrics        Json?                  @map("analysis_metrics") @db.JsonB
   totalFiles             Int                    @default(0) @map("total_files")
   processedFiles         Int                    @default(0) @map("processed_files")
   attempts               Int                    @default(0)
@@ -122,6 +123,7 @@ model SourceInspectionFile {
   path         String           @db.VarChar(1024)
   sha          String           @db.Char(40)
   content      String?          @db.Text
+  analysis     Json?            @db.JsonB
   skipped      Boolean          @default(false)
   reason       String?          @db.VarChar(80)
   sizeBytes    Int              @map("size_bytes")

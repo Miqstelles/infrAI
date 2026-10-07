@@ -1,5 +1,5 @@
 import { JobsService } from "../jobs/jobs.service.js";
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 import { logEvent } from "../observability/logging.js";
 import { createHash } from "node:crypto";
 import { GitHubRepository } from "../github/github.repository.js";
@@ -15,6 +15,20 @@ import {
   SOURCE_FILE_BYTES,
   type TreeEntry,
 } from "./source-policy.js";
+import { scanRepository } from "../repository-analysis/repository-scanner.js";
+import {
+  analysisModeSchema,
+  ANALYZER_VERSION,
+  cachedFileAnalysisSchema,
+  type AnalysisMetrics,
+} from "../repository-analysis/contracts.js";
+import { FileAnalysisCache } from "../repository-analysis/cache/file-analysis-cache.js";
+import { componentForPath } from "../repository-analysis/static-analysis/file-analyzer.js";
+import { classifyFile } from "../repository-analysis/file-classifier.js";
+import { sanitizeAnalysisSource } from "../repository-analysis/source-sanitizer.js";
+import { deduplicateTraits } from "../repository-analysis/traits/trait-deduplicator.js";
+import { buildArchitectureIR } from "../repository-analysis/architecture-ir/builder.js";
+import { SemanticArchitectureAnalyzer } from "../repository-analysis/semantic-analysis/llm-analyzer.js";
 
 type Manifest = {
   entries: TreeEntry[];
@@ -23,6 +37,8 @@ type Manifest = {
   excludedFiles: number;
   deferredFiles: number;
   hasExistingTerraform: boolean;
+  totalBytes?: number;
+  analysisMode?: "architecture-ir" | "legacy-full-context";
 };
 // Keep each batch below the 120-second lease, even at the GitHub request timeout.
 const SOURCE_FETCH_CONCURRENCY = 4;
@@ -40,6 +56,7 @@ export class SourceService {
     private readonly api: GitHubApiService,
     private readonly repository: SourceRepository,
     private readonly jobs: JobsService,
+    @Optional() private readonly semantic?: SemanticArchitectureAnalyzer,
   ) {}
   async inspect(ownerId: string, projectId: string) {
     const job = await this.repository.enqueue(ownerId, projectId);
@@ -70,6 +87,7 @@ export class SourceService {
       errorCode: job.errorCode,
       snapshotId: job.snapshotId,
       expiresAt: job.expiresAt,
+      analysisMetrics: job.analysisMetrics,
     };
   }
 
@@ -77,6 +95,28 @@ export class SourceService {
     job: NonNullable<Awaited<ReturnType<SourceRepository["claim"]>>>,
     signal: AbortSignal,
   ) {
+    const analysisStarted = performance.now();
+    let mode = analysisModeSchema.parse(
+      process.env.REPOSITORY_ANALYSIS_MODE ?? "architecture-ir",
+    );
+    const metrics: AnalysisMetrics = {
+      repositoryFiles: 0,
+      relevantFiles: 0,
+      ignoredFiles: 0,
+      totalBytes: 0,
+      analyzedBytes: 0,
+      cacheHits: 0,
+      cacheMisses: 0,
+      extractedTraits: 0,
+      deduplicatedTraits: 0,
+      llmInputTokens: 0,
+      llmOutputTokens: 0,
+      staticAnalysisMs: 0,
+      semanticAnalysisMs: 0,
+      totalAnalysisMs: 0,
+      legacyContextBytes: 0,
+      semanticContextBytes: 0,
+    };
     const ownerId = job.project.ownerId;
     const ensureConnection = async () => {
       const current = await this.github.connectedProject(
@@ -108,6 +148,7 @@ export class SourceService {
     const leaseId = job.leaseId!;
     let commitSha = job.commitSha;
     let manifest = job.manifest as Manifest | null;
+    mode = manifest?.analysisMode ?? mode;
     if (!manifest || !commitSha) {
       const commit = await request<{
         sha: string;
@@ -120,13 +161,16 @@ export class SourceService {
       );
       if (tree.truncated || tree.tree.length > 20000)
         throw new InspectionError("TREE_TOO_LARGE");
-      const candidates = tree.tree
-        .filter(eligibleSource)
-        .sort(
-          (a, b) =>
-            sourcePriority(a.path) - sourcePriority(b.path) ||
-            a.path.localeCompare(b.path),
-        );
+      const scan = scanRepository(tree.tree, 20000, Number.MAX_SAFE_INTEGER);
+      const candidates = (
+        mode === "architecture-ir"
+          ? scan.files
+          : tree.tree.filter(eligibleSource)
+      ).sort(
+        (a, b) =>
+          sourcePriority(a.path) - sourcePriority(b.path) ||
+          a.path.localeCompare(b.path),
+      );
       let bytes = 0;
       const entries: TreeEntry[] = [];
       for (const entry of candidates) {
@@ -150,6 +194,8 @@ export class SourceService {
         hasExistingTerraform: tree.tree.some((entry) =>
           /\.tf(?:\.json)?$/.test(entry.path),
         ),
+        totalBytes: scan.totalBytes,
+        analysisMode: mode,
       };
       commitSha = commit.sha;
       await this.repository.checkpoint(
@@ -160,7 +206,28 @@ export class SourceService {
         entries.length,
       );
     }
-    const files = await this.repository.files(job.id);
+    const files = [...(await this.repository.files(job.id))];
+    const previous =
+      mode === "architecture-ir" && this.repository.cachedAnalyses
+        ? await this.repository.cachedAnalyses(
+            ownerId,
+            job.projectId,
+            connection.id,
+          )
+        : [];
+    const cache = new FileAnalysisCache([
+      ...previous,
+      ...files.map((f) => f.analysis),
+    ]);
+    const manifests = manifest.entries
+      .filter((e) => classifyFile(e.path) === "dependency-manifest")
+      .map((e) => e.path);
+    metrics.repositoryFiles = manifest.treeFiles;
+    metrics.relevantFiles = manifest.eligibleFiles;
+    metrics.ignoredFiles = manifest.excludedFiles;
+    metrics.totalBytes =
+      manifest.totalBytes ??
+      manifest.entries.reduce((n, e) => n + (e.size ?? 0), 0);
     const done = new Set(files.map((file) => file.path));
     let processedFiles = done.size;
     logEvent("info", "source.progress", {
@@ -182,9 +249,25 @@ export class SourceService {
         raw.length > SOURCE_FILE_BYTES ||
         raw.includes(0) ||
         raw.length > entry.size!;
-      const content = skipped
-        ? null
-        : sanitizeSource(entry.path, raw!.toString("utf8"));
+      const source = skipped ? null : raw!.toString("utf8");
+      const result =
+        source !== null && mode === "architecture-ir"
+          ? cache.analyze(
+              entry.path,
+              source,
+              componentForPath(entry.path, manifests),
+            )
+          : undefined;
+      if (result) {
+        metrics[result.hit ? "cacheHits" : "cacheMisses"]++;
+        metrics.staticAnalysisMs += result.durationMs;
+      }
+      const content =
+        source === null
+          ? null
+          : mode === "architecture-ir"
+            ? sanitizeAnalysisSource(entry.path, source)
+            : sanitizeSource(entry.path, source);
       return {
         path: entry.path,
         sha: entry.sha,
@@ -192,6 +275,9 @@ export class SourceService {
         sizeBytes: raw?.length ?? entry.size!,
         skipped: !!skipped,
         reason: skipped ? "BINARY_OR_SIZE" : null,
+        ...(result
+          ? { analysis: JSON.parse(JSON.stringify(result.analysis)) }
+          : {}),
       };
     };
     for (let offset = 0; offset < pending.length; offset += SOURCE_BATCH_SIZE) {
@@ -233,6 +319,74 @@ export class SourceService {
       (file) => !file.skipped && file.content !== null,
     );
     if (!readable.length) throw new InspectionError("NO_ELIGIBLE_FILES");
+    // A resumed lease can contain previously analyzed files; only new downloads
+    // contribute misses, while their persisted results are reused for the rebuild.
+    metrics.cacheHits += files.filter(
+      (f) => cachedFileAnalysisSchema.safeParse(f.analysis).success,
+    ).length;
+    metrics.analyzedBytes = readable.reduce((n, f) => n + f.sizeBytes, 0);
+    metrics.legacyContextBytes = Math.min(
+      20000,
+      readable.reduce((n, f) => n + Math.min(4000, f.content!.length), 0),
+    );
+    let architecture: object = {};
+    if (mode === "architecture-ir") {
+      const started = performance.now();
+      const analyses = readable.map((f) => {
+        const cached = cachedFileAnalysisSchema.safeParse(f.analysis);
+        if (cached.success) return cached.data;
+        // Compatibility with leases checkpointed before the additive migration.
+        const result = cache.analyze(
+          f.path,
+          f.content!,
+          componentForPath(f.path, manifests),
+        );
+        metrics[result.hit ? "cacheHits" : "cacheMisses"]++;
+        return result.analysis;
+      });
+      let traits = deduplicateTraits(analyses.flatMap((a) => a.traits));
+      metrics.legacyContextBytes = Math.min(
+        20000,
+        analyses.reduce((n, a) => n + (a.legacyContextBytes ?? 0), 0),
+      );
+      metrics.extractedTraits = analyses.reduce(
+        (n, a) => n + a.traits.length,
+        0,
+      );
+      metrics.deduplicatedTraits = traits.length;
+      let ir = buildArchitectureIR(
+        {
+          name: job.repository,
+          analyzedAt: new Date().toISOString(),
+          commit: commitSha!,
+        },
+        analyses,
+        traits,
+      );
+      metrics.staticAnalysisMs += performance.now() - started;
+      let semanticStatus = "unavailable";
+      if (this.semantic) {
+        const semanticStarted = performance.now();
+        const result = await this.semantic.analyze(
+          ir,
+          traits,
+          readable,
+          signal,
+        );
+        ir = result.ir;
+        traits = result.traits;
+        semanticStatus = result.status;
+        metrics.llmInputTokens = result.inputTokens;
+        metrics.llmOutputTokens = result.outputTokens;
+        metrics.semanticContextBytes = result.contextBytes;
+        metrics.semanticAnalysisMs = performance.now() - semanticStarted;
+      }
+      architecture = {
+        architectureIR: ir,
+        infrastructureTraits: traits,
+        semanticStatus,
+      };
+    }
     const signals: Record<string, { count: number; paths: string[] }> = {};
     const patterns: Record<string, RegExp> = {
       nextjs: /(?:from\s+["']next(?:\/|["'])|"next")/i,
@@ -259,7 +413,10 @@ export class SourceService {
         }
     }
     const report = {
-      version: SOURCE_VERSION,
+      version: mode === "architecture-ir" ? "source@3" : SOURCE_VERSION,
+      analysisMode: mode,
+      analyzerVersion: mode === "architecture-ir" ? ANALYZER_VERSION : null,
+      ...architecture,
       repository: job.repository,
       branch: job.branch,
       commitSha,
@@ -281,7 +438,9 @@ export class SourceService {
       files: [],
       hasExistingTerraform: manifest.hasExistingTerraform,
       warnings: [
-        "Indexação estática, sem executar código. Sinais são hipóteses; use buscar_codigo e ler_arquivo para conferir as evidências e seguir imports.",
+        mode === "architecture-ir"
+          ? "IR da aplicação baseado em análise estática e semântica, com evidências e confiança. Requisitos operacionais e dúvidas pendentes precisam de confirmação."
+          : "Indexação estática legada; sinais por texto precisam de leitura seletiva para confirmação.",
         "Dependências vendorizadas, binários, arquivos sensíveis e extensões não suportadas são excluídos. Filtragem não garante remover todo segredo.",
         "Indexação não significa que a IA leu todos os arquivos. Carga, custos e requisitos operacionais exigem confirmação.",
         ...(manifest.deferredFiles
@@ -291,11 +450,27 @@ export class SourceService {
           : []),
       ],
     };
+    if (
+      mode === "architecture-ir" &&
+      (architecture as { semanticStatus?: string }).semanticStatus !==
+        "completed"
+    )
+      report.warnings.push(
+        "Análise semântica incompleta ou indisponível; IR estático preservado e dúvidas continuam abertas.",
+      );
+    metrics.totalAnalysisMs = performance.now() - analysisStarted;
+    Object.assign(report, { metrics });
+    logEvent("info", "source.analysis_completed", {
+      analysisMode: mode,
+      ...metrics,
+    });
     const hash = createHash("sha256")
       .update(
-        `${SOURCE_VERSION}:${connection.id}:${job.repositoryId}:${job.branch}:${commitSha}`,
+        `${report.version}:${report.analyzerVersion}:${mode}:${connection.id}:${job.repositoryId}:${job.branch}:${commitSha}`,
       )
       .digest("hex");
+    await ensureConnection();
+    signal.throwIfAborted();
     return this.repository.finish(job.id, leaseId, {
       projectId: job.projectId,
       repositoryConnectionId: connection.id,

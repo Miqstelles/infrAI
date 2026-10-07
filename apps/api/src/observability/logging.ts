@@ -33,6 +33,7 @@ const textFields = new Set([
   "component",
   "field",
   "validationRule",
+  "analysisMode",
 ]);
 const numberFields = new Set([
   "durationMs",
@@ -65,6 +66,22 @@ const numberFields = new Set([
   "outputPart",
   "outputParts",
   "loggedBytes",
+  "repositoryFiles",
+  "relevantFiles",
+  "ignoredFiles",
+  "totalBytes",
+  "analyzedBytes",
+  "cacheHits",
+  "cacheMisses",
+  "extractedTraits",
+  "deduplicatedTraits",
+  "llmInputTokens",
+  "llmOutputTokens",
+  "staticAnalysisMs",
+  "semanticAnalysisMs",
+  "totalAnalysisMs",
+  "legacyContextBytes",
+  "semanticContextBytes",
 ]);
 const boolFields = new Set([
   "retryable",

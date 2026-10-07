@@ -219,6 +219,8 @@ export function humanLogMessage(
       const batch = count(fields, "batchFiles", "arquivo", "arquivos");
       return `Indexação: ${progress}${batch ? `; lote de ${batch}${duration(fields)}` : ""}.`;
     }
+    case "source.analysis_completed":
+      return `Análise da arquitetura concluída: ${count(fields, "relevantFiles", "arquivo relevante", "arquivos relevantes")}; cache ${number(fields, "cacheHits") ?? 0} reutilizados, ${number(fields, "cacheMisses") ?? 0} reanalisados; ${count(fields, "deduplicatedTraits", "trait consolidado", "traits consolidados")}.`;
     case "glm.request_started": {
       const model = token(fields, "model");
       const chars = count(

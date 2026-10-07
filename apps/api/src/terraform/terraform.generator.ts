@@ -12,6 +12,8 @@ import {
   parseGenerationResponse,
 } from "./generation-response.js";
 import type { DynamicArchitecture } from "./architecture.contracts.js";
+import { reportForLlm } from "../repository-analysis/semantic-analysis/context.js";
+import { architectureIRSchema } from "../repository-analysis/contracts.js";
 import {
   ALLOWED_HCL_FUNCTIONS,
   blockedFunctionLocations,
@@ -150,6 +152,13 @@ export class TerraformGenerator {
     const source = input.commitSha
       ? `Commit ${input.commitSha}`
       : `Scaffold SHA-256 ${input.scaffoldHash}`;
+    const inspection = input.report as {
+      architectureIR?: unknown;
+      coverage?: { indexedFiles?: number };
+    } | null;
+    const usesIR = architectureIRSchema.safeParse(
+      inspection?.architectureIR,
+    ).success;
     await progress("SCHEMA");
     return this.validator.workspace(signal, async (runtime) => {
       const schemas = await runtime.schemas(
@@ -205,9 +214,10 @@ Na primeira geração retorne o conjunto completo. Em reparos com paths solicita
             assumptions: input.assumptions,
             commitSha: input.commitSha,
             scaffoldHash: input.scaffoldHash,
-            inspection: input.report,
+            inspection: reportForLlm(input.report),
             coverage: {
-              indexedFiles: input.files.length,
+              indexedFiles:
+                inspection?.coverage?.indexedFiles ?? input.files.length,
               excerptsIncluded: excerpts.length,
               completeRepositoryRead: false,
             },
@@ -258,7 +268,7 @@ Na primeira geração retorne o conjunto completo. Em reparos com paths solicita
               },
               {
                 path: "infra/terraform/README.md",
-                content: `# Infraestrutura gerada por IA — revisão obrigatória\n\nBase de código: ${source}. Provider AWS 6.0.0.\n\n${redact(input.summary)}\n\n## Limites\n\n- Custo não estimado. Valide custos, segurança, rede e capacidade antes de provisionar.\n- Inspeção parcial: ${excerpts.length} trechos de ${input.files.length} arquivos indexados foram enviados ao gerador; não é uma auditoria integral.\n- Configure as variáveis obrigatórias de variables.tf, sem commitar segredos.\n- Nenhum terraform plan/apply, build, deploy ou migração de dados foi executado.\n- Configure backend remoto seguro para o state antes de aplicar.\n- Chamadas encode(...) geradas pela IA podem ter sido convertidas automaticamente para jsonencode(...). Isso presume formato JSON mesmo fora de campos JSON conhecidos; revise cada ocorrência antes de aplicar.\n- Terraform validate não verifica a conta AWS, permissões, disponibilidade ou custos.\n\n## Recursos aprovados\n\n${input.architecture.resources.map((r) => `- ${r.type}.${r.name} × ${r.quantity}: ${r.purpose}`).join("\n")}\n\nRevise também todas as premissas da proposta confirmada antes de executar terraform plan.\n`,
+                content: `# Infraestrutura gerada por IA — revisão obrigatória\n\nBase de código: ${source}. Provider AWS 6.0.0.\n\n${redact(input.summary)}\n\n## Limites\n\n- Custo não estimado. Valide custos, segurança, rede e capacidade antes de provisionar.\n${usesIR ? "- Implementação baseada no Architecture IR da aplicação e nos recursos aprovados; código-fonte não foi enviado automaticamente ao gerador. Consulte evidências e cobertura do snapshot; não é uma auditoria integral." : `- Inspeção parcial: ${excerpts.length} trechos de ${input.files.length} arquivos indexados foram enviados ao gerador; não é uma auditoria integral.`}\n- Configure as variáveis obrigatórias de variables.tf, sem commitar segredos.\n- Nenhum terraform plan/apply, build, deploy ou migração de dados foi executado.\n- Configure backend remoto seguro para o state antes de aplicar.\n- Chamadas encode(...) geradas pela IA podem ter sido convertidas automaticamente para jsonencode(...). Isso presume formato JSON mesmo fora de campos JSON conhecidos; revise cada ocorrência antes de aplicar.\n- Terraform validate não verifica a conta AWS, permissões, disponibilidade ou custos.\n\n## Recursos aprovados\n\n${input.architecture.resources.map((r) => `- ${r.type}.${r.name} × ${r.quantity}: ${r.purpose}`).join("\n")}\n\nRevise também todas as premissas da proposta confirmada antes de executar terraform plan.\n`,
               },
             ],
             validation: {

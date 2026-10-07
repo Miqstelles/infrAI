@@ -5,6 +5,7 @@ import { calculateQuote } from "./cost-calculator.js";
 import { AgentRepository } from "./agent.repository.js";
 import { ProjectsRepository } from "../projects/projects.repository.js";
 import { SourceRepository } from "../source/source.repository.js";
+import { projectForLlm } from "../repository-analysis/semantic-analysis/context.js";
 export { calculateQuote, type Quote } from "./cost-calculator.js";
 
 @Injectable()
@@ -15,7 +16,7 @@ export class AgentTools {
     private readonly sources: SourceRepository,
   ) {}
   project(ownerId: string, projectId: string) {
-    return this.projects.context(ownerId, projectId);
+    return this.projects.context(ownerId, projectId).then(projectForLlm);
   }
   async execute(
     name: string,
@@ -62,7 +63,7 @@ export class AgentTools {
       if (name === "consultar_projeto") {
         parseToolInput(toolSchemas.consultar_projeto, args);
         // JSON serialization removes Prisma-specific prototypes before sanitization.
-        result = JSON.parse(JSON.stringify(project));
+        result = projectForLlm(JSON.parse(JSON.stringify(project)));
       } else if (name === "buscar_catalogo") {
         const { query } = parseToolInput(toolSchemas.buscar_catalogo, args);
         result = await reader.catalog(query);

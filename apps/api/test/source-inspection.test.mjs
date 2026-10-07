@@ -278,7 +278,13 @@ test("should fetch four blobs concurrently and resume in bounded persisted batch
     unreadableFiles: 0,
     completeEligible: true,
   });
-  assert.equal(result.sizeBytes, Buffer.byteLength(f.code) * 22);
+  assert.equal(
+    result.sizeBytes,
+    (await f.mockRepository.files()).reduce(
+      (n, file) => n + Buffer.byteLength(file.content ?? ""),
+      0,
+    ),
+  );
   assert.equal(f.mockRepository.finish.mock.callCount(), 1);
 });
 

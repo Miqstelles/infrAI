@@ -7,6 +7,8 @@ import {
 import { randomUUID } from "node:crypto";
 import { PrismaService } from "../database/prisma.service.js";
 import type { Prisma } from "../generated/prisma/client.js";
+import { sanitizeAnalysisSource } from "../repository-analysis/source-sanitizer.js";
+import { architectureIRSchema } from "../repository-analysis/contracts.js";
 
 export type SourceFileInput = {
   path: string;
@@ -15,6 +17,7 @@ export type SourceFileInput = {
   sizeBytes: number;
   skipped: boolean;
   reason: string | null;
+  analysis?: Prisma.InputJsonValue;
 };
 
 @Injectable()
@@ -28,6 +31,11 @@ export class SourceRepository {
     const snapshot = await this.latest(ownerId, projectId);
     if (snapshot?.id !== snapshotId)
       throw new ConflictException("SOURCE_CHANGED");
+    const report = snapshot.inspectionReport as {
+      architectureIR?: unknown;
+    } | null;
+    if (architectureIRSchema.safeParse(report?.architectureIR).success)
+      return { snapshot, files: [] };
     const files = await this.db.sourceInspectionFile.findMany({
       where: {
         skipped: false,
@@ -44,7 +52,31 @@ export class SourceRepository {
       take: 1000,
       select: { path: true, content: true },
     });
+    // The Terraform implementation stage uses the final application IR and approved
+    // cloud plan. Repository source is retrieved only by the semantic analyzer.
     return { snapshot, files };
+  }
+  async cachedAnalyses(
+    ownerId: string,
+    projectId: string,
+    connectionId: string,
+  ) {
+    const previous = await this.db.sourceInspection.findFirst({
+      where: {
+        projectId,
+        repositoryConnectionId: connectionId,
+        status: "CONCLUIDA",
+        expiresAt: { gt: new Date() },
+        project: { ownerId, archivedAt: null },
+        connection: {
+          disconnectedAt: null,
+          installation: { ownerId, status: "ACTIVE" },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      select: { files: { select: { analysis: true } } },
+    });
+    return previous?.files.map((f) => f.analysis).filter(Boolean) ?? [];
   }
   // Maintenance only: used by the guarded disposable-database test entrypoint.
   seedUpdateInspection(args: Prisma.SourceInspectionUpdateArgs) {
@@ -207,6 +239,15 @@ export class SourceRepository {
           leaseId: null,
           lockedUntil: null,
           errorCode: null,
+          ...((
+            data.inspectionReport as { metrics?: Prisma.InputJsonValue } | null
+          )?.metrics
+            ? {
+                analysisMetrics: (
+                  data.inspectionReport as { metrics: Prisma.InputJsonValue }
+                ).metrics,
+              }
+            : {}),
         },
       });
       return snapshot;
@@ -323,15 +364,17 @@ export class SourceRepository {
       throw new NotFoundException(
         "Arquivo não indexado. Confira a cobertura da inspeção.",
       );
-    const content = file.content.slice(offset, offset + 4000);
+    const safeContent = sanitizeAnalysisSource(path, file.content);
+    const content = safeContent.slice(offset, offset + 4000);
     return {
       inspectionId: job.id,
       commitSha: job.commitSha,
       path,
       offset,
       content,
+      literalValuesRemoved: true,
       nextOffset:
-        offset + content.length < file.content.length
+        offset + content.length < safeContent.length
           ? offset + content.length
           : null,
     };
