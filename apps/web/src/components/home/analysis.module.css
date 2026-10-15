@@ -1,0 +1,177 @@
+/* ---------- Thinking ---------- */
+.thinking {
+  display: flex;
+  flex-direction: column;
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.thinkingHead {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  color: var(--ink-3);
+  font-size: 14px;
+  font-weight: 500;
+  transition: color 160ms var(--ease-out);
+}
+
+.thinkingHead:hover {
+  color: var(--ink);
+}
+
+.thinkingHead > svg:first-child {
+  color: var(--brand-ink);
+}
+
+.thinking[data-state="failed"] .thinkingHead > svg:first-child {
+  color: var(--danger-ink);
+}
+
+.chevron {
+  transition: transform 160ms var(--ease-out);
+}
+
+.chevron[data-open] {
+  transform: rotate(180deg);
+}
+
+.thinkingBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 6px 0 0 7px;
+  padding: 2px 0 2px 18px;
+  border-left: 1px solid var(--line);
+  animation: infrai-fade-in 200ms var(--ease-out);
+}
+
+.steps,
+.tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--ink-4);
+}
+
+.steps li svg {
+  flex: none;
+  color: var(--ink-5);
+}
+
+.steps li[data-state="done"] {
+  color: var(--ink-2);
+}
+
+.steps li[data-state="done"] svg {
+  color: var(--success);
+}
+
+.steps li[data-state="current"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.steps li[data-state="current"] svg {
+  color: var(--brand-ink);
+}
+
+.tools li {
+  font: 400 12px/1.4 var(--font-mono);
+  color: var(--ink-4);
+}
+
+.tools li::before {
+  content: "↳ ";
+  color: var(--ink-5);
+}
+
+/* ---------- Proposal card ---------- */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+  animation: infrai-fade-in 240ms var(--ease-out);
+}
+
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cardTitle {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.cardFacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.cardTotal {
+  font: 600 26px/1.1 var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.cardTotal small {
+  margin-left: 2px;
+  font: 500 14px var(--font-body);
+  color: var(--ink-3);
+}
+
+.cardMeta {
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+.cardStack {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stackTag {
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.cardFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.cardFoot span {
+  font-size: 13px;
+  color: var(--ink-4);
+}

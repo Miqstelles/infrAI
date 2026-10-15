@@ -145,6 +145,11 @@
   background: var(--brand-hover);
 }
 
+.send[data-stop] {
+  background: var(--ink);
+  color: var(--bg);
+}
+
 .hint {
   margin-top: -14px;
   font-size: 13px;
@@ -256,6 +261,8 @@
   flex-direction: column;
   gap: 16px;
   padding-top: 4px;
+  font-size: 15px;
+  line-height: 1.6;
 }
 
 .aiBody > p {
@@ -278,10 +285,56 @@
   font-weight: 600;
 }
 
+.failed {
+  font-size: 15px;
+  color: var(--danger-ink);
+}
+
+.inlineAction {
+  align-self: flex-start;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  transition: border-color 160ms var(--ease-out);
+}
+
+.inlineAction:hover {
+  border-color: var(--brand);
+}
+
+.inlineAction svg {
+  color: var(--brand-ink);
+}
+
+.pendingRow {
+  width: 100%;
+  max-width: 760px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 15px;
+  color: var(--ink-4);
+}
+
 .replyWrap {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
   padding: 0 32px 28px;
+}
+
+.replyWrap > p {
+  width: 100%;
+  max-width: 792px;
 }
 
 .reply {

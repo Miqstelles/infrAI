@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  Fragment,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -18,18 +20,25 @@ import {
   Paperclip,
   SlidersHorizontal,
   Sparkles,
+  Square,
   SquarePen,
 } from "lucide-react";
 import type { ProjectSummary } from "../../infrastructure/agent/api-client";
 import { useApiResource } from "../../infrastructure/agent/use-api-resource";
 import { saveIdeaDraft } from "../../lib/idea-draft";
+import { isKickoffMessage } from "../../lib/kickoff";
+import { projectNameFromIdea } from "../../lib/project-name";
+import { proposalFromDraft } from "../../lib/proposal";
+import { RichText } from "../approval/rich-text";
 import { firstName, signOut, useRequiredSession } from "../auth/auth-provider";
 import { CloudMark } from "../brand/logo";
 import { GitHubIcon } from "../brand/github-icon";
 import { ChoiceCard } from "../ui/choice-card";
 import { FullScreenStatus } from "../ui/full-screen-status";
 import { ThemeToggle } from "../ui/theme-toggle";
+import { ProposalCard, ThinkingBlock } from "./idea-analysis";
 import { Sidebar } from "./sidebar";
+import { useIdeaChat } from "./use-idea-chat";
 import styles from "./home.module.css";
 
 const MIN_IDEA_LENGTH = 10;
@@ -58,10 +67,35 @@ function Home({ session }: { session: Session }) {
   const [sentText, setSentText] = useState<string | null>(null);
   const [hint, setHint] = useState("");
   const [salutation, setSalutation] = useState("Olá");
+  /** The user's answer to "who picks the stack", once the AI was chosen. */
+  const [decision, setDecision] = useState<string | null>(null);
+  const chat = useIdeaChat(reload);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const replyRef = useRef<HTMLInputElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
   const name = firstName(session.user);
   const hasText = text.trim().length > 0;
+
+  const turns = chat.session?.turns ?? [];
+  const kickoffTurn = turns.findLast((turn) =>
+    isKickoffMessage(turn.userMessage),
+  );
+  const followUps = turns.filter((turn) => !isKickoffMessage(turn.userMessage));
+  const draft = chat.session?.draft ?? null;
+  const proposal = useMemo(
+    () => (draft ? proposalFromDraft(draft) : null),
+    [draft],
+  );
+  const thinking = chat.thinking;
+  const analyzing = !!thinking && thinking.finishedAt === null;
+  const analysisFailed =
+    !!thinking && !analyzing && (!!thinking.error || !kickoffTurn?.answer);
+  const canFollowUp = !!chat.session && !chat.busy;
+  // The proposal closes the latest answer, until a new request is on its way.
+  const cardAfter =
+    proposal && chat.projectId && !chat.pending
+      ? (followUps[followUps.length - 1]?.id ?? kickoffTurn?.id)
+      : undefined;
 
   useEffect(() => {
     setSalutation(greeting(new Date()));
@@ -70,29 +104,58 @@ function Home({ session }: { session: Session }) {
   useEffect(() => {
     if (sentText === null) composerRef.current?.focus();
     else replyRef.current?.focus();
-  }, [sentText]);
+  }, [sentText, analyzing]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+  }, [
+    decision,
+    thinking?.step,
+    thinking?.finishedAt,
+    turns.length,
+    chat.pending,
+  ]);
 
   function reset() {
+    chat.reset();
+    setDecision(null);
     setSentText(null);
     setText("");
     setHint("");
   }
 
-  function startIdea(mode: "ai" | "custom") {
+  function startIdea(mode: "ai" | "custom", reply?: string) {
     if (!sentText) return;
+    if (mode === "ai") {
+      // The analysis runs right here in the conversation.
+      setDecision(reply ?? "Pode decidir a stack por mim.");
+      setText("");
+      chat.start(sentText);
+      return;
+    }
     saveIdeaDraft({ description: sentText });
-    router.push(
-      mode === "ai" ? "/projetos/novo/ideia?modo=ia" : "/projetos/novo/ideia",
-    );
+    router.push("/projetos/novo/ideia");
+  }
+
+  function followUp(value: string) {
+    if (!canFollowUp) return;
+    setText("");
+    void chat.send(value).then((sent) => {
+      if (!sent) setText((current) => current || value);
+    });
   }
 
   function send() {
     const value = text.trim();
     if (!value) return;
+    if (decision !== null) {
+      followUp(value);
+      return;
+    }
     if (sentText !== null) {
       if (/c[óo]digo|repo|github/i.test(value))
         router.push("/projetos/novo/codigo");
-      else if (/decid|ia escolh|tanto faz/i.test(value)) startIdea("ai");
+      else if (/decid|ia escolh|tanto faz/i.test(value)) startIdea("ai", value);
       else startIdea("custom");
       return;
     }
@@ -242,7 +305,11 @@ function Home({ session }: { session: Session }) {
         ) : (
           <>
             <div className={styles.chatHeader}>
-              <span>Nova recomendação</span>
+              <span>
+                {chat.projectId && sentText
+                  ? projectNameFromIdea(sentText)
+                  : "Nova recomendação"}
+              </span>
             </div>
             <div className={styles.thread} aria-live="polite">
               <div className={styles.userRow}>
@@ -255,30 +322,131 @@ function Home({ session }: { session: Session }) {
                     Boa ideia. Quer que eu escolha a stack ou prefere definir
                     você mesmo?
                   </p>
-                  <div className={styles.choices}>
-                    <ChoiceCard
-                      icon={Sparkles}
-                      title="Deixar a IA decidir"
-                      description="Escolho tudo com base na descrição e explico cada escolha na proposta."
-                      onSelect={() => startIdea("ai")}
-                    />
-                    <ChoiceCard
-                      icon={SlidersHorizontal}
-                      title="Escolher minha stack"
-                      description="Você define cada camada. Pode deixar alguma para a IA."
-                      onSelect={() => startIdea("custom")}
-                    />
-                  </div>
-                  <span className={styles.alternative}>
-                    Já tem código?{" "}
-                    <Link href="/projetos/novo/codigo">
-                      Importar repositório do GitHub
-                    </Link>
-                  </span>
+                  {decision === null ? (
+                    <>
+                      <div className={styles.choices}>
+                        <ChoiceCard
+                          icon={Sparkles}
+                          title="Deixar a IA decidir"
+                          description="Escolho tudo com base na descrição e explico cada escolha na proposta."
+                          onSelect={() => startIdea("ai")}
+                        />
+                        <ChoiceCard
+                          icon={SlidersHorizontal}
+                          title="Escolher minha stack"
+                          description="Você define cada camada. Pode deixar alguma para a IA."
+                          onSelect={() => startIdea("custom")}
+                        />
+                      </div>
+                      <span className={styles.alternative}>
+                        Já tem código?{" "}
+                        <Link href="/projetos/novo/codigo">
+                          Importar repositório do GitHub
+                        </Link>
+                      </span>
+                    </>
+                  ) : null}
                 </div>
               </div>
+
+              {decision !== null ? (
+                <>
+                  <div className={styles.userRow}>
+                    <div className={styles.userBubble}>{decision}</div>
+                  </div>
+                  <div className={styles.aiRow}>
+                    <CloudMark
+                      size={30}
+                      className={analyzing ? "pulse" : undefined}
+                    />
+                    <div className={styles.aiBody}>
+                      {thinking ? (
+                        <ThinkingBlock
+                          thinking={thinking}
+                          calls={kickoffTurn?.calls ?? []}
+                        />
+                      ) : null}
+                      {analysisFailed ? (
+                        <>
+                          <p className="notice notice-error" role="alert">
+                            {thinking?.error ||
+                              "Não consegui concluir a análise. Nada foi perdido."}
+                          </p>
+                          <button
+                            type="button"
+                            className={styles.inlineAction}
+                            onClick={() => void chat.retry()}
+                          >
+                            <Sparkles size={14} aria-hidden="true" />
+                            Tentar de novo
+                          </button>
+                        </>
+                      ) : !analyzing && kickoffTurn?.answer ? (
+                        <RichText text={kickoffTurn.answer} />
+                      ) : null}
+                      {proposal &&
+                      chat.projectId &&
+                      cardAfter === kickoffTurn?.id ? (
+                        <ProposalCard
+                          proposal={proposal}
+                          projectId={chat.projectId}
+                        />
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {followUps.map((turn) => (
+                    <Fragment key={turn.id}>
+                      <div className={styles.userRow}>
+                        <div className={styles.userBubble}>
+                          {turn.userMessage}
+                        </div>
+                      </div>
+                      <div className={styles.aiRow}>
+                        <CloudMark size={30} />
+                        <div className={styles.aiBody}>
+                          {turn.answer ? (
+                            <RichText text={turn.answer} />
+                          ) : (
+                            <p className={styles.failed}>
+                              Não consegui concluir esta resposta. Envie a
+                              mensagem de novo.
+                            </p>
+                          )}
+                          {proposal &&
+                          chat.projectId &&
+                          cardAfter === turn.id ? (
+                            <ProposalCard
+                              proposal={proposal}
+                              projectId={chat.projectId}
+                            />
+                          ) : null}
+                        </div>
+                      </div>
+                    </Fragment>
+                  ))}
+
+                  {chat.pending ? (
+                    <>
+                      <div className={styles.userRow}>
+                        <div className={styles.userBubble}>{chat.pending}</div>
+                      </div>
+                      <div className={styles.pendingRow} role="status">
+                        <CloudMark size={30} className="pulse" />
+                        <span>Ajustando a proposta…</span>
+                      </div>
+                    </>
+                  ) : null}
+                </>
+              ) : null}
+              <div ref={endRef} />
             </div>
             <div className={styles.replyWrap}>
+              {chat.error ? (
+                <p className="notice notice-error" role="alert">
+                  {chat.error}
+                </p>
+              ) : null}
               <form className={styles.reply} onSubmit={onSubmit}>
                 <label htmlFor="home-reply" className="visually-hidden">
                   Sua resposta
@@ -287,18 +455,41 @@ function Home({ session }: { session: Session }) {
                   id="home-reply"
                   ref={replyRef}
                   value={text}
+                  maxLength={4000}
                   onChange={(event) => setText(event.target.value)}
-                  placeholder="Responda “decida por mim” ou “quero escolher”"
+                  placeholder={
+                    decision === null
+                      ? "Responda “decida por mim” ou “quero escolher”"
+                      : chat.busy
+                        ? "A IA está pensando…"
+                        : "Pedir mudança à IA…"
+                  }
                 />
-                <button
-                  type="submit"
-                  className={styles.send}
-                  data-size="sm"
-                  data-active={hasText || undefined}
-                  aria-label="Enviar resposta"
-                >
-                  <ArrowUp size={16} />
-                </button>
+                {chat.busy ? (
+                  <button
+                    type="button"
+                    className={styles.send}
+                    data-size="sm"
+                    data-stop
+                    onClick={chat.interrupt}
+                    aria-label="Interromper a IA"
+                  >
+                    <Square size={13} fill="currentColor" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className={styles.send}
+                    data-size="sm"
+                    data-active={
+                      (hasText && (decision === null || canFollowUp)) ||
+                      undefined
+                    }
+                    aria-label="Enviar resposta"
+                  >
+                    <ArrowUp size={16} />
+                  </button>
+                )}
               </form>
             </div>
           </>
