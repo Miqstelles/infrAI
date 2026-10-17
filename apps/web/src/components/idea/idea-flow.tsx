@@ -18,15 +18,13 @@ import {
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
+import { errorMessage } from "../../infrastructure/agent/api-client";
 import {
-  apiRequest,
-  errorMessage,
-} from "../../infrastructure/agent/api-client";
-import {
-  ensureActiveSession,
-  isAgentEnabled,
-  sendAgentMessage,
-} from "../../infrastructure/agent/agent-client";
+  AI_STACK_LINE,
+  analyzeIdea,
+  assertAgentEnabled,
+  createIdeaProject,
+} from "../../infrastructure/agent/idea-project";
 import {
   AI_DECIDES,
   clearIdeaDraft,
@@ -36,8 +34,6 @@ import {
   type StackChoice,
   type StackLayer,
 } from "../../lib/idea-draft";
-import { ideaKickoffMessage, isKickoffMessage } from "../../lib/kickoff";
-import { projectNameFromIdea } from "../../lib/project-name";
 import { useRequiredSession } from "../auth/auth-provider";
 import { CloudMark } from "../brand/logo";
 import { FlowHeader } from "../flow/flow-header";
@@ -108,7 +104,7 @@ type Mode = "ai" | "custom";
 type Phase = "stack" | "analysis";
 
 function stackLine(mode: Mode, stack: StackChoice): string {
-  if (mode === "ai") return "todas as camadas: IA decide";
+  if (mode === "ai") return AI_STACK_LINE;
   return LAYERS.map(
     (layer) =>
       `${layer.label}: ${stack[layer.id] === AI_DECIDES ? "IA decide" : stack[layer.id]}`,
@@ -180,44 +176,21 @@ function Flow({
       setError("");
       setStep(0);
       try {
-        if (!(await isAgentEnabled(controller.signal)))
-          throw new Error(
-            "O consultor de IA está desligado nesta API. Ative AGENT_ENABLED e GLM_API_KEY para gerar a proposta.",
-          );
+        await assertAgentEnabled(controller.signal);
         const line = stackLine(analysisMode, analysisStack);
         if (!projectId.current) {
-          const description = `${draft.description.trim().slice(0, 3600)}\n\nStack: ${line}.`;
-          const project = await apiRequest<{ id: string }>("/projects", {
-            method: "POST",
-            body: JSON.stringify({
-              name: projectNameFromIdea(draft.description),
-              origin: "GREENFIELD",
-              description,
-            }),
-            signal: controller.signal,
-          });
-          projectId.current = project.id;
-          saveIdeaDraft({ ...draft, projectId: project.id });
+          projectId.current = await createIdeaProject(
+            draft.description,
+            line,
+            controller.signal,
+          );
+          saveIdeaDraft({ ...draft, projectId: projectId.current });
         }
         controller.signal.throwIfAborted();
         setStep(1);
         timers.current.push(window.setTimeout(() => setStep(2), 8000));
         timers.current.push(window.setTimeout(() => setStep(3), 20000));
-        const agentSession = await ensureActiveSession(
-          projectId.current,
-          controller.signal,
-        );
-        const alreadyAnswered = agentSession.turns.some(
-          (turn) =>
-            isKickoffMessage(turn.userMessage) && turn.status === "COMPLETED",
-        );
-        if (!alreadyAnswered)
-          await sendAgentMessage(
-            agentSession.id,
-            ideaKickoffMessage(line),
-            crypto.randomUUID(),
-            controller.signal,
-          );
+        await analyzeIdea(projectId.current, line, controller.signal);
         if (abort.current !== controller) return;
         clearTimers();
         setStep(4);
