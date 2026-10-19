@@ -39,7 +39,8 @@ const SIGNALS = [
   OWNED_PRODUCT,
   /\bja (?:existe|esta|fiz|desenvolvi|criei|construi|programei)\b/,
   /(?<!\bnao )\b(?:esta|estamos|rodando|roda) (?:no ar|em producao)\b/,
-  /(?<!\bnao )\b(?:esta|ta) pront[oa]\b/,
+  // Only the product itself being ready counts, not "o protótipo está pronto".
+  new RegExp(`\\b(?:${NOUNS}|codigo|ele|ela) (?:ja )?(?:esta|ta) pront[oa]\\b`),
   /(?<!\b(?:nao|nem) (?:quero|vou|preciso|pretendo|planejo) )\bmigrar\b/,
   OWNED_CODE,
   /(?<!\b(?:nao|nem) )\b(?:tenho|temos) (?:o |um |meu |nosso )?(?:codigo|repositorio|repo)\b/,
@@ -93,7 +94,7 @@ export function saysHasCode(answer: string): boolean {
   const value = plain(answer);
   const denies =
     /^(?:nao|ainda nao|nada|nenhum)\b/.test(value) ||
-    /\b(?:(?:nao|nem) (?:tenho|temos|existe)|(?:sem|nenhum) (?:codigo|repositorio|repo)|so (?:a )?ideia|ainda nao|planejando|pensando|comecando|vou (?:criar|fazer|comecar|programar|escrever))\b/.test(
+    /\b(?:(?:nao|nem) (?:tenho|temos|existe)|(?:sem|nenhum) (?:codigo|repositorio|repo)|so (?:a )?ideia|ainda nao|(?:planejando|pensando em|comecando|vou (?:criar|fazer|comecar|programar|escrever)) (?:o |a )?(?:codigo|app|aplicativo|sistema|projeto))\b/.test(
       value,
     );
   if (denies) return false;
