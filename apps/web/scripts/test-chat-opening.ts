@@ -21,6 +21,7 @@ test("should recognize messages about a product that already exists", () => {
     "Tenho um app em produção, mas não tenho repositório",
     "já tenho o código pronto, só falta a infra",
     "O repositório está no GitLab",
+    "Ainda não tenho meu app publicado, mas ele está pronto para deploy",
   ];
 
   // Act
@@ -48,6 +49,8 @@ test("should keep new ideas on the idea path", () => {
     "Quero um app que gera código para professores",
     "Não quero migrar nada, quero um app novo",
     "Ainda não está no ar, é só um protótipo no Figma",
+    "Ainda não está pronto, é só uma ideia",
+    "Quero que o app esteja pronto até março",
   ];
 
   // Act
@@ -117,6 +120,8 @@ test("should read typed answers about the code", () => {
     ["Estou sem código", false],
     ["nenhum código ainda", false],
     ["Tenho código, mas estou sem acesso ao GitHub", true],
+    ["Ainda estou planejando o código", false],
+    ["vou começar o código mês que vem", false],
     ["acho que não", false],
     ["não sei", false],
     ["só a ideia por enquanto", false],
