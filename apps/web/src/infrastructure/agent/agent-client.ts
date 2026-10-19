@@ -123,13 +123,18 @@ export async function waitUntilFree(
   return current;
 }
 
-/** Sends once the conversation is free, waiting out a turn that holds it. */
+/**
+ * Sends once the conversation is free, waiting out a turn that holds it.
+ * `done` skips the message when the conversation already did what it asks.
+ */
 export async function sendWhenFree(
   session: AgentSession,
   message: string,
   signal?: AbortSignal,
+  done?: (session: AgentSession) => boolean,
 ): Promise<AgentSession> {
   let current = await waitUntilFree(session, signal);
+  if (done?.(current)) return current;
   try {
     // A fresh id per attempt: reusing one would return the failed turn.
     return await sendAgentMessage(
@@ -143,6 +148,8 @@ export async function sendWhenFree(
     if (!(cause instanceof ApiError && cause.status === 409)) throw cause;
     current = await waitUntilFree(await getSession(current.id, signal), signal);
     if (current.status !== "ACTIVE") throw cause;
+    // The request that held it, e.g. in another tab, may have done the job.
+    if (done?.(current)) return current;
     return sendAgentMessage(current.id, message, crypto.randomUUID(), signal);
   }
 }

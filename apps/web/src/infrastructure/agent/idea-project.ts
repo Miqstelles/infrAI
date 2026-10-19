@@ -4,7 +4,6 @@ import {
   ensureActiveSession,
   isAgentEnabled,
   sendWhenFree,
-  waitUntilFree,
 } from "./agent-client";
 import { apiRequest, type AgentSession } from "./api-client";
 
@@ -41,14 +40,16 @@ export async function analyzeIdea(
   stackLine: string,
   signal?: AbortSignal,
 ): Promise<AgentSession> {
-  // A kickoff still running may finish while we wait; checked only after.
-  const session = await waitUntilFree(
+  return sendWhenFree(
     await ensureActiveSession(projectId, signal),
+    ideaKickoffMessage(stackLine),
     signal,
+    kickoffAnswered,
   );
-  const alreadyAnswered = session.turns.some(
+}
+
+function kickoffAnswered(session: AgentSession): boolean {
+  return session.turns.some(
     (turn) => isKickoffMessage(turn.userMessage) && turn.status === "COMPLETED",
   );
-  if (alreadyAnswered) return session;
-  return sendWhenFree(session, ideaKickoffMessage(stackLine), signal);
 }
