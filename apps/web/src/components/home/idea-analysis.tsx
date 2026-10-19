@@ -76,7 +76,7 @@ export function ThinkingBlock({
 
   const elapsed = seconds(thinking.startedAt, thinking.finishedAt ?? now);
   const label = running
-    ? `Pensando · ${elapsed}s`
+    ? "Pensando"
     : failed
       ? "A análise parou"
       : `Pensou por ${elapsed}s`;
@@ -99,7 +99,11 @@ export function ThinkingBlock({
           className={running ? "spin" : undefined}
           aria-hidden="true"
         />
-        <span>{label}</span>
+        <span>
+          {label}
+          {/* Kept out of the live thread, or readers announce every tick. */}
+          {running ? <span aria-hidden="true"> · {elapsed}s</span> : null}
+        </span>
         <ChevronDown
           size={15}
           className={styles.chevron}
