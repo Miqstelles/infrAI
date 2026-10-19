@@ -16,6 +16,7 @@ import {
   ArrowUp,
   FolderGit2,
   History,
+  Lightbulb,
   LogOut,
   Paperclip,
   SlidersHorizontal,
@@ -25,6 +26,12 @@ import {
 } from "lucide-react";
 import type { ProjectSummary } from "../../infrastructure/agent/api-client";
 import { useApiResource } from "../../infrastructure/agent/use-api-resource";
+import {
+  IDEA_REPLY,
+  NO_CODE_REPLY,
+  openingReply,
+  saysHasCode,
+} from "../../lib/chat-opening";
 import { saveIdeaDraft } from "../../lib/idea-draft";
 import { isKickoffMessage } from "../../lib/kickoff";
 import { projectNameFromIdea } from "../../lib/project-name";
@@ -39,6 +46,7 @@ import { ThemeToggle } from "../ui/theme-toggle";
 import { ProposalCard, ThinkingBlock } from "./idea-analysis";
 import { Sidebar } from "./sidebar";
 import { useIdeaChat } from "./use-idea-chat";
+import { useTyping } from "./use-typing";
 import styles from "./home.module.css";
 
 const MIN_IDEA_LENGTH = 10;
@@ -69,12 +77,20 @@ function Home({ session }: { session: Session }) {
   const [salutation, setSalutation] = useState("Olá");
   /** The user's answer to "who picks the stack", once the AI was chosen. */
   const [decision, setDecision] = useState<string | null>(null);
+  /** The "no code yet" answer, asked when the idea says the product exists. */
+  const [codeAnswer, setCodeAnswer] = useState<string | null>(null);
+  const { typing, type: typeReply, stop: stopTyping } = useTyping();
   const chat = useIdeaChat(reload);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const replyRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const name = firstName(session.user);
   const hasText = text.trim().length > 0;
+  const opening = useMemo(
+    () => (sentText === null ? null : openingReply(sentText)),
+    [sentText],
+  );
+  const askingCode = !!opening?.existing && codeAnswer === null;
 
   const turns = chat.session?.turns ?? [];
   const kickoffTurn = turns.findLast((turn) =>
@@ -110,6 +126,8 @@ function Home({ session }: { session: Session }) {
     endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [
     decision,
+    codeAnswer,
+    typing,
     thinking?.step,
     thinking?.finishedAt,
     turns.length,
@@ -118,6 +136,8 @@ function Home({ session }: { session: Session }) {
 
   function reset() {
     chat.reset();
+    stopTyping();
+    setCodeAnswer(null);
     setDecision(null);
     setSentText(null);
     setText("");
@@ -137,6 +157,12 @@ function Home({ session }: { session: Session }) {
     router.push("/projetos/novo/ideia");
   }
 
+  function answerNoCode(reply: string) {
+    setCodeAnswer(reply);
+    setText("");
+    typeReply(NO_CODE_REPLY);
+  }
+
   function followUp(value: string) {
     if (!canFollowUp) return;
     setText("");
@@ -153,7 +179,12 @@ function Home({ session }: { session: Session }) {
       return;
     }
     if (sentText !== null) {
-      if (/c[óo]digo|repo|github/i.test(value))
+      // The scripted reply is still being "typed".
+      if (typing) return;
+      if (askingCode && saysHasCode(value))
+        router.push("/projetos/novo/codigo");
+      else if (askingCode) answerNoCode(value);
+      else if (/c[óo]digo|repo|github/i.test(value))
         router.push("/projetos/novo/codigo");
       else if (/decid|ia escolh|tanto faz/i.test(value)) startIdea("ai", value);
       else startIdea("custom");
@@ -166,7 +197,58 @@ function Home({ session }: { session: Session }) {
     setHint("");
     setSentText(value);
     setText("");
+    typeReply(openingReply(value).reply);
   }
+
+  /** The "who picks the stack" turn, with its choices until one is made. */
+  function stackQuestion(reply: string, offerImport: boolean) {
+    return (
+      <div className={styles.aiRow}>
+        <CloudMark size={30} />
+        <div className={styles.aiBody}>
+          <p>{reply}</p>
+          {decision === null ? (
+            <>
+              <div className={styles.choices}>
+                <ChoiceCard
+                  icon={Sparkles}
+                  title="Deixar a IA decidir"
+                  description="Escolho tudo com base na descrição e explico cada escolha na proposta."
+                  onSelect={() => startIdea("ai")}
+                />
+                <ChoiceCard
+                  icon={SlidersHorizontal}
+                  title="Escolher minha stack"
+                  description="Você define cada camada. Pode deixar alguma para a IA."
+                  onSelect={() => startIdea("custom")}
+                />
+              </div>
+              {offerImport ? (
+                <span className={styles.alternative}>
+                  Já tem código?{" "}
+                  <Link href="/projetos/novo/codigo">
+                    Importar repositório do GitHub
+                  </Link>
+                </span>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  const typingRow = (
+    <div className={styles.pendingRow} role="status">
+      <CloudMark size={30} />
+      <span className={styles.typing} aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </span>
+      <span className="visually-hidden">A IA está digitando</span>
+    </div>
+  );
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -315,39 +397,45 @@ function Home({ session }: { session: Session }) {
               <div className={styles.userRow}>
                 <div className={styles.userBubble}>{sentText}</div>
               </div>
-              <div className={styles.aiRow}>
-                <CloudMark size={30} />
-                <div className={styles.aiBody}>
-                  <p>
-                    Boa ideia. Quer que eu escolha a stack ou prefere definir
-                    você mesmo?
-                  </p>
-                  {decision === null ? (
-                    <>
+              {typing && codeAnswer === null ? (
+                typingRow
+              ) : opening?.existing ? (
+                <div className={styles.aiRow}>
+                  <CloudMark size={30} />
+                  <div className={styles.aiBody}>
+                    <p>{opening.reply}</p>
+                    {codeAnswer === null ? (
                       <div className={styles.choices}>
                         <ChoiceCard
-                          icon={Sparkles}
-                          title="Deixar a IA decidir"
-                          description="Escolho tudo com base na descrição e explico cada escolha na proposta."
-                          onSelect={() => startIdea("ai")}
+                          icon={FolderGit2}
+                          title="Sim, importar do GitHub"
+                          description="Conecto sua conta, leio o código e recomendo a infra para ele."
+                          onSelect={() => router.push("/projetos/novo/codigo")}
                         />
                         <ChoiceCard
-                          icon={SlidersHorizontal}
-                          title="Escolher minha stack"
-                          description="Você define cada camada. Pode deixar alguma para a IA."
-                          onSelect={() => startIdea("custom")}
+                          icon={Lightbulb}
+                          title="Ainda não tenho código"
+                          description="Começamos pela ideia e escolhemos a stack juntos."
+                          onSelect={() =>
+                            answerNoCode("Ainda não tenho código.")
+                          }
                         />
                       </div>
-                      <span className={styles.alternative}>
-                        Já tem código?{" "}
-                        <Link href="/projetos/novo/codigo">
-                          Importar repositório do GitHub
-                        </Link>
-                      </span>
-                    </>
-                  ) : null}
+                    ) : null}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                stackQuestion(opening?.reply ?? IDEA_REPLY, true)
+              )}
+
+              {codeAnswer !== null ? (
+                <>
+                  <div className={styles.userRow}>
+                    <div className={styles.userBubble}>{codeAnswer}</div>
+                  </div>
+                  {typing ? typingRow : stackQuestion(NO_CODE_REPLY, false)}
+                </>
+              ) : null}
 
               {decision !== null ? (
                 <>
@@ -458,11 +546,15 @@ function Home({ session }: { session: Session }) {
                   maxLength={4000}
                   onChange={(event) => setText(event.target.value)}
                   placeholder={
-                    decision === null
-                      ? "Responda “decida por mim” ou “quero escolher”"
-                      : chat.busy
-                        ? "A IA está pensando…"
-                        : "Pedir mudança à IA…"
+                    typing
+                      ? "A IA está digitando…"
+                      : askingCode
+                        ? "Responda “sim” ou “ainda não”"
+                        : decision === null
+                          ? "Responda “decida por mim” ou “quero escolher”"
+                          : chat.busy
+                            ? "A IA está pensando…"
+                            : "Pedir mudança à IA…"
                   }
                 />
                 {chat.busy ? (
@@ -482,7 +574,9 @@ function Home({ session }: { session: Session }) {
                     className={styles.send}
                     data-size="sm"
                     data-active={
-                      (hasText && (decision === null || canFollowUp)) ||
+                      (hasText &&
+                        !typing &&
+                        (decision === null || canFollowUp)) ||
                       undefined
                     }
                     aria-label="Enviar resposta"
