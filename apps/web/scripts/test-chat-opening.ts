@@ -18,6 +18,9 @@ test("should recognize messages about a product that already exists", () => {
     "Temos um SaaS rodando em produção na Heroku",
     "Quero migrar da Vercel para a AWS",
     "o backend já existe, falta o front",
+    "Tenho um app em produção, mas não tenho repositório",
+    "já tenho o código pronto, só falta a infra",
+    "O repositório está no GitLab",
   ];
 
   // Act
@@ -37,6 +40,12 @@ test("should keep new ideas on the idea path", () => {
     "quero criar o meu site de portfólio e colocar em produção logo",
     "Ainda não tenho código, é um app de enquetes",
     "tenho um app em mente, mas não tenho código nenhum",
+    "tenho um app em mente para barbearias",
+    "não tenho um app ainda, quero criar do zero",
+    "Quero criar um app que integra com GitHub",
+    "Quero um app que gera código para professores",
+    "Não quero migrar nada, quero um app novo",
+    "Ainda não está no ar, é só um protótipo no Figma",
   ];
 
   // Act
@@ -103,6 +112,8 @@ test("should read typed answers about the code", () => {
     ["já tenho o repositório", true],
     ["não", false],
     ["ainda não", false],
+    ["Estou sem código", false],
+    ["nenhum código ainda", false],
     ["só a ideia por enquanto", false],
     ["talvez", false],
   ];

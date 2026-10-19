@@ -23,20 +23,22 @@ const NOUNS = Object.keys(PRODUCTS).join("|");
 // "quero criar meu app" is still an idea, so a creation verb voids "meu".
 const CREATE =
   "(?:criar|fazer|construir|montar|lancar|desenvolver|programar|ter|abrir|comecar)";
+// "tenho um app em mente" is still an idea.
 const OWNED_PRODUCT = new RegExp(
-  `\\b(?:(?:tenho|temos) (?:um|uma|o|a|meu|minha|nosso|nossa)|(?<!${CREATE} (?:o |a )?)(?:meu|minha|nosso|nossa)) (${NOUNS})\\b`,
+  `\\b(?:(?<!\\b(?:nao|nem) )(?:tenho|temos) (?:um|uma|o|a|meu|minha|nosso|nossa)|(?<!${CREATE} (?:o |a )?)(?:meu|minha|nosso|nossa)) (${NOUNS})\\b(?! (?:em mente|na cabeca|pra criar|para criar|pra fazer|para fazer))`,
 );
-// Plain "no ar" or "em produção" also describe a launch, as in "colocar no ar".
+// Each negation only voids the claim it precedes, so "tenho um app, mas não
+// tenho repositório" still has an app. Plain "no ar" or "em produção" also
+// describe a launch, as in "colocar no ar", and naming code or GitHub is not
+// enough either ("um app que integra com GitHub"): the code has to be theirs.
 const SIGNALS = [
   OWNED_PRODUCT,
   /\bja (?:existe|esta|fiz|desenvolvi|criei|construi|programei)\b/,
-  /\b(?:esta|estamos|rodando|roda) (?:no ar|em producao)\b/,
-  /\b(?:codigo|repositorio|repo|github|gitlab|bitbucket|migrar)\b/,
-];
-const NEGATIONS = [
-  /\b(?:nao|nem) (?:tenho|temos|existe) (?:nenhum |nenhuma |um |uma |o |a )?(?:codigo|repositorio|repo|app|aplicativo|sistema|site|nada)\b/,
-  /\bainda nao (?:tenho|temos|existe|comecei)\b/,
-  /\bsem (?:codigo|repositorio)\b/,
+  /(?<!\bnao )\b(?:esta|estamos|rodando|roda) (?:no ar|em producao)\b/,
+  /(?<!\b(?:nao|nem) (?:quero|vou|preciso|pretendo|planejo) )\bmigrar\b/,
+  /\b(?:meu|nosso) (?:codigo|repositorio|repo)\b/,
+  /(?<!\b(?:nao|nem) )\b(?:tenho|temos) (?:o |um |meu |nosso )?(?:codigo|repositorio|repo)\b/,
+  /\b(?:esta|ta|fica|subi|subimos) (?:no|pro|para o) (?:github|gitlab|bitbucket)\b/,
 ];
 
 export const IDEA_REPLY =
@@ -55,7 +57,6 @@ function plain(text: string): string {
 /** Whether the first message says the product already exists, as code or live. */
 export function mentionsExistingApp(text: string): boolean {
   const value = plain(text);
-  if (NEGATIONS.some((pattern) => pattern.test(value))) return false;
   return SIGNALS.some((pattern) => pattern.test(value));
 }
 
@@ -81,7 +82,8 @@ export function openingReply(text: string): {
 /** Reads a typed answer to "is there code?"; anything unclear means no. */
 export function saysHasCode(answer: string): boolean {
   const value = plain(answer);
-  if (/\b(?:nao|ainda|nada|so (?:a )?ideia)\b/.test(value)) return false;
+  if (/\b(?:nao|ainda|nada|sem|nenhum|so (?:a )?ideia)\b/.test(value))
+    return false;
   return /\b(?:sim|tenho|temos|github|repo|repositorio|codigo|claro|isso|ja)\b/.test(
     value,
   );

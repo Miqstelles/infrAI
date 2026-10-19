@@ -157,11 +157,7 @@ function Home({ session }: { session: Session }) {
     router.push("/projetos/novo/ideia");
   }
 
-  function answerCode(hasCode: boolean, reply: string) {
-    if (hasCode) {
-      router.push("/projetos/novo/codigo");
-      return;
-    }
+  function answerNoCode(reply: string) {
     setCodeAnswer(reply);
     setText("");
     typeReply(NO_CODE_REPLY);
@@ -185,7 +181,9 @@ function Home({ session }: { session: Session }) {
     if (sentText !== null) {
       // The scripted reply is still being "typed".
       if (typing) return;
-      if (askingCode) answerCode(saysHasCode(value), value);
+      if (askingCode && saysHasCode(value))
+        router.push("/projetos/novo/codigo");
+      else if (askingCode) answerNoCode(value);
       else if (/c[óo]digo|repo|github/i.test(value))
         router.push("/projetos/novo/codigo");
       else if (/decid|ia escolh|tanto faz/i.test(value)) startIdea("ai", value);
@@ -412,14 +410,14 @@ function Home({ session }: { session: Session }) {
                           icon={FolderGit2}
                           title="Sim, importar do GitHub"
                           description="Conecto sua conta, leio o código e recomendo a infra para ele."
-                          onSelect={() => answerCode(true, "")}
+                          onSelect={() => router.push("/projetos/novo/codigo")}
                         />
                         <ChoiceCard
                           icon={Lightbulb}
                           title="Ainda não tenho código"
                           description="Começamos pela ideia e escolhemos a stack juntos."
                           onSelect={() =>
-                            answerCode(false, "Ainda não tenho código.")
+                            answerNoCode("Ainda não tenho código.")
                           }
                         />
                       </div>
