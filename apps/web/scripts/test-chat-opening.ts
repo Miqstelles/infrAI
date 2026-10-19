@@ -42,6 +42,8 @@ test("should keep new ideas on the idea path", () => {
     "tenho um app em mente, mas não tenho código nenhum",
     "tenho um app em mente para barbearias",
     "não tenho um app ainda, quero criar do zero",
+    "Ainda não tenho meu app",
+    "não tenho meu código no GitHub ainda",
     "Quero criar um app que integra com GitHub",
     "Quero um app que gera código para professores",
     "Não quero migrar nada, quero um app novo",
@@ -114,6 +116,9 @@ test("should read typed answers about the code", () => {
     ["ainda não", false],
     ["Estou sem código", false],
     ["nenhum código ainda", false],
+    ["Tenho código, mas estou sem acesso ao GitHub", true],
+    ["acho que não", false],
+    ["não sei", false],
     ["só a ideia por enquanto", false],
     ["talvez", false],
   ];

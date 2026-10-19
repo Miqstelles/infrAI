@@ -20,12 +20,16 @@ const PRODUCTS: Record<string, string> = {
   "loja virtual": "uma loja virtual",
 };
 const NOUNS = Object.keys(PRODUCTS).join("|");
-// "quero criar meu app" is still an idea, so a creation verb voids "meu".
+// "quero criar meu app" and "ainda não tenho meu app" are still ideas, so a
+// creation verb or a denial voids "meu"; so does "em mente" after the noun.
 const CREATE =
   "(?:criar|fazer|construir|montar|lancar|desenvolver|programar|ter|abrir|comecar)";
-// "tenho um app em mente" is still an idea.
+const DENIED = "(?:nao|nem) (?:tenho|temos)";
 const OWNED_PRODUCT = new RegExp(
-  `\\b(?:(?<!\\b(?:nao|nem) )(?:tenho|temos) (?:um|uma|o|a|meu|minha|nosso|nossa)|(?<!${CREATE} (?:o |a )?)(?:meu|minha|nosso|nossa)) (${NOUNS})\\b(?! (?:em mente|na cabeca|pra criar|para criar|pra fazer|para fazer))`,
+  `\\b(?:(?<!\\b(?:nao|nem) )(?:tenho|temos) (?:um|uma|o|a|meu|minha|nosso|nossa)|(?<!(?:${CREATE}|${DENIED}) (?:o |a )?)(?:meu|minha|nosso|nossa)) (${NOUNS})\\b(?! (?:em mente|na cabeca|pra criar|para criar|pra fazer|para fazer))`,
+);
+const OWNED_CODE = new RegExp(
+  `(?<!\\b${DENIED} (?:o )?)\\b(?:meu|nosso) (?:codigo|repositorio|repo)\\b`,
 );
 // Each negation only voids the claim it precedes, so "tenho um app, mas não
 // tenho repositório" still has an app. Plain "no ar" or "em produção" also
@@ -36,7 +40,7 @@ const SIGNALS = [
   /\bja (?:existe|esta|fiz|desenvolvi|criei|construi|programei)\b/,
   /(?<!\bnao )\b(?:esta|estamos|rodando|roda) (?:no ar|em producao)\b/,
   /(?<!\b(?:nao|nem) (?:quero|vou|preciso|pretendo|planejo) )\bmigrar\b/,
-  /\b(?:meu|nosso) (?:codigo|repositorio|repo)\b/,
+  OWNED_CODE,
   /(?<!\b(?:nao|nem) )\b(?:tenho|temos) (?:o |um |meu |nosso )?(?:codigo|repositorio|repo)\b/,
   /\b(?:esta|ta|fica|subi|subimos) (?:no|pro|para o) (?:github|gitlab|bitbucket)\b/,
 ];
@@ -79,11 +83,19 @@ export function openingReply(text: string): {
   };
 }
 
-/** Reads a typed answer to "is there code?"; anything unclear means no. */
+/**
+ * Reads a typed answer to "is there code?"; anything unclear means no. A
+ * denial counts only when it is about the code, so "tenho código, mas estou
+ * sem acesso ao GitHub" is a yes.
+ */
 export function saysHasCode(answer: string): boolean {
   const value = plain(answer);
-  if (/\b(?:nao|ainda|nada|sem|nenhum|so (?:a )?ideia)\b/.test(value))
-    return false;
+  const denies =
+    /^(?:nao|ainda nao|nada|nenhum)\b/.test(value) ||
+    /\b(?:(?:nao|nem) (?:tenho|temos|existe)|(?:sem|nenhum) (?:codigo|repositorio|repo)|so (?:a )?ideia|ainda nao)\b/.test(
+      value,
+    );
+  if (denies) return false;
   return /\b(?:sim|tenho|temos|github|repo|repositorio|codigo|claro|isso|ja)\b/.test(
     value,
   );
