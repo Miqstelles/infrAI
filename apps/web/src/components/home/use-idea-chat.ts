@@ -8,7 +8,7 @@ import {
 import {
   createSession,
   getSession,
-  sendAgentMessage,
+  sendWhenFree,
 } from "../../infrastructure/agent/agent-client";
 import {
   AI_STACK_LINE,
@@ -16,6 +16,7 @@ import {
   assertAgentEnabled,
   createIdeaProject,
 } from "../../infrastructure/agent/idea-project";
+import { isKickoffMessage } from "../../lib/kickoff";
 
 export type Thinking = {
   startedAt: number;
@@ -36,6 +37,8 @@ export function useIdeaChat(onProjectCreated: () => void) {
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState("");
   const abort = useRef<AbortController | null>(null);
+  /** Bumped by every run and reset, so late responses can tell they are stale. */
+  const generation = useRef(0);
   const timers = useRef<number[]>([]);
   const idea = useRef("");
   const project = useRef<string | null>(null);
@@ -56,6 +59,7 @@ export function useIdeaChat(onProjectCreated: () => void) {
   const analyze = useCallback(async () => {
     abort.current?.abort();
     clearTimers();
+    generation.current += 1;
     const controller = new AbortController();
     abort.current = controller;
     const step = (value: number) =>
@@ -91,8 +95,22 @@ export function useIdeaChat(onProjectCreated: () => void) {
       if (abort.current !== controller) return;
       clearTimers();
       setSession(next);
+      // A failed turn still has an answer: the API's own explanation.
+      const kickoff = next.turns.findLast((turn) =>
+        isKickoffMessage(turn.userMessage),
+      );
+      const failure =
+        kickoff?.status === "COMPLETED"
+          ? ""
+          : kickoff?.answer ||
+            "Não foi possível concluir a análise. Tente de novo.";
       setThinking(
-        (current) => current && { ...current, step: 4, finishedAt: Date.now() },
+        (current) =>
+          current && {
+            ...current,
+            finishedAt: Date.now(),
+            ...(failure ? { error: failure } : { step: 4 }),
+          },
       );
     } catch (cause) {
       // A newer run or a new conversation replaced this one.
@@ -130,6 +148,7 @@ export function useIdeaChat(onProjectCreated: () => void) {
       if (!message || !project.current || abort.current) return false;
       const controller = new AbortController();
       abort.current = controller;
+      const run = ++generation.current;
       setPending(message);
       setError("");
       let current = session?.status === "ACTIVE" ? session : null;
@@ -138,13 +157,7 @@ export function useIdeaChat(onProjectCreated: () => void) {
           current = await createSession(project.current, controller.signal);
           setSession(current);
         }
-        const next = await sendAgentMessage(
-          current.id,
-          message,
-          // A fresh id per attempt: reusing one would return the failed turn.
-          crypto.randomUUID(),
-          controller.signal,
-        );
+        const next = await sendWhenFree(current, message, controller.signal);
         if (abort.current === controller) setSession(next);
         return true;
       } catch (cause) {
@@ -156,7 +169,10 @@ export function useIdeaChat(onProjectCreated: () => void) {
         );
         if (current)
           void getSession(current.id)
-            .then(setSession)
+            .then((fresh) => {
+              // A retry or a new conversation may have started meanwhile.
+              if (generation.current === run) setSession(fresh);
+            })
             .catch(() => undefined);
         return false;
       } finally {
@@ -176,6 +192,7 @@ export function useIdeaChat(onProjectCreated: () => void) {
     abort.current = null;
     running?.abort();
     clearTimers();
+    generation.current += 1;
     idea.current = "";
     project.current = null;
     setProjectId(null);
