@@ -3,7 +3,7 @@ import { projectNameFromIdea } from "../../lib/project-name";
 import {
   ensureActiveSession,
   isAgentEnabled,
-  sendAgentMessage,
+  sendWhenFree,
 } from "./agent-client";
 import { apiRequest, type AgentSession } from "./api-client";
 
@@ -40,15 +40,16 @@ export async function analyzeIdea(
   stackLine: string,
   signal?: AbortSignal,
 ): Promise<AgentSession> {
-  const session = await ensureActiveSession(projectId, signal);
-  const alreadyAnswered = session.turns.some(
-    (turn) => isKickoffMessage(turn.userMessage) && turn.status === "COMPLETED",
-  );
-  if (alreadyAnswered) return session;
-  return sendAgentMessage(
-    session.id,
+  return sendWhenFree(
+    await ensureActiveSession(projectId, signal),
     ideaKickoffMessage(stackLine),
-    crypto.randomUUID(),
     signal,
+    kickoffAnswered,
+  );
+}
+
+function kickoffAnswered(session: AgentSession): boolean {
+  return session.turns.some(
+    (turn) => isKickoffMessage(turn.userMessage) && turn.status === "COMPLETED",
   );
 }
