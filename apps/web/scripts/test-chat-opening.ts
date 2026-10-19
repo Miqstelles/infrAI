@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  answerDiscovery,
+  beginDiscovery,
+  needsIdeaDiscovery,
+} from "../src/lib/idea-discovery";
+import {
   IDEA_REPLY,
   mentionsExistingApp,
   openingReply,
@@ -150,4 +155,96 @@ test("should type between one and three seconds", () => {
   // Assert
   assert.ok(target.every((delay) => delay >= 1000 && delay <= 3000));
   assert.ok(target[2]! > target[1]!);
+});
+
+test("should ask locally when no product idea has been provided", () => {
+  // Arrange
+  const messages = [
+    "nao tenho nenhuma ideia ainda",
+    "Não sei o que criar",
+    "quero criar um app",
+    "Olá, pode me ajudar?",
+    "Pode decidir por mim",
+    "Quero um sistema novo",
+    "Me dê uma ideia de aplicativo",
+    "Tenho uma ideia",
+  ];
+
+  // Act
+  const target = messages.filter((message) => !needsIdeaDiscovery(message));
+
+  // Assert
+  assert.deepEqual(target, []);
+});
+
+test("should preserve concrete ideas including an uncertain preamble", () => {
+  // Arrange
+  const messages = [
+    "Crie um app que seja como um to-do list para organizar minhas tarefas",
+    "Um app de lista de compras compartilhada",
+    "Quero um marketplace de artesanato",
+    "Uma landing page para minha barbearia",
+    "Ainda não tenho uma ideia completa, mas quero um sistema de agendamento para dentistas",
+    "Um jogo de corrida",
+  ];
+
+  // Act
+  const target = messages.filter(needsIdeaDiscovery);
+
+  // Assert
+  assert.deepEqual(target, []);
+});
+
+test("should collect discovery answers before allowing the stack decision", () => {
+  // Arrange
+  const initial = beginDiscovery();
+
+  // Act
+  const problem = answerDiscovery(
+    initial,
+    "Organizar os agendamentos da barbearia",
+  );
+  const audience = answerDiscovery(
+    problem,
+    "Barbeiros e clientes que marcam pelo WhatsApp",
+  );
+  const target = answerDiscovery(audience, "Reservar um horário sem conflitos");
+
+  // Assert
+  assert.equal(initial.description, null);
+  assert.equal(problem.description, null);
+  assert.equal(audience.description, null);
+  assert.match(problem.question, /Quem usaria/);
+  assert.match(audience.question, /primeira versão/);
+  assert.equal(
+    target.description,
+    "Objetivo ou problema: Organizar os agendamentos da barbearia\nPúblico e contexto de uso: Barbeiros e clientes que marcam pelo WhatsApp\nFuncionalidade principal da primeira versão: Reservar um horário sem conflitos",
+  );
+  assert.equal(target.turns.length, 3);
+  assert.equal(target.question, "");
+  assert.equal(answerDiscovery(target, "outra resposta"), target);
+});
+
+test("should keep asking when replies only delegate to AI or remain vague", () => {
+  // Arrange
+  const initial = beginDiscovery();
+  const replies = [
+    "não sei",
+    "tanto faz",
+    "pode decidir por mim",
+    "sim",
+    "IA escolhe",
+    "ok",
+    "oi",
+  ];
+
+  // Act
+  const target = replies.reduce(answerDiscovery, initial);
+
+  // Assert
+  assert.equal(target.description, null);
+  assert.deepEqual(target.answers, []);
+  assert.equal(target.turns.length, replies.length);
+  assert.match(target.question, /problema do seu dia a dia/);
+  assert.equal(answerDiscovery(initial, "  "), initial);
 });

@@ -11,9 +11,9 @@ export function ideaKickoffMessage(stackLine: string): string {
     `Stack: ${stackLine}.`,
     "Para as camadas marcadas como “IA decide”, escolha a tecnologia e justifique.",
     "Registre as escolhas da codebase em codebaseStack na proposta, usando as opções compatíveis com Better-T-Stack. Respeite as tecnologias já escolhidas pelo usuário. Inclua backend, banco, ORM e autenticação apenas quando necessários; para uma landing page ou SPA estática sem esses componentes, use none nas respectivas camadas.",
-    "Quando público, carga ou orçamento não estiverem informados, assuma valores razoáveis para um lançamento e liste-os nas premissas.",
+    "Quando carga ou orçamento não estiverem informados, assuma valores razoáveis para um lançamento e liste-os nas premissas.",
     "Consulte o catálogo e proponha o plano com custo. Se faltarem preços, use propor_arquitetura_sem_custo.",
-    "Apresente a primeira proposta antes de fazer perguntas. Não provisione recursos.",
+    "Antes de propor, confirme que o contexto descreve uma ideia concreta: o que o produto faz e qual problema resolve. Se não houver uma ideia ou o usuário disser que ainda não sabe o que criar, faça perguntas sobre objetivo, público e funcionalidade principal. Nesse caso, não consulte catálogo nem proponha arquitetura, stack ou codebase. Com uma ideia definida, apresente a primeira proposta sem exigir detalhes técnicos. Não provisione recursos.",
   ].join(" ");
 }
 

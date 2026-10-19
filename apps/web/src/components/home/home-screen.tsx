@@ -32,6 +32,12 @@ import {
   openingReply,
   saysHasCode,
 } from "../../lib/chat-opening";
+import {
+  answerDiscovery,
+  beginDiscovery,
+  needsIdeaDiscovery,
+  type Discovery,
+} from "../../lib/idea-discovery";
 import { saveIdeaDraft } from "../../lib/idea-draft";
 import { isKickoffMessage } from "../../lib/kickoff";
 import { projectNameFromIdea } from "../../lib/project-name";
@@ -73,6 +79,7 @@ function Home({ session }: { session: Session }) {
   const latest = data?.projects[0];
   const [text, setText] = useState("");
   const [sentText, setSentText] = useState<string | null>(null);
+  const [discovery, setDiscovery] = useState<Discovery | null>(null);
   const [hint, setHint] = useState("");
   const [salutation, setSalutation] = useState("Olá");
   /** The user's answer to "who picks the stack", once the AI was chosen. */
@@ -90,7 +97,9 @@ function Home({ session }: { session: Session }) {
     () => (sentText === null ? null : openingReply(sentText)),
     [sentText],
   );
-  const askingCode = !!opening?.existing && codeAnswer === null;
+  const discovering = discovery !== null && discovery.description === null;
+  const ideaDescription = discovery?.description ?? sentText;
+  const askingCode = !discovery && !!opening?.existing && codeAnswer === null;
 
   const turns = chat.session?.turns ?? [];
   const kickoffTurn = turns.findLast((turn) =>
@@ -126,6 +135,7 @@ function Home({ session }: { session: Session }) {
     endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [
     decision,
+    discovery,
     codeAnswer,
     typing,
     thinking?.step,
@@ -137,6 +147,7 @@ function Home({ session }: { session: Session }) {
   function reset() {
     chat.reset();
     stopTyping();
+    setDiscovery(null);
     setCodeAnswer(null);
     setDecision(null);
     setSentText(null);
@@ -145,15 +156,15 @@ function Home({ session }: { session: Session }) {
   }
 
   function startIdea(mode: "ai" | "custom", reply?: string) {
-    if (!sentText) return;
+    if (!ideaDescription || discovering) return;
     if (mode === "ai") {
       // The analysis runs right here in the conversation.
       setDecision(reply ?? "Pode decidir a stack por mim.");
       setText("");
-      chat.start(sentText);
+      chat.start(ideaDescription);
       return;
     }
-    saveIdeaDraft({ description: sentText });
+    saveIdeaDraft({ description: ideaDescription });
     router.push("/projetos/novo/ideia");
   }
 
@@ -181,6 +192,13 @@ function Home({ session }: { session: Session }) {
     if (sentText !== null) {
       // The scripted reply is still being "typed".
       if (typing) return;
+      if (discovering) {
+        const next = answerDiscovery(discovery, value);
+        setDiscovery(next);
+        setText("");
+        typeReply(next.description ? IDEA_REPLY : next.question);
+        return;
+      }
       if (askingCode && saysHasCode(value))
         router.push("/projetos/novo/codigo");
       else if (askingCode) answerNoCode(value);
@@ -190,14 +208,18 @@ function Home({ session }: { session: Session }) {
       else startIdea("custom");
       return;
     }
-    if (value.length < MIN_IDEA_LENGTH) {
+    const needsDiscovery =
+      !openingReply(value).existing && needsIdeaDiscovery(value);
+    if (!needsDiscovery && value.length < MIN_IDEA_LENGTH) {
       setHint("Conte um pouco mais: o que o produto faz e para quem.");
       return;
     }
     setHint("");
     setSentText(value);
     setText("");
-    typeReply(openingReply(value).reply);
+    const nextDiscovery = needsDiscovery ? beginDiscovery() : null;
+    setDiscovery(nextDiscovery);
+    typeReply(nextDiscovery?.question ?? openingReply(value).reply);
   }
 
   /** The "who picks the stack" turn, with its choices until one is made. */
@@ -389,7 +411,7 @@ function Home({ session }: { session: Session }) {
             <div className={styles.chatHeader}>
               <span>
                 {chat.projectId && sentText
-                  ? projectNameFromIdea(sentText)
+                  ? projectNameFromIdea(ideaDescription ?? sentText)
                   : "Nova recomendação"}
               </span>
             </div>
@@ -397,7 +419,44 @@ function Home({ session }: { session: Session }) {
               <div className={styles.userRow}>
                 <div className={styles.userBubble}>{sentText}</div>
               </div>
-              {typing && codeAnswer === null ? (
+              {discovery ? (
+                <>
+                  {discovery.turns.map((turn, index) => (
+                    <Fragment key={index}>
+                      <div className={styles.aiRow}>
+                        <CloudMark size={30} />
+                        <div className={styles.aiBody}>
+                          <p>{turn.question}</p>
+                        </div>
+                      </div>
+                      <div className={styles.userRow}>
+                        <div className={styles.userBubble}>{turn.answer}</div>
+                      </div>
+                    </Fragment>
+                  ))}
+                  {typing ? (
+                    typingRow
+                  ) : discovering ? (
+                    <div className={styles.aiRow}>
+                      <CloudMark size={30} />
+                      <div className={styles.aiBody}>
+                        <p>{discovery.question}</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className={styles.aiRow}>
+                        <CloudMark size={30} />
+                        <div className={styles.aiBody}>
+                          <p>Com suas respostas, a ideia ficou assim:</p>
+                          <RichText text={discovery.description!} />
+                        </div>
+                      </div>
+                      {stackQuestion(IDEA_REPLY, true)}
+                    </>
+                  )}
+                </>
+              ) : typing && codeAnswer === null ? (
                 typingRow
               ) : opening?.existing ? (
                 <div className={styles.aiRow}>
@@ -548,13 +607,15 @@ function Home({ session }: { session: Session }) {
                   placeholder={
                     typing
                       ? "A IA está digitando…"
-                      : askingCode
-                        ? "Responda “sim” ou “ainda não”"
-                        : decision === null
-                          ? "Responda “decida por mim” ou “quero escolher”"
-                          : chat.busy
-                            ? "A IA está pensando…"
-                            : "Pedir mudança à IA…"
+                      : discovering
+                        ? "Conte um pouco sobre o que você quer resolver…"
+                        : askingCode
+                          ? "Responda “sim” ou “ainda não”"
+                          : decision === null
+                            ? "Responda “decida por mim” ou “quero escolher”"
+                            : chat.busy
+                              ? "A IA está pensando…"
+                              : "Pedir mudança à IA…"
                   }
                 />
                 {chat.busy ? (
