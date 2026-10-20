@@ -19,6 +19,8 @@ import {
   ArrowUp,
   Check,
   LoaderCircle,
+  Maximize2,
+  Minimize2,
   PackageCheck,
   Sparkles,
 } from "lucide-react";
@@ -155,6 +157,54 @@ function Approval({
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const preparedCorrection = useRef<string | null>(null);
   const [tab, setTab] = useState<Tab>("diagram");
+  const [expanded, setExpanded] = useState(false);
+  const [panelHeight, setPanelHeight] = useState(0);
+  const panelRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const previousFocus = document.activeElement;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    panel.focus({ preventScroll: true });
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setExpanded(false);
+      } else if (event.key === "Tab") {
+        const controls = Array.from(
+          panel!.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((element) => element.getClientRects().length > 0);
+        const first = controls[0];
+        const last = controls.at(-1);
+        if (
+          event.shiftKey &&
+          (document.activeElement === first || document.activeElement === panel)
+        ) {
+          event.preventDefault();
+          last?.focus();
+        } else if (
+          !event.shiftKey &&
+          (document.activeElement === last || document.activeElement === panel)
+        ) {
+          event.preventDefault();
+          first?.focus();
+        }
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected)
+        previousFocus.focus({ preventScroll: true });
+    };
+  }, [expanded]);
   const [diffs, setDiffs] = useState<Record<string, ProposalDiff>>({});
   const [familyChanges, setFamilyChanges] = useState<
     Record<string, ChangeKind>
@@ -413,6 +463,7 @@ function Approval({
   }
 
   async function approve() {
+    setExpanded(false);
     if (approved) {
       setModalOpen(true);
       if (embedded)
@@ -527,7 +578,12 @@ function Approval({
   const review = (
     <section
       id={embedded ? "chat-proposal" : undefined}
+      ref={panelRef}
       className={styles.panel}
+      data-expanded={expanded || undefined}
+      role={expanded ? "dialog" : undefined}
+      aria-modal={expanded || undefined}
+      tabIndex={expanded ? -1 : undefined}
       aria-label="Proposta de infraestrutura"
     >
       <div className={styles.tabs}>
@@ -561,6 +617,29 @@ function Approval({
         <span className={`status-pill ${status.tone} ${styles.status}`}>
           {status.label}
         </span>
+        {embedded ? (
+          <button
+            type="button"
+            className={styles.expandPanel}
+            aria-label={
+              expanded ? "Voltar ao chat" : "Expandir proposta em tela cheia"
+            }
+            aria-expanded={expanded}
+            aria-controls="chat-proposal"
+            onClick={() => {
+              if (!expanded)
+                setPanelHeight(panelRef.current?.offsetHeight ?? 0);
+              setExpanded((value) => !value);
+            }}
+          >
+            {expanded ? (
+              <Minimize2 size={16} aria-hidden="true" />
+            ) : (
+              <Maximize2 size={16} aria-hidden="true" />
+            )}
+            {expanded ? "Voltar ao chat" : "Expandir"}
+          </button>
+        ) : null}
       </div>
 
       <div className={styles.tabBody} role="tabpanel">
@@ -880,7 +959,11 @@ function Approval({
             </>
           ) : null}
           {embedded && proposal ? (
-            <div ref={reviewRef} className={styles.artifact}>
+            <div
+              ref={reviewRef}
+              className={styles.artifact}
+              style={expanded ? { minHeight: panelHeight } : undefined}
+            >
               {review}
             </div>
           ) : null}
