@@ -907,3 +907,134 @@
     width: 100%;
   }
 }
+
+/* The main chat hosts proposal and delivery artifacts in its own transcript. */
+.screen.embedded {
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+}
+.embedded .chat {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  border: 0;
+}
+.embedded .chatHeader {
+  padding: 0 28px;
+}
+.embedded .messages {
+  padding: 32px max(24px, calc((100% - 820px) / 2));
+  gap: 28px;
+}
+.embedded .userBubble {
+  max-width: min(100%, 600px);
+  font-size: 15px;
+}
+.embedded .aiBody {
+  font-size: 15px;
+}
+.embedded .composerArea {
+  width: 100%;
+  max-width: 868px;
+  align-self: center;
+  padding: 16px 24px 28px;
+}
+.embedded .composer {
+  border-radius: 18px;
+  padding: 12px 12px 12px 18px;
+}
+.embedded .composer input {
+  font-size: 15px;
+}
+.artifact {
+  min-width: 0;
+  flex: none;
+}
+.embedded .panel {
+  flex: none;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--card);
+}
+.embedded .tabs {
+  padding: 0 20px;
+  gap: 12px;
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 60px;
+}
+.embedded .tabList {
+  gap: 20px;
+}
+.embedded .tabBody {
+  flex: none;
+  min-height: 360px;
+  max-height: 600px;
+  overflow: auto;
+}
+.embedded .footer {
+  position: static;
+  flex-wrap: wrap;
+  padding: 20px;
+  gap: 16px;
+}
+.inlineDelivery {
+  border-top: 1px solid var(--line);
+  padding-top: 24px;
+}
+.inlineDelivery > div {
+  padding: 0;
+}
+@media (max-width: 860px) {
+  .screen.embedded {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .embedded .chat {
+    width: 100%;
+    min-height: 0;
+    height: 100%;
+    border: 0;
+  }
+  .embedded .messages {
+    padding: 24px 16px;
+    flex: 1;
+    overflow: auto;
+  }
+  .embedded .composerArea {
+    padding: 12px 16px 16px;
+  }
+  .embedded .tabBody {
+    min-height: 300px;
+  }
+  .embedded .status {
+    font-size: 11px;
+  }
+}
+.embedded .messages {
+  max-height: none;
+}
+.embedded .tabBody {
+  height: 460px;
+}
+.embedded :global(.full-screen-status) {
+  min-height: 0;
+}
+.composer textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 180px;
+  border: 0;
+  outline: none;
+  resize: vertical;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+}

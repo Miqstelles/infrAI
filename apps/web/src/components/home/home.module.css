@@ -437,3 +437,43 @@
     font-size: 12px;
   }
 }
+
+.main {
+  min-height: 0;
+}
+.main > :global(.full-screen-status) {
+  min-height: 0;
+  flex: 1;
+}
+.historyBackdrop {
+  display: none;
+}
+@media (max-width: 860px) {
+  .historyBackdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: color-mix(in srgb, var(--ink) 25%, transparent);
+    border: 0;
+  }
+  .mobileBar {
+    justify-content: space-between;
+  }
+}
+.layout {
+  height: 100dvh;
+}
+.reply textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 180px;
+  border: 0;
+  outline: none;
+  resize: vertical;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+}

@@ -24,19 +24,35 @@ import styles from "./code.module.css";
 
 type Callback = { connected: boolean; account?: string };
 
-export function RepositoryPicker({ callback }: { callback: Callback }) {
+type PickerProps = {
+  callback: Callback;
+  embedded?: boolean | undefined;
+  onStarted?: ((projectId: string) => void) | undefined;
+};
+
+export function RepositoryPicker({
+  callback,
+  embedded,
+  onStarted,
+}: PickerProps) {
   const session = useRequiredSession();
   if (!session) return <FullScreenStatus />;
-  return <Picker session={session} callback={callback} />;
+  return (
+    <Picker
+      session={session}
+      callback={callback}
+      embedded={embedded}
+      onStarted={onStarted}
+    />
+  );
 }
 
 function Picker({
   session,
   callback,
-}: {
-  session: Session;
-  callback: Callback;
-}) {
+  embedded,
+  onStarted,
+}: PickerProps & { session: Session }) {
   const router = useRouter();
   const github = useGitHubConnection(session, callback);
   const [query, setQuery] = useState("");
@@ -99,7 +115,8 @@ function Picker({
         },
         15000,
       );
-      router.push(`/projetos/${project.id}/indexacao`);
+      if (onStarted) onStarted(project.id);
+      else router.push(`/?projeto=${project.id}`);
     } catch (cause) {
       // Do not leave an empty project behind when the repository could not be attached.
       if (projectId)
@@ -117,14 +134,16 @@ function Picker({
   }
 
   return (
-    <div className={styles.screen}>
-      <FlowHeader
-        brand="mark"
-        exitLabel="Cancelar"
-        onExit={() => router.push("/")}
-      >
-        <span className={styles.headerTitle}>Importar repositório</span>
-      </FlowHeader>
+    <div className={embedded ? styles.embedded : styles.screen}>
+      {!embedded ? (
+        <FlowHeader
+          brand="mark"
+          exitLabel="Cancelar"
+          onExit={() => router.push("/")}
+        >
+          <span className={styles.headerTitle}>Importar repositório</span>
+        </FlowHeader>
+      ) : null}
 
       <div className={styles.pickScroll}>
         <div className={styles.pickInner}>

@@ -25,6 +25,7 @@ import styles from "./diagram.module.css";
 
 type Props = {
   proposal: Proposal;
+  fitOnLoad?: boolean;
   familyChanges: Record<string, ChangeKind>;
   itemChanges: Record<string, ChangeKind>;
   usersSpec: string;
@@ -34,6 +35,7 @@ const MAX_ZOOM = 1.6;
 
 export const ArchitectureDiagram = memo(function ArchitectureDiagram({
   proposal,
+  fitOnLoad = false,
   familyChanges,
   itemChanges,
   usersSpec,
@@ -177,6 +179,10 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
     setZoom(next);
     element.scrollTo({ left: 0, top: 0 });
   }
+  useLayoutEffect(() => {
+    if (fitOnLoad) fit();
+  }, [fitOnLoad, layout.width, layout.height]);
+
   function startPan(event: PointerEvent<HTMLDivElement>) {
     if (
       event.pointerType !== "mouse" ||

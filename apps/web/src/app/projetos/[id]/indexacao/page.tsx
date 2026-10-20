@@ -1,12 +1,10 @@
-import { IndexingScreen } from "../../../../components/code/indexing-screen";
-
-export const metadata = { title: "Indexando repositório" };
-
+import { redirect } from "next/navigation";
+export const metadata = { title: "Leitura do repositório no chat" };
 export default async function IndexingPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  return <IndexingScreen key={id} projectId={id} />;
+  redirect(`/?${new URLSearchParams({ projeto: id })}`);
 }

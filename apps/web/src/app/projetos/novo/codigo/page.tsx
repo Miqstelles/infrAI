@@ -1,26 +1,17 @@
-import { RepositoryPicker } from "../../../../components/code/repository-picker";
-
-export const metadata = { title: "Importar repositório" };
-
-type CodePageProps = Readonly<{
+import { redirect } from "next/navigation";
+export default async function CodePage({
+  searchParams,
+}: {
   searchParams: Promise<{
     github?: string | string[];
     account?: string | string[];
   }>;
-}>;
-
-export default async function CodePage({ searchParams }: CodePageProps) {
-  const query = await searchParams;
-  const github = Array.isArray(query.github) ? query.github[0] : query.github;
-  const account = Array.isArray(query.account)
-    ? query.account[0]
-    : query.account;
-  return (
-    <RepositoryPicker
-      callback={{
-        connected: github === "connected",
-        ...(account ? { account } : {}),
-      }}
-    />
-  );
+}) {
+  const values = await searchParams;
+  const query = new URLSearchParams({ fluxo: "codigo" });
+  for (const key of ["github", "account"] as const) {
+    const value = values[key];
+    if (typeof value === "string") query.set(key, value);
+  }
+  redirect(`/?${query}`);
 }

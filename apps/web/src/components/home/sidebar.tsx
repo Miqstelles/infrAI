@@ -1,10 +1,9 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
-import { LogOut, SquarePen, Trash2 } from "lucide-react";
+import { LogOut, SquarePen, Trash2, X } from "lucide-react";
 import type { ProjectSummary } from "../../infrastructure/agent/api-client";
 import { displayName, initials, signOut } from "../auth/auth-provider";
 import { Logo } from "../brand/logo";
@@ -18,6 +17,10 @@ type SidebarProps = Readonly<{
   error: string;
   onNew: () => void;
   onReload: () => void;
+  onSelect: (projectId: string) => void;
+  activeProjectId: string | null;
+  expanded: boolean;
+  onClose: () => void;
 }>;
 
 export function Sidebar({
@@ -26,8 +29,26 @@ export function Sidebar({
   error,
   onNew,
   onReload,
+  onSelect,
+  activeProjectId,
+  expanded,
+  onClose,
 }: SidebarProps) {
   const router = useRouter();
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!expanded) return;
+    const previous = document.activeElement;
+    closeRef.current?.focus();
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("keydown", escape);
+      if (previous instanceof HTMLElement) previous.focus();
+    };
+  }, [expanded, onClose]);
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(
     null,
   );
@@ -38,14 +59,33 @@ export function Sidebar({
   }
 
   return (
-    <aside className={styles.sidebar} aria-label="Navegação">
-      <Link href="/" className={styles.brand} aria-label="infrAI, início">
+    <aside
+      id="chat-history"
+      className={styles.sidebar}
+      data-open={expanded || undefined}
+      aria-label="Histórico de conversas"
+    >
+      <button
+        ref={closeRef}
+        type="button"
+        className={`icon-btn ${styles.closeHistory}`}
+        aria-label="Fechar histórico"
+        onClick={onClose}
+      >
+        <X size={20} />
+      </button>
+      <button
+        type="button"
+        onClick={onNew}
+        className={styles.brand}
+        aria-label="infrAI, início"
+      >
         <Logo />
-      </Link>
+      </button>
 
       <button type="button" className={styles.newButton} onClick={onNew}>
         <SquarePen size={16} aria-hidden="true" />
-        Nova recomendação
+        Nova conversa
       </button>
 
       <nav className={styles.recents} aria-labelledby="recents-label">
@@ -75,13 +115,17 @@ export function Sidebar({
         ) : (
           projects.map((project) => (
             <div key={project.id} className={styles.row}>
-              <Link
-                href={`/projetos/${project.id}`}
+              <button
+                type="button"
+                onClick={() => onSelect(project.id)}
+                aria-current={
+                  activeProjectId === project.id ? "page" : undefined
+                }
                 className={styles.recent}
                 title={project.name}
               >
                 {project.name}
-              </Link>
+              </button>
               <button
                 type="button"
                 className={`icon-btn icon-btn-sm icon-btn-ghost ${styles.delete}`}
@@ -122,6 +166,7 @@ export function Sidebar({
         project={deleting}
         onClose={() => setDeleting(null)}
         onDeleted={() => {
+          if (deleting?.id === activeProjectId) onNew();
           setDeleting(null);
           onReload();
         }}

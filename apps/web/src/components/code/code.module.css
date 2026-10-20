@@ -694,3 +694,24 @@
     display: none;
   }
 }
+
+.embedded {
+  width: 100%;
+  min-width: 0;
+}
+.embedded .pickScroll {
+  padding: 0;
+  overflow: visible;
+}
+.embedded .pickInner {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+.embedded .pickIntro {
+  margin: 0 0 24px;
+}
+.embedded .pickIntro h1 {
+  font-size: 20px;
+}

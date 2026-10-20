@@ -2,6 +2,7 @@
 
 import {
   Fragment,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -9,14 +10,15 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import dynamic from "next/dynamic";
 import type { Session } from "@supabase/supabase-js";
 import {
   ArrowUp,
   FolderGit2,
   History,
   Lightbulb,
+  Menu,
   LogOut,
   Paperclip,
   SlidersHorizontal,
@@ -38,7 +40,9 @@ import {
   needsIdeaDiscovery,
   type Discovery,
 } from "../../lib/idea-discovery";
-import { saveIdeaDraft } from "../../lib/idea-draft";
+import { readIdeaDraft } from "../../lib/idea-draft";
+import { completeGitHubPopup } from "../../infrastructure/github/github-popup";
+import { StackPicker } from "./stack-picker";
 import { isKickoffMessage } from "../../lib/kickoff";
 import { projectNameFromIdea } from "../../lib/project-name";
 import { proposalFromDraft } from "../../lib/proposal";
@@ -55,6 +59,12 @@ import { useIdeaChat } from "./use-idea-chat";
 import { useTyping } from "./use-typing";
 import styles from "./home.module.css";
 
+const ApprovalScreen = dynamic(() =>
+  import("../approval/approval-screen").then((module) => module.ApprovalScreen),
+);
+const RepositoryPicker = dynamic(() =>
+  import("../code/repository-picker").then((module) => module.RepositoryPicker),
+);
 const MIN_IDEA_LENGTH = 10;
 
 function greeting(date: Date): string {
@@ -72,6 +82,12 @@ export function HomeScreen() {
 
 function Home({ session }: { session: Session }) {
   const router = useRouter();
+  const params = useSearchParams();
+  const selectedProjectId = params.get("projeto");
+  const importing = params.get("fluxo") === "codigo";
+  const [customStack, setCustomStack] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const closeHistory = useCallback(() => setHistoryOpen(false), []);
   const { data, error, reload } = useApiResource<{
     projects: ProjectSummary[];
   }>("/projects");
@@ -89,7 +105,7 @@ function Home({ session }: { session: Session }) {
   const { typing, type: typeReply, stop: stopTyping } = useTyping();
   const chat = useIdeaChat(reload);
   const composerRef = useRef<HTMLTextAreaElement>(null);
-  const replyRef = useRef<HTMLInputElement>(null);
+  const replyRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const name = firstName(session.user);
   const hasText = text.trim().length > 0;
@@ -122,9 +138,78 @@ function Home({ session }: { session: Session }) {
       ? (followUps[followUps.length - 1]?.id ?? kickoffTurn?.id)
       : undefined;
 
+  const preface:
+    Array<{ role: "user" | "assistant"; text: string }> | undefined =
+    selectedProjectId === chat.projectId && sentText
+      ? [
+          { role: "user", text: sentText },
+          ...(discovery
+            ? discovery.turns.flatMap((turn) => [
+                { role: "assistant" as const, text: turn.question },
+                { role: "user" as const, text: turn.answer },
+              ])
+            : [
+                {
+                  role: "assistant" as const,
+                  text: opening?.reply ?? IDEA_REPLY,
+                },
+              ]),
+          ...(codeAnswer
+            ? [
+                { role: "user" as const, text: codeAnswer },
+                { role: "assistant" as const, text: NO_CODE_REPLY },
+              ]
+            : []),
+          ...(decision ? [{ role: "user" as const, text: decision }] : []),
+        ]
+      : undefined;
+
   useEffect(() => {
     setSalutation(greeting(new Date()));
+    const result = new URLSearchParams(window.location.search).get(
+      "publication",
+    );
+    return (
+      completeGitHubPopup(
+        undefined,
+        result === "cancelled" || result === "failed" ? result : "published",
+      ) ?? undefined
+    );
   }, []);
+
+  useEffect(() => {
+    if (params.get("fluxo") !== "stack") return;
+    const stored = readIdeaDraft();
+    if (stored?.projectId) {
+      window.history.replaceState(
+        null,
+        "",
+        `/?projeto=${encodeURIComponent(stored.projectId)}`,
+      );
+      return;
+    }
+    if (stored) {
+      setSentText(stored.description);
+      setCustomStack(true);
+    }
+  }, [params]);
+
+  function openProject(projectId: string) {
+    closeHistory();
+    stopTyping();
+    window.history.pushState(
+      null,
+      "",
+      `/?projeto=${encodeURIComponent(projectId)}`,
+    );
+    reload();
+  }
+
+  function importRepository() {
+    stopTyping();
+    setText("");
+    window.history.pushState(null, "", "/?fluxo=codigo");
+  }
 
   useEffect(() => {
     if (sentText === null) composerRef.current?.focus();
@@ -145,7 +230,10 @@ function Home({ session }: { session: Session }) {
   ]);
 
   function reset() {
+    setHistoryOpen(false);
+    window.history.pushState(null, "", "/");
     chat.reset();
+    setCustomStack(false);
     stopTyping();
     setDiscovery(null);
     setCodeAnswer(null);
@@ -155,17 +243,22 @@ function Home({ session }: { session: Session }) {
     setHint("");
   }
 
-  function startIdea(mode: "ai" | "custom", reply?: string) {
+  function startIdea(
+    mode: "ai" | "custom",
+    reply?: string,
+    stackLine?: string,
+  ) {
     if (!ideaDescription || discovering) return;
     if (mode === "ai") {
       // The analysis runs right here in the conversation.
       setDecision(reply ?? "Pode decidir a stack por mim.");
       setText("");
-      chat.start(ideaDescription);
+      setCustomStack(false);
+      chat.start(ideaDescription, stackLine);
       return;
     }
-    saveIdeaDraft({ description: ideaDescription });
-    router.push("/projetos/novo/ideia");
+    setCustomStack(true);
+    setText("");
   }
 
   function answerNoCode(reply: string) {
@@ -185,6 +278,11 @@ function Home({ session }: { session: Session }) {
   function send() {
     const value = text.trim();
     if (!value) return;
+    if (importing) {
+      reset();
+      beginIdeaMessage(value);
+      return;
+    }
     if (decision !== null) {
       followUp(value);
       return;
@@ -199,15 +297,17 @@ function Home({ session }: { session: Session }) {
         typeReply(next.description ? IDEA_REPLY : next.question);
         return;
       }
-      if (askingCode && saysHasCode(value))
-        router.push("/projetos/novo/codigo");
+      if (askingCode && saysHasCode(value)) importRepository();
       else if (askingCode) answerNoCode(value);
-      else if (/c[óo]digo|repo|github/i.test(value))
-        router.push("/projetos/novo/codigo");
+      else if (/c[óo]digo|repo|github/i.test(value)) importRepository();
       else if (/decid|ia escolh|tanto faz/i.test(value)) startIdea("ai", value);
       else startIdea("custom");
       return;
     }
+    beginIdeaMessage(value);
+  }
+
+  function beginIdeaMessage(value: string) {
     const needsDiscovery =
       !openingReply(value).existing && needsIdeaDiscovery(value);
     if (!needsDiscovery && value.length < MIN_IDEA_LENGTH) {
@@ -229,7 +329,7 @@ function Home({ session }: { session: Session }) {
         <CloudMark size={30} />
         <div className={styles.aiBody}>
           <p>{reply}</p>
-          {decision === null ? (
+          {decision === null && !customStack ? (
             <>
               <div className={styles.choices}>
                 <ChoiceCard
@@ -248,12 +348,23 @@ function Home({ session }: { session: Session }) {
               {offerImport ? (
                 <span className={styles.alternative}>
                   Já tem código?{" "}
-                  <Link href="/projetos/novo/codigo">
+                  <button
+                    type="button"
+                    className="text-link"
+                    onClick={importRepository}
+                  >
                     Importar repositório do GitHub
-                  </Link>
+                  </button>
                 </span>
               ) : null}
             </>
+          ) : null}
+          {customStack && decision === null ? (
+            <StackPicker
+              onContinue={(line) =>
+                startIdea("ai", `Minha stack: ${line}`, line)
+              }
+            />
           ) : null}
         </div>
       </div>
@@ -301,17 +412,44 @@ function Home({ session }: { session: Session }) {
         error={error}
         onNew={reset}
         onReload={reload}
+        onSelect={openProject}
+        activeProjectId={selectedProjectId}
+        expanded={historyOpen}
+        onClose={closeHistory}
       />
-      <main className={styles.main}>
+      {historyOpen ? (
+        <button
+          type="button"
+          className={styles.historyBackdrop}
+          aria-label="Fechar histórico"
+          onClick={() => setHistoryOpen(false)}
+        />
+      ) : null}
+      <main className={styles.main} inert={historyOpen}>
         <div className={styles.mobileBar}>
-          <Link href="/" aria-label="infrAI, início">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Abrir histórico de conversas"
+            aria-expanded={historyOpen}
+            aria-controls="chat-history"
+            onClick={() => setHistoryOpen(true)}
+          >
+            <Menu size={20} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={reset}
+            aria-label="infrAI, início"
+          >
             <CloudMark size={26} />
-          </Link>
+          </button>
           <button
             type="button"
             className="icon-btn icon-btn-sm"
             onClick={reset}
-            aria-label="Nova recomendação"
+            aria-label="Nova conversa"
           >
             <SquarePen size={16} />
           </button>
@@ -326,7 +464,17 @@ function Home({ session }: { session: Session }) {
           </button>
         </div>
 
-        {sentText === null ? (
+        {selectedProjectId ? (
+          <ApprovalScreen
+            key={selectedProjectId}
+            projectId={selectedProjectId}
+            embedded
+            initialDelivery={params.get("entrega") === "codebase"}
+            correctionCode={params.get("corrigir") ?? undefined}
+            onNew={reset}
+            preface={preface}
+          />
+        ) : sentText === null && !importing ? (
           <div className={styles.idle}>
             <div className={styles.greeting}>
               <CloudMark size={44} />
@@ -362,10 +510,14 @@ function Home({ session }: { session: Session }) {
                   >
                     <Paperclip size={16} />
                   </button>
-                  <Link href="/projetos/novo/codigo" className={styles.connect}>
+                  <button
+                    type="button"
+                    onClick={importRepository}
+                    className={styles.connect}
+                  >
                     <GitHubIcon size={15} />
                     Conectar repositório
-                  </Link>
+                  </button>
                 </div>
                 <button
                   type="submit"
@@ -384,22 +536,27 @@ function Home({ session }: { session: Session }) {
             ) : null}
 
             <div className={styles.chips}>
-              <Link href="/projetos/novo/codigo" className={styles.chip}>
+              <button
+                type="button"
+                onClick={importRepository}
+                className={styles.chip}
+              >
                 <FolderGit2
                   size={16}
                   className={styles.chipBrand}
                   aria-hidden="true"
                 />
                 Já tenho o código
-              </Link>
+              </button>
               {latest ? (
-                <Link
-                  href={`/projetos/${latest.id}`}
+                <button
+                  type="button"
+                  onClick={() => openProject(latest.id)}
                   className={`${styles.chip} ${styles.chipMuted}`}
                 >
                   <History size={16} aria-hidden="true" />
                   Retomar {latest.name}
-                </Link>
+                </button>
               ) : null}
             </div>
             <span className={styles.note}>
@@ -412,14 +569,36 @@ function Home({ session }: { session: Session }) {
               <span>
                 {chat.projectId && sentText
                   ? projectNameFromIdea(ideaDescription ?? sentText)
-                  : "Nova recomendação"}
+                  : "Nova conversa"}
               </span>
             </div>
             <div className={styles.thread} aria-live="polite">
-              <div className={styles.userRow}>
-                <div className={styles.userBubble}>{sentText}</div>
-              </div>
-              {discovery ? (
+              {sentText ? (
+                <div className={styles.userRow}>
+                  <div className={styles.userBubble}>{sentText}</div>
+                </div>
+              ) : null}
+              {importing ? (
+                <div className={styles.aiRow}>
+                  <CloudMark size={30} />
+                  <div className={styles.aiBody}>
+                    <RepositoryPicker
+                      embedded
+                      callback={{
+                        connected: params.get("github") === "connected",
+                      }}
+                      onStarted={openProject}
+                    />
+                    <button
+                      type="button"
+                      className="text-link"
+                      onClick={() => window.history.pushState(null, "", "/")}
+                    >
+                      Continuar com uma ideia
+                    </button>
+                  </div>
+                </div>
+              ) : discovery ? (
                 <>
                   {discovery.turns.map((turn, index) => (
                     <Fragment key={index}>
@@ -469,7 +648,7 @@ function Home({ session }: { session: Session }) {
                           icon={FolderGit2}
                           title="Sim, importar do GitHub"
                           description="Conecto sua conta, leio o código e recomendo a infra para ele."
-                          onSelect={() => router.push("/projetos/novo/codigo")}
+                          onSelect={() => importRepository()}
                         />
                         <ChoiceCard
                           icon={Lightbulb}
@@ -537,6 +716,7 @@ function Home({ session }: { session: Session }) {
                         <ProposalCard
                           proposal={proposal}
                           projectId={chat.projectId}
+                          onReview={openProject}
                         />
                       ) : null}
                     </div>
@@ -566,6 +746,7 @@ function Home({ session }: { session: Session }) {
                             <ProposalCard
                               proposal={proposal}
                               projectId={chat.projectId}
+                              onReview={openProject}
                             />
                           ) : null}
                         </div>
@@ -598,24 +779,28 @@ function Home({ session }: { session: Session }) {
                 <label htmlFor="home-reply" className="visually-hidden">
                   Sua resposta
                 </label>
-                <input
+                <textarea
+                  rows={2}
+                  onKeyDown={onComposerKey}
                   id="home-reply"
                   ref={replyRef}
                   value={text}
                   maxLength={4000}
                   onChange={(event) => setText(event.target.value)}
                   placeholder={
-                    typing
-                      ? "A IA está digitando…"
-                      : discovering
-                        ? "Conte um pouco sobre o que você quer resolver…"
-                        : askingCode
-                          ? "Responda “sim” ou “ainda não”"
-                          : decision === null
-                            ? "Responda “decida por mim” ou “quero escolher”"
-                            : chat.busy
-                              ? "A IA está pensando…"
-                              : "Pedir mudança à IA…"
+                    importing
+                      ? "Descreva uma ideia ou selecione um repositório acima…"
+                      : typing
+                        ? "A IA está digitando…"
+                        : discovering
+                          ? "Conte um pouco sobre o que você quer resolver…"
+                          : askingCode
+                            ? "Responda “sim” ou “ainda não”"
+                            : decision === null
+                              ? "Responda “decida por mim” ou “quero escolher”"
+                              : chat.busy
+                                ? "A IA está pensando…"
+                                : "Pedir mudança à IA…"
                   }
                 />
                 {chat.busy ? (

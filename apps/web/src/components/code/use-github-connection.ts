@@ -162,6 +162,13 @@ export function useGitHubConnection(session: Session, callback: Callback) {
         `popup=yes,width=${Math.round(width)},height=${Math.round(height)},left=${Math.round(left)},top=${Math.round(top)}`,
       );
       popupRef.current = popup;
+      if (!popup) {
+        setConnecting(false);
+        setError(
+          "Permita a janela de autorização do GitHub no navegador e tente novamente.",
+        );
+        return;
+      }
       try {
         if (popup) {
           cleanupRef.current = prepareGitHubPopup(popup, () => {
@@ -172,10 +179,6 @@ export function useGitHubConnection(session: Session, callback: Callback) {
           });
         }
         const { startUrl } = await createGitHubInstallSession(token, reconnect);
-        if (!popup) {
-          window.location.assign(startUrl);
-          return;
-        }
         if (popup.closed) {
           cleanupRef.current?.();
           setConnecting(false);

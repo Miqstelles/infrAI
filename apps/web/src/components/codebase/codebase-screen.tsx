@@ -7,6 +7,7 @@ import {
   type FormEvent,
 } from "react";
 import Link from "next/link";
+import { prepareGitHubPopup } from "../../infrastructure/github/github-popup";
 import { useRouter } from "next/navigation";
 import type { Session } from "@supabase/supabase-js";
 import {
@@ -68,10 +69,25 @@ const ERRORS: Record<string, string> = {
   PUBLICATION_INTERRUPTED:
     "A publicação foi interrompida. Autorize novamente para retomar a mesma entrega.",
 };
-export function CodebaseScreen({ projectId }: { projectId: string }) {
+type CodebaseProps = {
+  projectId: string;
+  embedded?: boolean | undefined;
+  onRequestCorrection?: ((prompt: string) => void) | undefined;
+};
+export function CodebaseScreen({
+  projectId,
+  embedded,
+  onRequestCorrection,
+}: CodebaseProps) {
   const session = useRequiredSession();
   return session ? (
-    <Codebase key={projectId} projectId={projectId} session={session} />
+    <Codebase
+      key={projectId}
+      projectId={projectId}
+      session={session}
+      embedded={embedded}
+      onRequestCorrection={onRequestCorrection}
+    />
   ) : (
     <FullScreenStatus />
   );
@@ -79,10 +95,9 @@ export function CodebaseScreen({ projectId }: { projectId: string }) {
 function Codebase({
   projectId,
   session,
-}: {
-  projectId: string;
-  session: Session;
-}) {
+  embedded,
+  onRequestCorrection,
+}: CodebaseProps & { session: Session }) {
   const router = useRouter();
   const github = useGitHubConnection(session, { connected: false });
   const [project, setProject] = useState<ProjectDetail | null>(null);
@@ -99,6 +114,22 @@ function Codebase({
   const [activePath, setActivePath] = useState("package.json");
   const [editing, setEditing] = useState(false);
   const autoGenerationStarted = useRef(false);
+  const container = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!embedded || !loaded) return;
+    const frame = window.requestAnimationFrame(() =>
+      container.current?.scrollIntoView({ block: "start", behavior: "smooth" }),
+    );
+    return () => window.cancelAnimationFrame(frame);
+  }, [embedded, loaded]);
+  const publicationPopup = useRef<Window | null>(null);
+  const publicationCleanup = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      publicationCleanup.current?.();
+    },
+    [],
+  );
   useEffect(() => {
     let active = true;
     setLoaded(false);
@@ -185,13 +216,24 @@ function Codebase({
       setActivePath("infra/terraform/main.tf");
   }, [artifact?.status, artifact?.terraformIncluded]);
   useEffect(() => {
-    if (artifact?.status !== "PUBLISHING" && artifact?.status !== "GENERATING")
+    if (
+      artifact?.status !== "PUBLISHING" &&
+      artifact?.status !== "GENERATING" &&
+      busy !== "publish"
+    )
       return;
     let active = true;
     const timer = window.setInterval(() => {
       void latestCodebase(projectId)
         .then((value) => {
-          if (active) setArtifact(value);
+          if (active) {
+            setArtifact(value);
+            if (value?.status === "PUBLISHED") {
+              setBusy(null);
+              publicationCleanup.current?.();
+              publicationPopup.current?.close();
+            }
+          }
         })
         .catch(() => undefined);
     }, 2000);
@@ -199,7 +241,7 @@ function Codebase({
       active = false;
       window.clearInterval(timer);
     };
-  }, [artifact?.status, projectId]);
+  }, [artifact?.status, projectId, busy]);
   const approvedRecommendation = latestRecommendation(project);
   const approvedAlternative = approvedRecommendation?.alternatives[0];
   const canGenerate =
@@ -327,15 +369,47 @@ function Codebase({
       !artifact.terraformIncluded
     )
       return;
+    const popup = window.open(
+      "about:blank",
+      "infrai-github-publication",
+      "popup=yes,width=960,height=760",
+    );
+    if (!popup) {
+      setError(
+        "Permita a janela de autorização do GitHub no navegador e tente novamente.",
+      );
+      return;
+    }
+    publicationPopup.current = popup;
     setBusy("publish");
     setError("");
     try {
+      publicationCleanup.current?.();
+      publicationCleanup.current = prepareGitHubPopup(popup, (message) => {
+        publicationCleanup.current?.();
+        const url = new URL(window.location.href);
+        if (
+          message.publication === "cancelled" ||
+          message.publication === "failed"
+        )
+          url.searchParams.set("publication", message.publication);
+        else url.searchParams.delete("publication");
+        window.history.replaceState(null, "", url);
+        setBusy(null);
+        setLoadRevision((value) => value + 1);
+      });
       const { startUrl } = await publishCodebase(projectId, artifact);
-      window.location.assign(startUrl);
+      if (popup.closed)
+        throw new Error(
+          "A janela do GitHub foi fechada. Autorize novamente para continuar.",
+        );
+      popup.location.replace(startUrl);
     } catch (cause) {
       setError(
         errorMessage(cause, "Não foi possível abrir a autorização do GitHub."),
       );
+      popup.close();
+      publicationCleanup.current?.();
       setBusy(null);
     }
   }
@@ -361,17 +435,21 @@ function Codebase({
       busy === "prepare");
   if (!loaded) return <FullScreenStatus label="Carregando a codebase…" />;
   return (
-    <div className={styles.page}>
-      <FlowHeader
-        exitLabel="Voltar à proposta"
-        onExit={() => router.push(`/projetos/${projectId}`)}
-      >
-        Entrega do projeto
-      </FlowHeader>
-      <main className={styles.main}>
-        <Link href={`/projetos/${projectId}`} className={styles.back}>
-          <ArrowLeft size={15} /> {project?.name ?? "Voltar ao projeto"}
-        </Link>
+    <div ref={container} className={embedded ? styles.embedded : styles.page}>
+      {!embedded ? (
+        <FlowHeader
+          exitLabel="Voltar à proposta"
+          onExit={() => router.push(`/projetos/${projectId}`)}
+        >
+          Entrega do projeto
+        </FlowHeader>
+      ) : null}
+      <section className={styles.main}>
+        {!embedded ? (
+          <Link href={`/?projeto=${projectId}`} className={styles.back}>
+            <ArrowLeft size={15} /> {project?.name ?? "Voltar ao projeto"}
+          </Link>
+        ) : null}
         <header className={styles.heading}>
           <h1>
             {published
@@ -425,7 +503,11 @@ function Codebase({
             ) : null}
             <p className={styles.help}>
               Terraform da arquitetura aprovada: {approvedAlternative?.name}.{" "}
-              <Link href={`/projetos/${projectId}`}>Ver proposta</Link>
+              {embedded ? (
+                <a href="#chat-proposal">Ver proposta</a>
+              ) : (
+                <Link href={`/?projeto=${projectId}`}>Ver proposta</Link>
+              )}
             </p>
           </section>
         ) : !artifact || editing ? (
@@ -466,7 +548,11 @@ function Codebase({
               {canGenerate
                 ? `Terraform da arquitetura aprovada: ${approvedAlternative?.name}.`
                 : "Aprove uma arquitetura para incluir o Terraform na entrega."}{" "}
-              <Link href={`/projetos/${projectId}`}>Ver proposta</Link>
+              {embedded ? (
+                <a href="#chat-proposal">Ver proposta</a>
+              ) : (
+                <Link href={`/?projeto=${projectId}`}>Ver proposta</Link>
+              )}
             </p>
             <div className={styles.grid}>
               <label>
@@ -692,13 +778,23 @@ function Codebase({
                   "Não foi possível concluir a publicação. Confira a conexão e tente de novo."}
                 {correction ? (
                   <span className={styles.generationRecovery}>
-                    <Link
-                      className="btn btn-secondary"
-                      href={`/projetos/${projectId}?corrigir=${correction.code}`}
-                    >
-                      <Sparkles size={16} aria-hidden="true" />
-                      Revisar com a IA
-                    </Link>
+                    {onRequestCorrection ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => onRequestCorrection(correction.prompt)}
+                      >
+                        <Sparkles size={16} aria-hidden="true" />
+                        Revisar com a IA
+                      </button>
+                    ) : (
+                      <Link
+                        className="btn btn-secondary"
+                        href={`/?projeto=${projectId}&corrigir=${correction.code}`}
+                      >
+                        Revisar com a IA
+                      </Link>
+                    )}
                     <span>
                       O pedido será preenchido no chat para você revisar e
                       enviar.
@@ -751,9 +847,13 @@ function Codebase({
                   {busy ? <LoaderCircle className="spin" size={16} /> : null}
                   Gerar Terraform e revisar pacote
                 </button>
-                <Link href={`/projetos/${projectId}`}>
-                  Ver arquitetura aprovada
-                </Link>
+                {embedded ? (
+                  <a href="#chat-proposal">Ver arquitetura aprovada</a>
+                ) : (
+                  <Link href={`/?projeto=${projectId}`}>
+                    Ver arquitetura aprovada
+                  </Link>
+                )}
               </div>
             ) : publishing ? (
               <p className="notice" role="status">
@@ -809,7 +909,24 @@ function Codebase({
             )}
           </section>
         )}
-      </main>
+        {busy === "publish" ? (
+          <p className={styles.help}>
+            Conclua a autorização na janela do GitHub.{" "}
+            <button
+              type="button"
+              className="text-link"
+              onClick={() => {
+                publicationPopup.current?.close();
+                publicationCleanup.current?.();
+                setBusy(null);
+                setLoadRevision((value) => value + 1);
+              }}
+            >
+              Fechar autorização e voltar à revisão
+            </button>
+          </p>
+        ) : null}
+      </section>
     </div>
   );
 }

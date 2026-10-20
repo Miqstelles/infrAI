@@ -8,8 +8,11 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent,
 } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
+import { InspectionProgress } from "../code/inspection-progress";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -66,21 +69,42 @@ import { TerraformView } from "./terraform-view";
 import { useTerraformDelivery } from "./use-terraform-delivery";
 import styles from "./approval.module.css";
 
+const CodebaseScreen = dynamic(() =>
+  import("../codebase/codebase-screen").then((module) => module.CodebaseScreen),
+);
+
 type Tab = "diagram" | "res" | "tf";
 type Pending = { text: string; kickoff: boolean };
 
 type ApprovalScreenProps = {
   projectId: string;
   correctionCode?: string | undefined;
+  embedded?: boolean | undefined;
+  initialDelivery?: boolean | undefined;
+  onNew?: (() => void) | undefined;
+  preface?: Array<{ role: "user" | "assistant"; text: string }> | undefined;
 };
 
 export function ApprovalScreen({
   projectId,
   correctionCode,
+  embedded,
+  initialDelivery,
+  onNew,
+  preface,
 }: ApprovalScreenProps) {
   const session = useRequiredSession();
   if (!session) return <FullScreenStatus />;
-  return <Approval projectId={projectId} correctionCode={correctionCode} />;
+  return (
+    <Approval
+      projectId={projectId}
+      correctionCode={correctionCode}
+      embedded={embedded}
+      initialDelivery={initialDelivery}
+      onNew={onNew}
+      preface={preface}
+    />
+  );
 }
 
 function stackFromDescription(description: string): string {
@@ -97,7 +121,16 @@ function useStableProject(projectId: string) {
   return { ...resource, data: resource.data ?? last.current };
 }
 
-function Approval({ projectId, correctionCode }: ApprovalScreenProps) {
+function Approval({
+  projectId,
+  correctionCode,
+  embedded,
+  initialDelivery,
+  onNew,
+  preface,
+}: ApprovalScreenProps) {
+  const [showCodebase, setShowCodebase] = useState(!!initialDelivery);
+  const autoAnalysis = useRef(false);
   const router = useRouter();
   const {
     data: project,
@@ -119,7 +152,7 @@ function Approval({ projectId, correctionCode }: ApprovalScreenProps) {
   const [text, setText] = useState("");
   const [correctionNote, setCorrectionNote] = useState("");
   const [focusCorrection, setFocusCorrection] = useState(false);
-  const composerRef = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const preparedCorrection = useRef<string | null>(null);
   const [tab, setTab] = useState<Tab>("diagram");
   const [diffs, setDiffs] = useState<Record<string, ProposalDiff>>({});
@@ -137,6 +170,11 @@ function Approval({ projectId, correctionCode }: ApprovalScreenProps) {
   const [footerError, setFooterError] = useState("");
   const abort = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const reviewRef = useRef<HTMLDivElement>(null);
+  const deliveryRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    setShowCodebase(!!initialDelivery);
+  }, [initialDelivery]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -236,7 +274,11 @@ function Approval({ projectId, correctionCode }: ApprovalScreenProps) {
     if (!correction) return;
     preparedCorrection.current = correctionCode;
     requestCorrection(correction.prompt);
-    router.replace(`/projetos/${projectId}`, { scroll: false });
+    if (embedded) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("corrigir");
+      window.history.replaceState(null, "", url);
+    } else router.replace(`/?projeto=${projectId}`, { scroll: false });
   }, [correctionCode, project, projectId, requestCorrection, router]);
 
   useEffect(() => {
@@ -320,6 +362,32 @@ function Approval({ projectId, correctionCode }: ApprovalScreenProps) {
     );
   }
 
+  useEffect(() => {
+    if (
+      !embedded ||
+      !isCode ||
+      !inspectionReady ||
+      session === undefined ||
+      turns.length ||
+      !canChat ||
+      !!loadError ||
+      !!confirmedId ||
+      autoAnalysis.current
+    )
+      return;
+    autoAnalysis.current = true;
+    kickoff();
+  }, [
+    embedded,
+    isCode,
+    inspectionReady,
+    session,
+    turns.length,
+    canChat,
+    loadError,
+    confirmedId,
+  ]);
+
   function generate(recommendationId: string | null, force: boolean) {
     if (
       !isCode ||
@@ -347,6 +415,11 @@ function Approval({ projectId, correctionCode }: ApprovalScreenProps) {
   async function approve() {
     if (approved) {
       setModalOpen(true);
+      if (embedded)
+        deliveryRef.current?.scrollIntoView({
+          block: "start",
+          behavior: "smooth",
+        });
       generate(confirmedId, false);
       return;
     }
@@ -378,9 +451,22 @@ function Approval({ projectId, correctionCode }: ApprovalScreenProps) {
         <CloudMark size={40} />
         <h1>Não foi possível abrir este projeto</h1>
         <p>{projectError}</p>
-        <Link href="/" className="btn btn-primary">
-          Voltar ao início
-        </Link>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={reloadProject}
+        >
+          Tentar novamente
+        </button>
+        {embedded && onNew ? (
+          <button type="button" className="btn btn-secondary" onClick={onNew}>
+            Nova conversa
+          </button>
+        ) : (
+          <Link href="/" className="btn btn-secondary">
+            Voltar ao início
+          </Link>
+        )}
       </div>
     ) : (
       <FullScreenStatus label="Carregando o projeto…" />
@@ -438,22 +524,194 @@ function Approval({ projectId, correctionCode }: ApprovalScreenProps) {
   const files =
     approved && delivery.artifact?.valid ? delivery.artifact.files : null;
 
+  const review = (
+    <section
+      id={embedded ? "chat-proposal" : undefined}
+      className={styles.panel}
+      aria-label="Proposta de infraestrutura"
+    >
+      <div className={styles.tabs}>
+        <div
+          role="tablist"
+          aria-label="Visões da proposta"
+          className={styles.tabList}
+        >
+          {(
+            [
+              ["diagram", "Diagrama"],
+              ["res", "Recursos"],
+              ["tf", "Terraform"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              className={styles.tab}
+              onClick={() => setTab(id)}
+            >
+              {label}
+              {id === "res" && proposal ? (
+                <span className={styles.tabCount}>{proposal.items.length}</span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+        <span className={`status-pill ${status.tone} ${styles.status}`}>
+          {status.label}
+        </span>
+      </div>
+
+      <div className={styles.tabBody} role="tabpanel">
+        {!proposal ? (
+          <EmptyProposal
+            analyzing={analyzing}
+            waitingCode={isCode && !inspectionReady}
+            codeFailed={inspectionFailed}
+            hasTurns={turns.length > 0}
+            interrupted={interrupted}
+            projectId={projectId}
+          />
+        ) : tab === "diagram" ? (
+          <ArchitectureDiagram
+            fitOnLoad={!!embedded}
+            proposal={proposal}
+            familyChanges={familyChanges}
+            itemChanges={itemChanges}
+            usersSpec={usersSpec}
+          />
+        ) : tab === "res" ? (
+          <ResourcesTable proposal={proposal} changes={itemChanges} />
+        ) : (
+          <TerraformView
+            files={files}
+            previewLines={terraformPreview(project.name, proposal)}
+          />
+        )}
+      </div>
+
+      <footer className={styles.footer}>
+        <div className={styles.cost}>
+          <span className={styles.costLabel}>Custo mensal estimado</span>
+          <div className={styles.costRow}>
+            <span className={styles.total}>
+              {proposal?.total != null
+                ? formatUsd(proposal.total)
+                : proposal
+                  ? "Não estimado"
+                  : "—"}
+            </span>
+            {delta !== null && baseline != null ? (
+              <>
+                <span
+                  className={styles.delta}
+                  data-direction={delta < 0 ? "down" : "up"}
+                >
+                  {delta < 0 ? "−" : "+"}
+                  {formatAmount(Math.abs(delta))}
+                </span>
+                <span className={styles.strike}>{formatUsd(baseline)}</span>
+              </>
+            ) : null}
+          </div>
+        </div>
+        <span className={styles.count}>
+          {overBudget && proposal?.budget ? (
+            <span className={`status-pill status-warn ${styles.budget}`}>
+              Acima do orçamento de {formatUsd(proposal.budget)}
+            </span>
+          ) : null}
+          {proposal
+            ? `${proposal.items.length} recursos · ${proposal.priced ? "nada é aplicado na sua conta" : "confira os custos antes de provisionar"}`
+            : "Nada é aplicado na sua conta"}
+        </span>
+        <button
+          type="button"
+          className={`btn btn-primary ${styles.approve}`}
+          disabled={
+            !proposal ||
+            confirming ||
+            !!pending ||
+            locked ||
+            (awaiting && session?.status !== "ACTIVE")
+          }
+          onClick={() => void approve()}
+        >
+          {confirming ? (
+            <LoaderCircle size={16} className="spin" aria-hidden="true" />
+          ) : approved ? (
+            <PackageCheck size={16} aria-hidden="true" />
+          ) : (
+            <Check size={16} aria-hidden="true" />
+          )}
+          {approved ? "Ver entrega" : "Aprovar infraestrutura"}
+        </button>
+        {footerError ? (
+          <p
+            className={`notice notice-error ${styles.footerError}`}
+            role="alert"
+          >
+            {footerError}
+          </p>
+        ) : null}
+      </footer>
+    </section>
+  );
+
+  const deliveryView = proposal ? (
+    <ApprovalDialog
+      open={embedded ? approved : modalOpen}
+      inline={embedded}
+      onOpenCodebase={() => {
+        setShowCodebase(true);
+        const url = new URL(window.location.href);
+        url.searchParams.set("entrega", "codebase");
+        window.history.replaceState(null, "", url);
+      }}
+      onClose={() => setModalOpen(false)}
+      onGoHome={() => (onNew ? onNew() : router.push("/"))}
+      onReviewFiles={() => {
+        setModalOpen(false);
+        setTab("tf");
+        if (embedded)
+          reviewRef.current?.scrollIntoView({
+            block: "start",
+            behavior: "smooth",
+          });
+      }}
+      projectName={project.name}
+      projectId={projectId}
+      origin={isCode ? "code" : "idea"}
+      proposal={proposal}
+      repository={inspection.job?.repository ?? null}
+      delivery={delivery}
+      hasExistingTerraform={hasExistingTerraform}
+      canGenerate={!!confirmedId && inspectionReady && !hasExistingTerraform}
+      onGenerate={() => generate(confirmedId, true)}
+      canRequestCorrection={canChat}
+      onRequestCorrection={requestCorrection}
+    />
+  ) : null;
+
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     void send(text);
   }
 
   return (
-    <div className={styles.screen}>
+    <div className={`${styles.screen} ${embedded ? styles.embedded : ""}`}>
       <aside className={styles.chat} aria-label="Conversa com a IA">
         <header className={styles.chatHeader}>
-          <Link
-            href="/"
-            className="icon-btn icon-btn-sm icon-btn-ghost"
-            aria-label="Voltar ao início"
-          >
-            <ArrowLeft size={16} />
-          </Link>
+          {embedded ? null : (
+            <Link
+              href="/"
+              className="icon-btn icon-btn-sm icon-btn-ghost"
+              aria-label="Voltar ao início"
+            >
+              <ArrowLeft size={16} />
+            </Link>
+          )}
           <CloudMark size={24} />
           <span className={styles.projectName} title={project.name}>
             {project.name}
@@ -469,24 +727,32 @@ function Approval({ projectId, correctionCode }: ApprovalScreenProps) {
             </div>
           ) : null}
 
+          {embedded && preface ? (
+            preface.map((message, index) =>
+              message.role === "user" ? (
+                <div key={`preface-${index}`} className={styles.userRow}>
+                  <div className={styles.userBubble}>{message.text}</div>
+                </div>
+              ) : (
+                <AiMessage key={`preface-${index}`}>
+                  <RichText text={message.text} />
+                </AiMessage>
+              ),
+            )
+          ) : embedded ? (
+            <div className={styles.userRow}>
+              <div className={styles.userBubble}>
+                {project.description.replace(/\n\nStack:[\s\S]*$/, "")}
+              </div>
+            </div>
+          ) : null}
           {session !== undefined && !turns.length && !pending ? (
             <AiMessage>
               {isCode && !inspectionReady ? (
-                <>
-                  <p>
-                    {inspectionFailed
-                      ? "A leitura do repositório não foi concluída. Indexe o código de novo para receber a proposta."
-                      : "Ainda estou lendo o repositório. A proposta aparece aqui quando a indexação terminar."}
-                  </p>
-                  <Link
-                    href={`/projetos/${projectId}/indexacao`}
-                    className={styles.inlineAction}
-                  >
-                    {inspectionFailed
-                      ? "Indexar de novo"
-                      : "Acompanhar indexação"}
-                  </Link>
-                </>
+                <InspectionProgress
+                  projectId={projectId}
+                  inspection={inspection}
+                />
               ) : approved ? (
                 <p>
                   Esta é a proposta aprovada para{" "}
@@ -613,6 +879,32 @@ function Approval({ projectId, correctionCode }: ApprovalScreenProps) {
               />
             </>
           ) : null}
+          {embedded && proposal ? (
+            <div ref={reviewRef} className={styles.artifact}>
+              {review}
+            </div>
+          ) : null}
+          {embedded && approved ? (
+            <div ref={deliveryRef} className={styles.artifact}>
+              {deliveryView}
+            </div>
+          ) : null}
+          {embedded && showCodebase && approved && !isCode ? (
+            <div className={styles.artifact}>
+              <CodebaseScreen
+                key={confirmedId ?? projectId}
+                projectId={projectId}
+                embedded
+                onRequestCorrection={(prompt) => {
+                  setShowCodebase(false);
+                  const url = new URL(window.location.href);
+                  url.searchParams.delete("entrega");
+                  window.history.replaceState(null, "", url);
+                  requestCorrection(prompt);
+                }}
+              />
+            </div>
+          ) : null}
           <div ref={endRef} />
         </div>
 
@@ -675,7 +967,18 @@ function Approval({ projectId, correctionCode }: ApprovalScreenProps) {
             <label htmlFor="change-request" className="visually-hidden">
               Pedir mudança à IA
             </label>
-            <input
+            <textarea
+              rows={2}
+              onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault();
+                  void send(text);
+                }
+              }}
               ref={composerRef}
               id="change-request"
               value={text}
@@ -697,160 +1000,9 @@ function Approval({ projectId, correctionCode }: ApprovalScreenProps) {
         </div>
       </aside>
 
-      <section className={styles.panel} aria-label="Proposta de infraestrutura">
-        <div className={styles.tabs}>
-          <div
-            role="tablist"
-            aria-label="Visões da proposta"
-            className={styles.tabList}
-          >
-            {(
-              [
-                ["diagram", "Diagrama"],
-                ["res", "Recursos"],
-                ["tf", "Terraform"],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={tab === id}
-                className={styles.tab}
-                onClick={() => setTab(id)}
-              >
-                {label}
-                {id === "res" && proposal ? (
-                  <span className={styles.tabCount}>
-                    {proposal.items.length}
-                  </span>
-                ) : null}
-              </button>
-            ))}
-          </div>
-          <span className={`status-pill ${status.tone} ${styles.status}`}>
-            {status.label}
-          </span>
-        </div>
+      {!embedded ? review : null}
 
-        <div className={styles.tabBody} role="tabpanel">
-          {!proposal ? (
-            <EmptyProposal
-              analyzing={analyzing}
-              waitingCode={isCode && !inspectionReady}
-              codeFailed={inspectionFailed}
-              hasTurns={turns.length > 0}
-              interrupted={interrupted}
-              projectId={projectId}
-            />
-          ) : tab === "diagram" ? (
-            <ArchitectureDiagram
-              proposal={proposal}
-              familyChanges={familyChanges}
-              itemChanges={itemChanges}
-              usersSpec={usersSpec}
-            />
-          ) : tab === "res" ? (
-            <ResourcesTable proposal={proposal} changes={itemChanges} />
-          ) : (
-            <TerraformView
-              files={files}
-              previewLines={terraformPreview(project.name, proposal)}
-            />
-          )}
-        </div>
-
-        <footer className={styles.footer}>
-          <div className={styles.cost}>
-            <span className={styles.costLabel}>Custo mensal estimado</span>
-            <div className={styles.costRow}>
-              <span className={styles.total}>
-                {proposal?.total != null
-                  ? formatUsd(proposal.total)
-                  : proposal
-                    ? "Não estimado"
-                    : "—"}
-              </span>
-              {delta !== null && baseline != null ? (
-                <>
-                  <span
-                    className={styles.delta}
-                    data-direction={delta < 0 ? "down" : "up"}
-                  >
-                    {delta < 0 ? "−" : "+"}
-                    {formatAmount(Math.abs(delta))}
-                  </span>
-                  <span className={styles.strike}>{formatUsd(baseline)}</span>
-                </>
-              ) : null}
-            </div>
-          </div>
-          <span className={styles.count}>
-            {overBudget && proposal?.budget ? (
-              <span className={`status-pill status-warn ${styles.budget}`}>
-                Acima do orçamento de {formatUsd(proposal.budget)}
-              </span>
-            ) : null}
-            {proposal
-              ? `${proposal.items.length} recursos · ${proposal.priced ? "nada é aplicado na sua conta" : "confira os custos antes de provisionar"}`
-              : "Nada é aplicado na sua conta"}
-          </span>
-          <button
-            type="button"
-            className={`btn btn-primary ${styles.approve}`}
-            disabled={
-              !proposal ||
-              confirming ||
-              !!pending ||
-              locked ||
-              (awaiting && session?.status !== "ACTIVE")
-            }
-            onClick={() => void approve()}
-          >
-            {confirming ? (
-              <LoaderCircle size={16} className="spin" aria-hidden="true" />
-            ) : approved ? (
-              <PackageCheck size={16} aria-hidden="true" />
-            ) : (
-              <Check size={16} aria-hidden="true" />
-            )}
-            {approved ? "Ver entrega" : "Aprovar infraestrutura"}
-          </button>
-          {footerError ? (
-            <p
-              className={`notice notice-error ${styles.footerError}`}
-              role="alert"
-            >
-              {footerError}
-            </p>
-          ) : null}
-        </footer>
-      </section>
-
-      {proposal ? (
-        <ApprovalDialog
-          open={modalOpen}
-          onClose={() => setModalOpen(false)}
-          onGoHome={() => router.push("/")}
-          onReviewFiles={() => {
-            setModalOpen(false);
-            setTab("tf");
-          }}
-          projectName={project.name}
-          projectId={projectId}
-          origin={isCode ? "code" : "idea"}
-          proposal={proposal}
-          repository={inspection.job?.repository ?? null}
-          delivery={delivery}
-          hasExistingTerraform={hasExistingTerraform}
-          canGenerate={
-            !!confirmedId && inspectionReady && !hasExistingTerraform
-          }
-          onGenerate={() => generate(confirmedId, true)}
-          canRequestCorrection={canChat}
-          onRequestCorrection={requestCorrection}
-        />
-      ) : null}
+      {!embedded ? deliveryView : null}
     </div>
   );
 }

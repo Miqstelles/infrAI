@@ -174,3 +174,40 @@
     display: none;
   }
 }
+
+button.brand {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+button.recent {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  font-family: inherit;
+}
+button.recent[aria-current="page"] {
+  background: var(--hover);
+  color: var(--ink);
+}
+.closeHistory {
+  display: none;
+}
+@media (max-width: 860px) {
+  .sidebar[data-open] {
+    display: flex;
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 60;
+    width: min(288px, 85vw);
+  }
+  .sidebar[data-open] .closeHistory {
+    display: inline-flex;
+    position: absolute;
+    top: 12px;
+    right: 12px;
+  }
+}

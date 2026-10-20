@@ -1,7 +1,5 @@
-import { ApprovalScreen } from "../../../components/approval/approval-screen";
-
-export const metadata = { title: "Proposta de infraestrutura" };
-
+import { redirect } from "next/navigation";
+export const metadata = { title: "Conversa do projeto" };
 export default async function ProjectPage({
   params,
   searchParams,
@@ -11,11 +9,7 @@ export default async function ProjectPage({
 }) {
   const { id } = await params;
   const { corrigir } = await searchParams;
-  return (
-    <ApprovalScreen
-      key={id}
-      projectId={id}
-      correctionCode={typeof corrigir === "string" ? corrigir : undefined}
-    />
-  );
+  const query = new URLSearchParams({ projeto: id });
+  if (typeof corrigir === "string") query.set("corrigir", corrigir);
+  redirect(`/?${query}`);
 }

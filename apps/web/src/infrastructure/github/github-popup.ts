@@ -5,7 +5,7 @@ const ACK = "infrai:github-received";
 // Stored only in the popup's tab session, so a regular redirect never closes the main tab.
 export function prepareGitHubPopup(
   popup: Window,
-  onConnected: () => void,
+  onConnected: (message: GitHubConnectedMessage) => void,
 ): () => void {
   const channelName = `infrai:github:${crypto.randomUUID()}`;
   popup.sessionStorage.setItem(
@@ -19,7 +19,7 @@ export function prepareGitHubPopup(
     channel.postMessage(ACK);
     if (received) return;
     received = true;
-    onConnected();
+    onConnected(event.data);
     // Also close from the parent when the browser has preserved the window reference.
     popup.close();
   };
@@ -30,7 +30,10 @@ export function prepareGitHubPopup(
   };
 }
 
-export function completeGitHubPopup(account?: string): (() => void) | null {
+export function completeGitHubPopup(
+  account?: string,
+  publication?: "cancelled" | "failed" | "published",
+): (() => void) | null {
   let marker: { channelName: string; expires: number };
   try {
     marker = JSON.parse(sessionStorage.getItem(POPUP_SESSION_KEY) ?? "null");
@@ -48,6 +51,7 @@ export function completeGitHubPopup(account?: string): (() => void) | null {
     channel.postMessage({
       type: GITHUB_CONNECTED_MESSAGE,
       ...(account ? { account } : {}),
+      ...(publication ? { publication } : {}),
     });
   const cleanup = () => {
     window.clearInterval(retry);
@@ -69,6 +73,7 @@ export function completeGitHubPopup(account?: string): (() => void) | null {
 export type GitHubConnectedMessage = Readonly<{
   type: typeof GITHUB_CONNECTED_MESSAGE;
   account?: string;
+  publication?: "cancelled" | "failed" | "published";
 }>;
 
 export function isGitHubConnectedMessage(
@@ -79,6 +84,10 @@ export function isGitHubConnectedMessage(
   const message = value as Record<string, unknown>;
   return (
     message.type === GITHUB_CONNECTED_MESSAGE &&
-    (message.account === undefined || typeof message.account === "string")
+    (message.account === undefined || typeof message.account === "string") &&
+    (message.publication === undefined ||
+      ["cancelled", "failed", "published"].includes(
+        message.publication as string,
+      ))
   );
 }

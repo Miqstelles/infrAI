@@ -1,10 +1,15 @@
-import { CodebaseScreen } from "../../../../components/codebase/codebase-screen";
-export const metadata = { title: "Criar codebase" };
+import { redirect } from "next/navigation";
+export const metadata = { title: "Entrega no chat" };
 export default async function CodebasePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ publication?: string | string[] }>;
 }) {
   const { id } = await params;
-  return <CodebaseScreen key={id} projectId={id} />;
+  const { publication } = await searchParams;
+  const query = new URLSearchParams({ projeto: id, entrega: "codebase" });
+  if (typeof publication === "string") query.set("publication", publication);
+  redirect(`/?${query}`);
 }

@@ -156,9 +156,11 @@ export function ThinkingBlock({
 export function ProposalCard({
   proposal,
   projectId,
+  onReview,
 }: {
   proposal: Proposal;
   projectId: string;
+  onReview?: ((projectId: string) => void) | undefined;
 }) {
   return (
     <div className={styles.card}>
@@ -186,10 +188,19 @@ export function ProposalCard({
         </div>
       ) : null}
       <div className={styles.cardFoot}>
-        <Link href={`/projetos/${projectId}`} className="btn btn-primary">
-          Ver diagrama e aprovar
-          <ArrowRight size={16} aria-hidden="true" />
-        </Link>
+        {onReview ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => onReview(projectId)}
+          >
+            Revisar proposta <ArrowRight size={16} aria-hidden="true" />
+          </button>
+        ) : (
+          <Link href={`/?projeto=${projectId}`} className="btn btn-primary">
+            Revisar proposta <ArrowRight size={16} aria-hidden="true" />
+          </Link>
+        )}
         <span>Nada é provisionado sem a sua aprovação.</span>
       </div>
     </div>

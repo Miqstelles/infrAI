@@ -70,6 +70,8 @@ function commonDirectory(paths: string[]): string {
 
 type ApprovalDialogProps = Readonly<{
   open: boolean;
+  inline?: boolean | undefined;
+  onOpenCodebase?: (() => void) | undefined;
   onClose: () => void;
   onGoHome: () => void;
   onReviewFiles: () => void;
@@ -88,6 +90,8 @@ type ApprovalDialogProps = Readonly<{
 
 export function ApprovalDialog({
   open,
+  inline,
+  onOpenCodebase,
   onClose,
   onGoHome,
   onReviewFiles,
@@ -108,6 +112,7 @@ export function ApprovalDialog({
   const [doneMessage, setDoneMessage] = useState<ReactNode>(null);
 
   useEffect(() => {
+    if (inline) return;
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {
@@ -115,7 +120,7 @@ export function ApprovalDialog({
       element.showModal();
     }
     if (!open && element.open) element.close();
-  }, [open]);
+  }, [open, inline]);
 
   // Consent covers one exact set of files: ask again for new ones.
   const contentHash = delivery.artifact?.contentHash;
@@ -249,23 +254,32 @@ export function ApprovalDialog({
       </CheckRow>
     );
 
+  const Container = inline ? "div" : "dialog";
   return (
-    <dialog
-      ref={dialog}
-      className={`${modal.dialog} ${styles.approvalDialog}`}
+    <Container
+      ref={(element: HTMLDivElement | HTMLDialogElement | null) => {
+        dialog.current = element instanceof HTMLDialogElement ? element : null;
+      }}
+      className={
+        inline
+          ? styles.inlineDelivery
+          : `${modal.dialog} ${styles.approvalDialog}`
+      }
       aria-labelledby="approval-title"
       onClose={onClose}
     >
       {open ? (
         <div className={modal.content}>
-          <button
-            type="button"
-            className={`icon-btn icon-btn-sm icon-btn-ghost ${modal.close}`}
-            aria-label="Fechar e voltar à proposta"
-            onClick={onClose}
-          >
-            <X size={16} />
-          </button>
+          {!inline ? (
+            <button
+              type="button"
+              className={`icon-btn icon-btn-sm icon-btn-ghost ${modal.close}`}
+              aria-label="Fechar e voltar à proposta"
+              onClick={onClose}
+            >
+              <X size={16} />
+            </button>
+          ) : null}
           <span className={styles.approvedIcon}>
             <CircleCheck size={24} aria-hidden="true" />
           </span>
@@ -440,12 +454,22 @@ export function ApprovalDialog({
                   <Download size={16} aria-hidden="true" />
                   Baixar proposta
                 </button>
-                <Link
-                  className="btn btn-primary"
-                  href={`/projetos/${projectId}/codebase`}
-                >
-                  Criar codebase
-                </Link>
+                {onOpenCodebase ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={onOpenCodebase}
+                  >
+                    Criar codebase
+                  </button>
+                ) : (
+                  <Link
+                    className="btn btn-primary"
+                    href={`/?projeto=${projectId}&entrega=codebase`}
+                  >
+                    Criar codebase
+                  </Link>
+                )}
               </>
             )}
           </div>
@@ -458,6 +482,6 @@ export function ApprovalDialog({
           </button>
         </div>
       ) : null}
-    </dialog>
+    </Container>
   );
 }
