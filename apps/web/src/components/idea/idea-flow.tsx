@@ -232,7 +232,7 @@ function Flow({
       ? "Definindo as camadas marcadas como “IA decide”"
       : "Validando a stack escolhida",
     "Dimensionando recursos para o público estimado",
-    "Calculando custo e montando o diagrama",
+    "Montando a arquitetura e o diagrama",
   ];
 
   return (

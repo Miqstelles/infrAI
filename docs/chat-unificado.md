@@ -16,6 +16,14 @@ A autorização de publicação no GitHub abre uma janela auxiliar. Um canal com
 
 A descoberta local anterior continua sem criar projeto ou chamar GLM. A mudança não adiciona streaming de tokens nem altera as filas da API.
 
+## Perguntas antes da proposta
+
+O consultor inicia o levantamento sem ferramentas de proposta disponíveis. Ele consulta o contexto da ideia ou do repositório e usa `perguntar_ao_usuario` para fazer uma pergunta objetiva. Essa ação encerra o turno imediatamente; mesmo um lote contendo pergunta e proposta executa somente a pergunta.
+
+O usuário responde no mesmo compositor. O histórico persiste a pergunta e um resumo acumulado das respostas, reutilizado nos próximos turnos. A IA pergunta apenas sobre lacunas essenciais, uma por vez, antes de propor os recursos. Se a resposta final ainda fizer uma pergunta, o rascunho é retirado e essa pergunta aparece para o usuário. A confirmação e a entrega só ficam disponíveis para uma proposta sem perguntas pendentes.
+
+O fluxo atual apresenta somente arquitetura técnica. O consultor não recebe ferramentas de catálogo/cotação, não pede orçamento e não mostra estimativas na interface ou nos novos relatórios gerados. Os contratos antigos continuam disponíveis internamente para ler propostas já existentes.
+
 ## Validação local
 
 Use Node >=22.12.0 e pnpm 10.29.3.

@@ -1,4 +1,3 @@
-import { formatAmount, formatDate } from "../../lib/format";
 import type { ChangeKind, Proposal } from "../../lib/proposal";
 import styles from "./approval.module.css";
 
@@ -17,16 +16,12 @@ export function ResourcesTable({
             <col style={{ width: 150 }} />
             <col style={{ width: 200 }} />
             <col />
-            <col style={{ width: 96 }} />
           </colgroup>
           <thead>
             <tr>
               <th scope="col">Recurso</th>
               <th scope="col">Serviço</th>
               <th scope="col">Configuração</th>
-              <th scope="col" className={styles.right}>
-                US$/mês
-              </th>
             </tr>
           </thead>
           <tbody>
@@ -56,21 +51,12 @@ export function ResourcesTable({
                       </span>
                     ) : null}
                   </td>
-                  <td className={`${styles.right} mono`}>
-                    {item.cost === null ? "—" : formatAmount(item.cost)}
-                  </td>
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
-
-      <p className={styles.priceNote}>
-        {proposal.priced
-          ? `Estimativa calculada pelo sistema com a tabela de preços de referência${proposal.priceDate ? ` de ${formatDate(proposal.priceDate)}` : ""}. ${proposal.limitations ?? "Valores podem mudar conforme uso real, impostos e região."}`
-          : "Esta proposta não tem cotação: o catálogo não tem preço para todos os serviços. Confira os custos antes de provisionar."}
-      </p>
 
       {proposal.assumptions.length ? (
         <section className={styles.assumptions}>

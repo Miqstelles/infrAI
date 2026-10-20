@@ -1,3 +1,4 @@
+import { ideaKickoffMessage, codeKickoffMessage } from "../src/lib/kickoff";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -247,4 +248,22 @@ test("should keep asking when replies only delegate to AI or remain vague", () =
   assert.equal(target.turns.length, replies.length);
   assert.match(target.question, /problema do seu dia a dia/);
   assert.equal(answerDiscovery(initial, "  "), initial);
+});
+
+test("should require answers before architecture in idea and repository kickoffs", () => {
+  // Arrange
+  const messages = [ideaKickoffMessage("IA decide"), codeKickoffMessage()];
+
+  // Act
+  const target = messages.join("\n");
+
+  // Assert
+  assert.doesNotMatch(
+    target,
+    /primeira proposta antes de fazer perguntas|assuma valores razoáveis|Consulte o catálogo/,
+  );
+  assert.ok(
+    messages.every((message) => message.includes("perguntar_ao_usuario")),
+  );
+  assert.match(target, /uma pergunta/);
 });

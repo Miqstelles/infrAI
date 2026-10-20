@@ -897,17 +897,11 @@ function legacyNodes(
     const family = familyOf(item.family);
     const awsIcon = awsResourceIcon(undefined, family.id);
     const change = changes[item.key] ?? changes[item.family];
-    const cost = items.every((row) => row.cost !== null)
-      ? items.reduce((total, row) => total + (row.cost ?? 0), 0)
-      : null;
     return {
       id: `service:${id}`,
       title: family.title || item.service,
       service: item.service,
-      spec:
-        cost === null
-          ? "Quantidade física não informada"
-          : `US$ ${formatAmount(cost)}/mês`,
+      spec: "Quantidade física não informada",
       purpose: [...new Set(items.map((row) => row.purpose ?? row.config))].join(
         " · ",
       ),

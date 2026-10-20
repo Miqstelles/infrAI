@@ -1,4 +1,4 @@
-import { formatAmount, formatDate, formatUsd } from "./format";
+import { formatDate } from "./format";
 import type { Proposal } from "./proposal";
 
 function cell(value: string): string {
@@ -16,10 +16,6 @@ export function proposalReport(
     "",
     `${approved ? "Aprovada" : "Gerada"} em ${formatDate(new Date())}.`,
     "",
-    proposal.total !== null
-      ? `**Custo mensal estimado:** ${formatUsd(proposal.total)}`
-      : "**Custo mensal:** não estimado. Confira os preços antes de provisionar.",
-    "",
   ];
   if (proposal.summary) lines.push(proposal.summary, "");
   if (proposal.stack.length)
@@ -27,11 +23,11 @@ export function proposalReport(
   lines.push(
     "## Recursos",
     "",
-    "| Recurso | Serviço | Configuração | US$/mês |",
-    "| --- | --- | --- | ---: |",
+    "| Recurso | Serviço | Configuração |",
+    "| --- | --- | --- |",
     ...proposal.items.map(
       (item) =>
-        `| ${cell(item.label)} | ${cell(item.address ? `${item.service} (${item.address})` : item.service)} | ${cell(item.config)} | ${item.cost === null ? "—" : formatAmount(item.cost)} |`,
+        `| ${cell(item.label)} | ${cell(item.address ? `${item.service} (${item.address})` : item.service)} | ${cell(item.config)} |`,
     ),
     "",
   );
@@ -42,9 +38,6 @@ export function proposalReport(
       ...proposal.assumptions.map((item) => `- ${item}`),
       "",
     );
-  lines.push(
-    "> Estimativa baseada na tabela de preços de referência do infrAI. Nada foi provisionado na sua conta.",
-    "",
-  );
+  lines.push("> Nada foi provisionado na sua conta.", "");
   return lines.join("\n");
 }

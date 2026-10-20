@@ -24,6 +24,7 @@ export type Thinking = {
   /** Estimated progress, 0 to 4; the API answers only when the turn ends. */
   step: number;
   error: string;
+  awaitingAnswer?: boolean;
 };
 
 /**
@@ -105,12 +106,18 @@ export function useIdeaChat(onProjectCreated: () => void) {
           ? ""
           : kickoff?.answer ||
             "Não foi possível concluir a análise. Tente de novo.";
+      const awaitingAnswer =
+        kickoff?.calls.some((call) => call.name === "perguntar_ao_usuario") ??
+        false;
       setThinking(
         (current) =>
           current && {
             ...current,
             finishedAt: Date.now(),
-            ...(failure ? { error: failure } : { step: 4 }),
+            awaitingAnswer,
+            ...(failure
+              ? { error: failure }
+              : { step: awaitingAnswer ? 1 : 4 }),
           },
       );
     } catch (cause) {

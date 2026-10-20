@@ -3,7 +3,7 @@ import { AgentTools, type Quote } from "./agent.tools.js";
 import {
   redact,
   SYSTEM_PROMPT,
-  toolDefinitions,
+  architectureToolDefinitions as toolDefinitions,
   type Plan,
   type UnpricedPlan,
 } from "./agent.contracts.js";
@@ -43,6 +43,9 @@ export class AgentRunner {
     history: LlmMessage[],
     message: string,
     signal: AbortSignal,
+    options: { allowProposal: boolean; interactive?: boolean } = {
+      allowProposal: true,
+    },
   ): Promise<RunResult> {
     const messages: LlmMessage[] = [
       { role: "system", content: SYSTEM_PROMPT },
@@ -58,8 +61,10 @@ export class AgentRunner {
     };
     const seen = new Map<string, string>();
     let validationFailures = 0;
+    let prematureProposals = 0;
     let proposalRepair:
-      { tool: string; input: Record<string, unknown>; fields: string[] } | undefined;
+      | { tool: string; input: Record<string, unknown>; fields: string[] }
+      | undefined;
     const pendingValidation = new Map<string, ToolInputIssue[]>();
     const pendingIssues = () =>
       [...pendingValidation.values()].flat().slice(0, 12);
@@ -67,7 +72,7 @@ export class AgentRunner {
     const finalInstruction: LlmMessage = {
       role: "system",
       content:
-        "Finalize agora, sem ferramentas, com os resultados disponíveis. Se há proposta validada, apresente-a para revisão; caso contrário, explique as lacunas e faça até três perguntas úteis. Não invente preços nem afirme ter salvo ou confirmado algo.",
+        "Finalize agora, sem ferramentas, com os resultados disponíveis. Se há proposta validada, apresente-a para revisão; não acrescente perguntas pendentes. Caso falte informação essencial, faça somente UMA pergunta e aguarde a resposta, sem proposta. Não afirme ter salvo ou confirmado algo.",
     };
     try {
       while (true) {
@@ -84,14 +89,16 @@ export class AgentRunner {
                   ...definition,
                   function: {
                     ...definition.function,
-                    description:
-                      `Corrigir apenas ${proposalRepair!.fields.join(", ")} da proposta rejeitada. Os demais campos estão retidos; a proposta completa ainda será validada e precisa de confirmação humana.`,
+                    description: `Corrigir apenas ${proposalRepair!.fields.join(", ")} da proposta rejeitada. Os demais campos estão retidos; a proposta completa ainda será validada e precisa de confirmação humana.`,
                     parameters: {
                       ...definition.function.parameters,
                       type: "object" as const,
-                      properties: Object.fromEntries(proposalRepair!.fields.map((field) => [
-                        field, definition.function.parameters.properties![field]!,
-                      ])),
+                      properties: Object.fromEntries(
+                        proposalRepair!.fields.map((field) => [
+                          field,
+                          definition.function.parameters.properties![field]!,
+                        ]),
+                      ),
                       required: proposalRepair!.fields,
                       additionalProperties: false,
                     },
@@ -105,15 +112,22 @@ export class AgentRunner {
                 ...messages,
                 {
                   role: "system" as const,
-                  content:
-                    `Reparo focado: envie somente os campos ${proposalRepair.fields.join(", ")} na mesma ferramenta. Para resources, use type/name/quantity/purpose, sem dependsOn. Para connections, use from/target/kind/label. O servidor preservou os demais campos e revalidará tudo; não há proposta aceita nem confirmação.`,
+                  content: `Reparo focado: envie somente os campos ${proposalRepair.fields.join(", ")} na mesma ferramenta. Para resources, use type/name/quantity/purpose, sem dependsOn. Para connections, use from/target/kind/label. O servidor preservou os demais campos e revalidará tudo; não há proposta aceita nem confirmação.`,
                 },
               ]
             : messages;
+        const permittedTools = options.allowProposal
+          ? availableTools
+          : availableTools.filter(
+              (definition) =>
+                !["propor_plano", "propor_arquitetura_sem_custo"].includes(
+                  definition.function.name,
+                ),
+            );
         const response = await this.provider.complete(
           requestMessages,
           signal,
-          availableTools,
+          permittedTools,
         );
         signal.throwIfAborted();
         result.inputTokens += response.usage.prompt_tokens;
@@ -127,6 +141,15 @@ export class AgentRunner {
             return this.stopped(result, pendingIssues());
           }
           result.answer = redact(response.message.content);
+          if (result.draft || options.interactive || !options.allowProposal) {
+            const question = firstQuestion(result.answer);
+            if (question) return this.ask(result, question);
+          }
+          if (!options.allowProposal)
+            return this.ask(
+              result,
+              "Qual é o principal requisito que esta infraestrutura precisa atender?",
+            );
           result.stopReason = "final_answer";
           return result;
         }
@@ -139,9 +162,35 @@ export class AgentRunner {
             "A proposta está disponível no painel de revisão. Confira os recursos e as premissas antes de confirmar. Nenhuma infraestrutura foi criada.";
           return result;
         }
+        // A question wins over all proposals in the same batch, regardless of order.
+        const questionCall = calls.find(
+          (call) => call.function.name === "perguntar_ao_usuario",
+        );
         messages.push(response.message); // Reasoning is transient only, required by the provider for tool continuation.
-        for (const call of calls) {
+        for (const call of questionCall ? [questionCall] : calls) {
           signal.throwIfAborted();
+          if (
+            !options.allowProposal &&
+            ["propor_plano", "propor_arquitetura_sem_custo"].includes(
+              call.function.name,
+            )
+          ) {
+            if (++prematureProposals > 1)
+              return this.ask(
+                result,
+                "Qual é o principal requisito que esta infraestrutura precisa atender?",
+              );
+            messages.push({
+              role: "tool",
+              tool_call_id: call.id,
+              content: JSON.stringify({
+                error: "REQUIREMENTS_REQUIRED",
+                message:
+                  "Antes de propor, use perguntar_ao_usuario para uma única pergunta essencial e aguarde a resposta.",
+              }),
+            });
+            continue;
+          }
           const started = Date.now();
           let args: unknown;
           let argumentError: ToolInputError | undefined;
@@ -157,7 +206,9 @@ export class AgentRunner {
             typeof args === "object" &&
             !Array.isArray(args) &&
             Object.keys(args).length > 0 &&
-            Object.keys(args).every((field) => proposalRepair!.fields.includes(field))
+            Object.keys(args).every((field) =>
+              proposalRepair!.fields.includes(field),
+            )
           ) {
             args = {
               ...proposalRepair.input,
@@ -246,14 +297,23 @@ export class AgentRunner {
                 error.issues.length &&
                 error.issues.every((issue) => {
                   const root = issue.field.split(".")[0]!;
-                  const definition = toolDefinitions.find((item) => item.function.name === tool)!;
-                  return Object.hasOwn(definition.function.parameters.properties!, root);
+                  const definition = toolDefinitions.find(
+                    (item) => item.function.name === tool,
+                  )!;
+                  return Object.hasOwn(
+                    definition.function.parameters.properties!,
+                    root,
+                  );
                 })
               ) {
                 proposalRepair = {
                   tool,
                   input: args as Record<string, unknown>,
-                  fields: [...new Set(error.issues.map((issue) => issue.field.split(".")[0]!))],
+                  fields: [
+                    ...new Set(
+                      error.issues.map((issue) => issue.field.split(".")[0]!),
+                    ),
+                  ],
                 };
               } else if (proposalRepair?.tool === tool)
                 proposalRepair = undefined;
@@ -328,6 +388,12 @@ export class AgentRunner {
             result: value as object,
             durationMs: Date.now() - started,
           });
+          if (call.function.name === "perguntar_ao_usuario") {
+            delete result.draft;
+            result.answer = redact((value as { question: string }).question);
+            result.stopReason = "final_answer";
+            return result;
+          }
           if (
             ["propor_plano", "propor_arquitetura_sem_custo"].includes(
               call.function.name,
@@ -365,6 +431,20 @@ export class AgentRunner {
     }
     return this.stopped(result, pendingIssues());
   }
+  private ask(result: RunResult, question: string): RunResult {
+    delete result.draft;
+    result.answer = redact(question).slice(0, 500);
+    result.stopReason = "final_answer";
+    result.calls.push({
+      sequence: result.calls.length + 1,
+      name: "perguntar_ao_usuario",
+      arguments: {},
+      result: { question: result.answer, summary: "" },
+      durationMs: 0,
+    });
+    return result;
+  }
+
   private stopped(result: RunResult, issues: ToolInputIssue[] = []): RunResult {
     delete result.draft;
     if (result.stopReason === "TOOL_INPUT_INVALID") {
@@ -404,4 +484,11 @@ function canonical(value: unknown): unknown {
         .map(([key, item]) => [key, canonical(item)]),
     );
   return value;
+}
+
+function firstQuestion(text: string): string | undefined {
+  return text
+    .split(/(?<=[.!?])\s+|\n/)
+    .map((line) => line.trim().replace(/^(?:[-*]|\d+[.)])\s*/, ""))
+    .find((line) => line.endsWith("?"));
 }

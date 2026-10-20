@@ -295,8 +295,8 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
         ) : null}
         {!layout.hasPhysicalResources ? (
           <span className={styles.missingFlow}>
-            A cotação não informa instâncias individuais. Quantidade de cobrança
-            não representa quantidade de recursos.
+            Esta proposta descreve serviços, sem detalhar as instâncias
+            individuais.
           </span>
         ) : null}
         {layout.omittedEdges ? (

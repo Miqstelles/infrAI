@@ -350,7 +350,7 @@ test("should generate Terraform from a persisted approved architecture without p
     actual.files.find((file) => file.path.endsWith("ec2.tf")).content,
     /count\s*=\s*1\b/,
   );
-  assert.match(
+  assert.doesNotMatch(
     actual.files.find((file) => file.path.endsWith("README.md")).content,
     /Custo não estimado/,
   );

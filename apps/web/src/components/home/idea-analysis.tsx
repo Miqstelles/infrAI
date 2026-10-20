@@ -12,7 +12,6 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { AgentSession } from "../../infrastructure/agent/api-client";
-import { formatUsd } from "../../lib/format";
 import type { Proposal } from "../../lib/proposal";
 import type { Thinking } from "./use-idea-chat";
 import styles from "./analysis.module.css";
@@ -21,15 +20,16 @@ const STEPS = [
   "Lendo a descrição do produto",
   "Escolhendo a stack de cada camada",
   "Dimensionando recursos para o público estimado",
-  "Calculando custo e montando o diagrama",
+  "Montando a arquitetura e o diagrama",
 ];
 
 const TOOL_LABELS: Record<string, string> = {
+  perguntar_ao_usuario: "Pediu esclarecimento antes de propor a infraestrutura",
   consultar_projeto: "Leu o contexto do projeto",
-  buscar_catalogo: "Consultou o catálogo de preços da AWS",
+  buscar_catalogo: "Consultou informações dos serviços",
   buscar_codigo: "Leu trechos do código",
-  propor_plano: "Montou a proposta com custo",
-  propor_arquitetura_sem_custo: "Montou a proposta sem custo",
+  propor_plano: "Montou a proposta de arquitetura",
+  propor_arquitetura_sem_custo: "Montou a proposta de arquitetura",
 };
 
 type Call = AgentSession["turns"][number]["calls"][number];
@@ -79,7 +79,9 @@ export function ThinkingBlock({
     ? "Pensando"
     : failed
       ? "A análise parou"
-      : `Pensou por ${elapsed}s`;
+      : thinking.awaitingAnswer
+        ? "Aguardando sua resposta"
+        : `Pensou por ${elapsed}s`;
   const tools = toolLines(calls);
   const HeadIcon = running ? LoaderCircle : failed ? CircleAlert : Sparkles;
 
@@ -169,10 +171,6 @@ export function ProposalCard({
         <span className="status-pill status-warn">Aguardando aprovação</span>
       </div>
       <div className={styles.cardFacts}>
-        <span className={styles.cardTotal}>
-          {proposal.total !== null ? formatUsd(proposal.total) : "Não estimado"}
-          {proposal.total !== null ? <small>/mês</small> : null}
-        </span>
         <span className={styles.cardMeta}>
           {proposal.items.length} recursos
           {proposal.region ? ` · ${proposal.region}` : ""}

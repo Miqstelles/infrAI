@@ -39,7 +39,7 @@ import {
   sendAgentMessage,
 } from "../../infrastructure/agent/agent-client";
 import { useApiResource } from "../../infrastructure/agent/use-api-resource";
-import { formatAmount, formatCompactNumber, formatUsd } from "../../lib/format";
+import { formatCompactNumber } from "../../lib/format";
 import {
   codeKickoffMessage,
   ideaKickoffMessage,
@@ -212,9 +212,6 @@ function Approval({
   const [itemChanges, setItemChanges] = useState<Record<string, ChangeKind>>(
     {},
   );
-  const [baseline, setBaseline] = useState<number | null | undefined>(
-    undefined,
-  );
   const [modalOpen, setModalOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [footerError, setFooterError] = useState("");
@@ -337,11 +334,6 @@ function Approval({
     composerRef.current.scrollIntoView({ block: "nearest" });
     setFocusCorrection(false);
   }, [focusCorrection, modalOpen, project]);
-
-  useEffect(() => {
-    if (baseline === undefined && session !== undefined && project)
-      setBaseline(proposal?.total ?? null);
-  }, [baseline, project, proposal, session]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
@@ -523,11 +515,6 @@ function Approval({
       <FullScreenStatus label="Carregando o projeto…" />
     );
 
-  const lastAnswered = turns.reduce(
-    (found, turn, index) =>
-      turn.answer && turn.status !== "PROCESSING" ? index : found,
-    -1,
-  );
   const usedSuggestions = new Set(turns.map((turn) => turn.userMessage.trim()));
   const suggestions =
     awaiting && session?.status === "ACTIVE" && !pending && agentEnabled
@@ -551,22 +538,6 @@ function Approval({
       : analyzing
         ? { label: "Em análise", tone: "status-neutral" }
         : { label: "Sem proposta", tone: "status-neutral" };
-
-  const delta =
-    proposal?.total != null &&
-    baseline != null &&
-    Math.abs(proposal.total - baseline) > 0.005
-      ? proposal.total - baseline
-      : null;
-  const overBudget =
-    proposal?.total != null && proposal.budget
-      ? proposal.total > proposal.budget
-      : false;
-  const totalLine = proposal
-    ? proposal.total !== null
-      ? `Total estimado: ${formatUsd(proposal.total)} por mês. Peça qualquer ajuste antes de aprovar.`
-      : "Custo não estimado nesta proposta. Peça qualquer ajuste antes de aprovar."
-    : "";
 
   const usersSpec = proposal?.estimatedUsers
     ? `${formatCompactNumber(proposal.estimatedUsers)}/mês`
@@ -671,39 +642,9 @@ function Approval({
       </div>
 
       <footer className={styles.footer}>
-        <div className={styles.cost}>
-          <span className={styles.costLabel}>Custo mensal estimado</span>
-          <div className={styles.costRow}>
-            <span className={styles.total}>
-              {proposal?.total != null
-                ? formatUsd(proposal.total)
-                : proposal
-                  ? "Não estimado"
-                  : "—"}
-            </span>
-            {delta !== null && baseline != null ? (
-              <>
-                <span
-                  className={styles.delta}
-                  data-direction={delta < 0 ? "down" : "up"}
-                >
-                  {delta < 0 ? "−" : "+"}
-                  {formatAmount(Math.abs(delta))}
-                </span>
-                <span className={styles.strike}>{formatUsd(baseline)}</span>
-              </>
-            ) : null}
-          </div>
-        </div>
         <span className={styles.count}>
-          {overBudget && proposal?.budget ? (
-            <span className={`status-pill status-warn ${styles.budget}`}>
-              Acima do orçamento de {formatUsd(proposal.budget)}
-            </span>
-          ) : null}
-          {proposal
-            ? `${proposal.items.length} recursos · ${proposal.priced ? "nada é aplicado na sua conta" : "confira os custos antes de provisionar"}`
-            : "Nada é aplicado na sua conta"}
+          {proposal ? `${proposal.items.length} recursos · ` : ""}Nada é
+          aplicado na sua conta.
         </span>
         <button
           type="button"
@@ -874,15 +815,14 @@ function Approval({
                     label={
                       kickoffTurn
                         ? "Analisando o projeto…"
-                        : "Ajustando a proposta…"
+                        : proposal
+                          ? "Ajustando a proposta…"
+                          : "Analisando sua resposta…"
                     }
                   />
                 ) : turn.answer ? (
                   <AiMessage>
                     <RichText text={turn.answer} />
-                    {index === lastAnswered && awaiting ? (
-                      <p className={styles.text2}>{totalLine}</p>
-                    ) : null}
                     {diff?.lines.length ? (
                       <div className={styles.diff}>
                         {diff.lines.map((line, lineIndex) => (
@@ -894,21 +834,13 @@ function Approval({
                             <span className={styles.diffLabel}>
                               {line.sign} {line.label}
                             </span>
-                            <span>{line.cost}</span>
                           </span>
                         ))}
                       </div>
                     ) : null}
-                    {diff && (diff.delta !== null || diff.hiddenLines > 0) ? (
+                    {diff && diff.hiddenLines > 0 ? (
                       <p className={styles.note}>
-                        {diff.delta !== null && Math.abs(diff.delta) >= 0.005
-                          ? diff.delta < 0
-                            ? `Economia de US$ ${formatAmount(-diff.delta)} por mês.`
-                            : `Acréscimo de US$ ${formatAmount(diff.delta)} por mês.`
-                          : ""}
-                        {diff.hiddenLines > 0
-                          ? ` Mais ${diff.hiddenLines} mudanças na aba Recursos.`
-                          : ""}
+                        Mais {diff.hiddenLines} mudanças na aba Recursos.
                       </p>
                     ) : null}
                   </AiMessage>
@@ -952,7 +884,9 @@ function Approval({
                 label={
                   pending.kickoff
                     ? "Analisando o projeto…"
-                    : "Ajustando a proposta…"
+                    : proposal
+                      ? "Ajustando a proposta…"
+                      : "Analisando sua resposta…"
                 }
                 onInterrupt={() => abort.current?.abort()}
               />
@@ -1144,10 +1078,7 @@ function EmptyProposal({
         <>
           <LoaderCircle size={28} className="spin" aria-hidden="true" />
           <h2>Montando a proposta</h2>
-          <p>
-            O diagrama, os recursos e o custo aparecem aqui quando a IA
-            terminar.
-          </p>
+          <p>O diagrama e os recursos aparecem aqui quando a IA terminar.</p>
         </>
       ) : waitingCode ? (
         <>
@@ -1178,8 +1109,8 @@ function EmptyProposal({
           <CloudMark size={36} />
           <h2>A IA precisa de mais detalhes</h2>
           <p>
-            Responda no chat ao lado para receber a proposta com diagrama e
-            custo.
+            Responda no chat ao lado para receber a proposta de arquitetura com
+            diagrama e recursos.
           </p>
         </>
       ) : (

@@ -761,7 +761,11 @@ function Home({ session }: { session: Session }) {
                       </div>
                       <div className={styles.pendingRow} role="status">
                         <CloudMark size={30} className="pulse" />
-                        <span>Ajustando a proposta…</span>
+                        <span>
+                          {proposal
+                            ? "Ajustando a proposta…"
+                            : "Analisando sua resposta…"}
+                        </span>
                       </div>
                     </>
                   ) : null}

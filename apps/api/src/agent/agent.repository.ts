@@ -170,8 +170,8 @@ export class AgentRepository {
             requestId: input.requestId,
             userMessage: redact(input.message),
             model: limits.model,
-            promptVersion: "consultor@1.0.0",
-            toolsVersion: "tools@1.0.0",
+            promptVersion: "consultor@2.0.0",
+            toolsVersion: "tools@2.0.0",
           },
         });
         return { duplicate: false as const, session, turn };
@@ -197,7 +197,15 @@ export class AgentRepository {
       where: { sessionId: id, status: "COMPLETED" },
       orderBy: { createdAt: "desc" },
       take: 4,
-      select: { userMessage: true, answer: true },
+      select: {
+        userMessage: true,
+        answer: true,
+        calls: {
+          where: { name: "perguntar_ao_usuario" },
+          select: { name: true, result: true },
+          orderBy: { sequence: "desc" },
+        },
+      },
     });
   }
   async completeTurn(

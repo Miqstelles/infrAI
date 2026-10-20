@@ -407,11 +407,7 @@ function turn(userMessage, answer, status = "COMPLETED") {
     outputTokens: 400,
     durationMs: 4200,
     createdAt: now(),
-    calls: [
-      { name: "buscar_catalogo", durationMs: 180 },
-      { name: "simular_custo", durationMs: 90 },
-      { name: "propor_plano", durationMs: 40 },
-    ],
+    calls: [{ name: "propor_arquitetura_sem_custo", durationMs: 40 }],
   };
 }
 
@@ -988,7 +984,7 @@ async function handleApi(req, res, url, origin) {
     });
     const kickoff =
       message.startsWith(IDEA_KICKOFF) || message.startsWith(CODE_KICKOFF);
-    await wait(kickoff ? 8500 : 2500);
+    await wait(session.draft ? 2500 : 500);
     session.lockedUntil = null;
     if (dropped) {
       Object.assign(entry, {
@@ -999,13 +995,47 @@ async function handleApi(req, res, url, origin) {
       return;
     }
     const text = message.toLowerCase();
-    if (kickoff || !session.draft) {
-      session.draft = draftFor(project, session.changes);
-      session.draftId = randomUUID();
-      entry.answer =
-        project.origin === "EXISTING_CODEBASE"
-          ? codeAnswer(connections.get(project.id)?.fullName ?? project.name)
-          : ideaAnswer(project);
+    if (!session.draft) {
+      const questions = [
+        "Quantas pessoas você espera usando a aplicação ao mesmo tempo no lançamento?",
+        "Você já possui um domínio para a aplicação?",
+        "A infraestrutura precisa de um ambiente separado para testes?",
+      ];
+      session.intake ??= { answers: [] };
+      if (!kickoff) {
+        if (
+          /^(?:não sei|nao sei|talvez|ok|pode continuar|gere logo)[.!]*$/i.test(
+            message,
+          )
+        ) {
+          entry.answer = `Podemos definir isso juntos. ${questions[session.intake.answers.length]}`;
+        } else session.intake.answers.push(message);
+      }
+      if (session.intake.answers.length < questions.length) {
+        entry.answer ??= questions[session.intake.answers.length];
+        entry.calls = [
+          {
+            name: "perguntar_ao_usuario",
+            durationMs: 0,
+            result: {
+              question: entry.answer,
+              summary: session.intake.answers.join("; "),
+            },
+          },
+        ];
+      } else {
+        session.draft = draftFor(project, session.changes);
+        session.draft.plan.assumptions.push(
+          ...session.intake.answers.map(
+            (answer, index) => `${questions[index]} Resposta: ${answer}`,
+          ),
+        );
+        session.draftId = randomUUID();
+        entry.answer =
+          project.origin === "EXISTING_CODEBASE"
+            ? codeAnswer(connections.get(project.id)?.fullName ?? project.name)
+            : ideaAnswer(project);
+      }
     } else {
       const key = /barat|custo|econom|caro|menos|reduz/.test(text)
         ? "cheaper"
@@ -1022,7 +1052,7 @@ async function handleApi(req, res, url, origin) {
       } else
         entry.answer = key
           ? "Essa mudança já está aplicada na proposta atual."
-          : "No modo demonstração consigo ajustar custo, ambientes e backups. Tente uma das sugestões abaixo ou descreva o ajuste com outras palavras.";
+          : "No modo demonstração consigo ajustar ambientes e backups. Tente uma das sugestões abaixo ou descreva o ajuste com outras palavras.";
     }
     Object.assign(entry, { status: "COMPLETED", stopReason: "final_answer" });
     project.updatedAt = now();

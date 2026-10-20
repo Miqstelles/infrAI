@@ -134,7 +134,7 @@ export class TerraformService {
       : null;
     if (unpriced && !approved?.success)
       throw new ConflictException(
-        "Arquitetura sem custo inválida. Peça uma nova proposta e confirme.",
+        "Arquitetura técnica inválida. Peça uma nova proposta e confirme.",
       );
     const services = approved?.success
       ? approved.data.services.map(({ slug, quantity }) => ({ slug, quantity }))

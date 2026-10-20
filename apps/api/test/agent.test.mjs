@@ -190,6 +190,7 @@ test("should call inference endpoint with backend key and preserve tool reasonin
     "consultar_projeto",
     "encerrar_consulta",
     "ler_arquivo",
+    "perguntar_ao_usuario",
     "propor_arquitetura_sem_custo",
     "propor_plano",
     "simular_custo",

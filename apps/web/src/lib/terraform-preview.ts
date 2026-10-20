@@ -1,4 +1,4 @@
-import { formatAmount, formatDate } from "./format";
+import { formatDate } from "./format";
 import type { Proposal } from "./proposal";
 
 export type CodeLine = {
@@ -93,9 +93,7 @@ export function terraformPreview(
       "# Serviços da proposta. A geração final define cada recurso Terraform.",
     );
     for (const item of services) {
-      lines.push(
-        `# ${item.label} · ${item.service}${item.cost !== null ? ` · US$ ${formatAmount(item.cost)}/mês` : ""}`,
-      );
+      lines.push(`# ${item.label} · ${item.service}`);
     }
   }
   return lines;

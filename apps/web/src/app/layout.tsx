@@ -31,7 +31,7 @@ export const metadata: Metadata = {
     template: "%s · infrAI",
   },
   description:
-    "Descreva o produto ou conecte um repositório. O infrAI propõe a arquitetura, estima o custo e entrega o Terraform validado.",
+    "Descreva o produto ou conecte um repositório. O infrAI propõe a arquitetura e entrega o Terraform validado.",
 };
 
 export const viewport: Viewport = {

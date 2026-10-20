@@ -17,7 +17,6 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { formatUsd } from "../../lib/format";
 import { proposalReport } from "../../lib/proposal-report";
 import type { Proposal } from "../../lib/proposal";
 import {
@@ -142,11 +141,6 @@ export function ApprovalDialog({
     artifact?.files.map((file) => file.path) ?? [],
   );
   const repoName = repository?.split("/").pop() ?? projectName;
-  const cost =
-    proposal.total !== null
-      ? `${formatUsd(proposal.total)} por mês`
-      : "custo não estimado";
-
   function downloadZip() {
     if (!artifact?.valid) return;
     const filename = `${repoName}-terraform.zip`;
@@ -288,7 +282,7 @@ export function ApprovalDialog({
               Infraestrutura aprovada
             </h2>
             <p className={modal.subtitle}>
-              <span className="mono">{projectName}</span> · {cost}
+              <span className="mono">{projectName}</span>
             </p>
           </div>
 
@@ -315,11 +309,6 @@ export function ApprovalDialog({
               </>
             ) : (
               <>
-                <CheckRow state={proposal.total !== null ? "done" : "warn"}>
-                  {proposal.total !== null
-                    ? `Custo estimado de ${formatUsd(proposal.total)} por mês`
-                    : "Custo não estimado: confira os preços antes de provisionar"}
-                </CheckRow>
                 <CheckRow state="pending">
                   Gere a codebase inicial com Better-T-Stack e o Terraform da
                   arquitetura aprovada, revise os arquivos e publique a entrega

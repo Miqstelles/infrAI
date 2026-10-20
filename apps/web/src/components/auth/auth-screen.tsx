@@ -51,7 +51,7 @@ const STEPS = [
   },
   {
     title: "Revise a proposta",
-    text: "Arquitetura, recursos e custo mensal estimado.",
+    text: "Arquitetura, recursos e decisões técnicas para revisar.",
   },
   {
     title: "Aprove e receba o Terraform",

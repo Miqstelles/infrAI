@@ -161,7 +161,7 @@ export class GitHubPublisher {
         head: input.headBranch,
         base: input.branch,
         draft: true,
-        body: `Artefato aprovado no infrAI.\n\nBase analisada: ${input.baseSha}\nHash: ${input.contentHash}\n\nSomente arquivos em infra/terraform/. Nenhum apply, deploy ou merge automático. Revise variáveis, rede, custos e segurança antes de usar. terraform validate foi executado sem credenciais de nuvem.`,
+        body: `Artefato aprovado no infrAI.\n\nBase analisada: ${input.baseSha}\nHash: ${input.contentHash}\n\nSomente arquivos em infra/terraform/. Nenhum apply, deploy ou merge automático. Revise variáveis, rede e segurança antes de usar. terraform validate foi executado sem credenciais de nuvem.`,
       }),
     });
     return this.result(pull, input);

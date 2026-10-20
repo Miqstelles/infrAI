@@ -28,6 +28,9 @@ export class AgentTools {
     signal.throwIfAborted();
     if (!Object.hasOwn(toolSchemas, name))
       throw new BadRequestException("Ferramenta não permitida.");
+    if (name === "perguntar_ao_usuario") {
+      return sanitize(parseToolInput(toolSchemas.perguntar_ao_usuario, args));
+    }
     if (name === "buscar_codigo") {
       const input = parseToolInput(toolSchemas.buscar_codigo, args);
       return this.sources.search(

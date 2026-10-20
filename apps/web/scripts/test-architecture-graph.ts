@@ -8,6 +8,8 @@ import {
   sameProposal,
   type Proposal,
 } from "../src/lib/proposal";
+import { proposalReport } from "../src/lib/proposal-report";
+import { terraformPreview } from "../src/lib/terraform-preview";
 import type {
   AgentSession,
   ArchitectureConnection,
@@ -611,4 +613,23 @@ test("should keep an empty proposal usable without creating implicit architectur
   assert.equal(layout.hasPhysicalResources, false);
   assert.deepEqual(layout.edges, []);
   assert.ok(layout.width >= 480 && layout.height >= 240);
+});
+
+test("should omit financial values from architecture exports and diagram labels", () => {
+  // Arrange
+  const proposal = proposalFromDraft(quotedDraft());
+
+  // Act
+  const report = proposalReport("sample", proposal, true);
+  const preview = terraformPreview("sample", proposal).join("\n");
+  const diagram = buildDiagram(proposal, {}, "1000 usuários", "resources");
+
+  // Assert
+  assert.match(report, /AWS Lambda/);
+  assert.doesNotMatch(report, /US\$|custo|cotação|preços|0[.,]40/i);
+  assert.doesNotMatch(preview, /US\$|custo|0[.,]40/i);
+  assert.equal(
+    diagram.nodes.some((node) => /US\$/.test(node.spec)),
+    false,
+  );
 });

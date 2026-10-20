@@ -69,7 +69,7 @@ export function awsTemplate(
     aws_region: {
       type: "string",
       description:
-        "Região AWS aprovada; valide disponibilidade e custos antes de aplicar.",
+        "Região AWS aprovada; valide disponibilidade antes de aplicar.",
     },
     project_name: {
       type: "string",
@@ -103,7 +103,7 @@ export function awsTemplate(
         ),
         instance_type: addVar(
           "instance_type",
-          "Tipo da instância aprovado; valide capacidade e custos antes de aplicar.",
+          "Tipo da instância aprovado; valide capacidade antes de aplicar.",
         ),
         subnet_id: addVar(
           "app_subnet_id",
@@ -130,11 +130,11 @@ export function awsTemplate(
         engine: "postgres",
         instance_class: addVar(
           "db_instance_class",
-          "Classe RDS aprovada; valide capacidade e custos antes de aplicar.",
+          "Classe RDS aprovada; valide capacidade antes de aplicar.",
         ),
         allocated_storage: addVar(
           "db_storage_gb",
-          "Armazenamento inicial em GB (revise custos).",
+          "Armazenamento inicial em GB.",
           "number",
         ),
         db_subnet_group_name: addVar(
@@ -207,9 +207,6 @@ export function awsTemplate(
         `resource "${type}" "${name}" {\n${hclBody(values)}\n}\n\n`;
     }
   }
-  const costNotice = unpriced
-    ? "## Custo não estimado\n\nEsta arquitetura foi aprovada sem cotação. Não há total mensal calculado nem garantia de adequação ao orçamento. Estime os custos na região escolhida antes de qualquer provisionamento.\n\n"
-    : "";
   const files = [
     {
       path: "infra/terraform/main.tf",
@@ -238,7 +235,7 @@ export function awsTemplate(
     },
     {
       path: "infra/terraform/README.md",
-      content: `# Infraestrutura AWS — revisão obrigatória\n\nTemplate ${TEMPLATE_VERSION}. Código inspecionado no commit ${commitSha}.\n\nEste PR não faz deploy, não aplica Terraform e não altera a aplicação. A arquitetura foi escolhida no consultor; os recursos foram gerados por templates controlados.\n\n## Antes de usar\n\n- Preencha as variáveis abaixo com valores da sua conta e da cotação revisada; não há credenciais no artefato.\n- Rede, subnets, security groups e deploy da aplicação não são criados por este template. Revise IAM, conectividade, TLS, backups e alta disponibilidade. EC2 não ganha IP público.\n- Proteja o state em backend remoto criptografado com controle de acesso antes de qualquer apply. Não commite tfvars, state, planos ou segredos.\n- S3 e CloudWatch não incluem volume de tráfego/ingestão predefinido. Secrets Manager, backups, discos e rede podem gerar custos adicionais. O Terraform não garante o total estimado do catálogo.\n- Para banco já existente, planeje import/migração; este código cria recursos novos e não transfere dados.\n\n## Variáveis obrigatórias\n\n${Object.entries(
+      content: `# Infraestrutura AWS — revisão obrigatória\n\nTemplate ${TEMPLATE_VERSION}. Código inspecionado no commit ${commitSha}.\n\nEste PR não faz deploy, não aplica Terraform e não altera a aplicação. A arquitetura foi escolhida no consultor; os recursos foram gerados por templates controlados.\n\n## Antes de usar\n\n- Preencha as variáveis abaixo com valores da sua conta e da arquitetura aprovada; não há credenciais no artefato.\n- Rede, subnets, security groups e deploy da aplicação não são criados por este template. Revise IAM, conectividade, TLS, backups e alta disponibilidade. EC2 não ganha IP público.\n- Proteja o state em backend remoto criptografado com controle de acesso antes de qualquer apply. Não commite tfvars, state, planos ou segredos.\n- S3 e CloudWatch não incluem volume de tráfego/ingestão predefinido. Revise armazenamento, retenção e tráfego conforme a carga da aplicação.\n- Para banco já existente, planeje import/migração; este código cria recursos novos e não transfere dados.\n\n## Variáveis obrigatórias\n\n${Object.entries(
         variable,
       )
         .map(
@@ -259,11 +256,6 @@ export function awsTemplate(
     .replace(
       "Execute terraform init",
       "Execute terraform fmt -check, terraform init",
-    )
-    .replace("## Antes de usar", `${costNotice}## Antes de usar`)
-    .replace(
-      "da sua conta e da cotação revisada",
-      "da sua conta e da arquitetura aprovada; confira a cotação quando disponível",
     );
   return files;
 }

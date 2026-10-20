@@ -1375,7 +1375,7 @@ test("should repair rejected model output with bounded calls and preserve approv
     "VALIDATING",
   ]);
   assert.equal(result.validation.attempts, 2);
-  assert.match(
+  assert.doesNotMatch(
     result.files.find((f) => f.path.endsWith("README.md")).content,
     /Custo não estimado/,
   );
