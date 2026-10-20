@@ -360,6 +360,7 @@ const projects = new Map();
 const sessions = new Map();
 const inspections = new Map();
 const generations = new Map();
+const codebases = new Map();
 const connections = new Map();
 
 function addProject({ name, description, origin, updatedAt = now() }) {
@@ -1130,6 +1131,122 @@ async function handleApi(req, res, url, origin) {
     ];
     connections.set(match[1], { fullName, defaultBranch });
     return send(res, 200, { projectId: match[1], fullName }, origin);
+  }
+
+  // In-memory codebase fixtures let the entire chat be reviewed without GitHub or GLM.
+  if ((match = path.match(/^\/projects\/([^/]+)\/codebase\/(.+)$/))) {
+    const [, projectId, action] = match;
+    const project = projects.get(projectId);
+    if (!project) return send(res, 404, notFound, origin);
+    let artifact = codebases.get(projectId);
+    if (
+      artifact?.status === "GENERATING" &&
+      Date.now() - artifact.startedAt >= 3500
+    ) {
+      artifact.status = "READY";
+      artifact.stage = "DONE";
+      artifact.terraformIncluded = true;
+    }
+    if (action === "latest" && method === "GET")
+      return send(res, 200, artifact ?? null, origin);
+    if (action === "prepare" && method === "POST") {
+      const body = await readBody(req);
+      const recommendation = project.demandProfiles[0]?.recommendations[0];
+      if (
+        recommendation?.status !== "CONCLUIDA" ||
+        body.recommendationId !== recommendation.id
+      )
+        return send(
+          res,
+          409,
+          { message: "Aprove a proposta antes de gerar a entrega." },
+          origin,
+        );
+      artifact = {
+        id: randomUUID(),
+        installationId: body.installationId,
+        accountLogin: "enzo-rodrigues",
+        repositoryName: body.repositoryName,
+        private: body.private,
+        stack: body.stack ?? {
+          frontend: "next",
+          backend: "hono",
+          runtime: "node",
+          database: "postgres",
+          orm: "drizzle",
+          auth: "better-auth",
+        },
+        contentHash: randomUUID().replaceAll("-", "").padEnd(64, "a"),
+        files: [
+          {
+            path: "README.md",
+            content:
+              "# Demonstração do infrAI\n\nArquivos fictícios para revisar a entrega no chat. Nenhuma infraestrutura é provisionada e nenhum repositório é criado.\n",
+          },
+          {
+            path: "package.json",
+            content: JSON.stringify(
+              {
+                name: body.repositoryName,
+                private: true,
+                scripts: { dev: "next dev" },
+              },
+              null,
+              2,
+            ),
+          },
+          ...terraformFiles(project).map((file) => ({
+            ...file,
+            path: `infra/terraform/${file.path}`,
+          })),
+        ],
+        status: "GENERATING",
+        startedAt: Date.now(),
+        stage: "TERRAFORM",
+        terraformIncluded: false,
+        terraformFileCount: terraformFiles(project).length,
+        recommendationId: recommendation.id,
+        deliveryMode: "INITIAL",
+        errorCode: null,
+        repositoryUrl: null,
+        commitSha: null,
+        canRetry: false,
+        pullRequestUrl: null,
+      };
+      codebases.set(projectId, artifact);
+      return send(res, 202, artifact, origin);
+    }
+    if (action === `${artifact?.id}/publish` && method === "POST") {
+      const body = await readBody(req);
+      if (
+        !artifact ||
+        artifact.status !== "READY" ||
+        !body.confirm ||
+        body.contentHash !== artifact.contentHash
+      )
+        return send(
+          res,
+          409,
+          { message: "Revise os arquivos antes de publicar." },
+          origin,
+        );
+      // Simulated publication only: no requests are made to GitHub.
+      artifact.status = "PUBLISHED";
+      artifact.repositoryUrl = `https://github.com/${artifact.accountLogin}/${artifact.repositoryName}`;
+      artifact.commitSha = "demo";
+      const query = new URLSearchParams({
+        projeto: projectId,
+        entrega: "codebase",
+        published: "1",
+      });
+      return send(
+        res,
+        200,
+        { startUrl: `${origin || "http://localhost:3000"}/?${query}` },
+        origin,
+      );
+    }
+    return send(res, 404, notFound, origin);
   }
 
   if ((match = path.match(/^\/projects\/([^/]+)\/terraform\/(.+)$/))) {
