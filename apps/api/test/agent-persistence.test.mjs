@@ -64,6 +64,7 @@ async function fixture(overrides = {}) {
     },
   });
   const plan = {
+    connections: [],
     productType: "Aplicação web",
     stack: ["Node.js"],
     estimatedUsers: 100,
@@ -149,6 +150,7 @@ test("should persist safe validation feedback and a corrected draft without conf
   const tools = new AgentTools(repositories.agent, repositories.projects);
   const { items, ...profile } = f.plan;
   const plan = {
+    connections: [],
     ...profile,
     pricingStatus: "UNESTIMATED",
     provider: "aws",

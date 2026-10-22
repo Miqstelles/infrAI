@@ -17,6 +17,7 @@
 }
 .views {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 .views button {
@@ -196,6 +197,7 @@
 }
 .text {
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-width: 0;
   gap: 4px;
@@ -236,6 +238,29 @@
   color: var(--bg-soft);
   font-size: 10px;
 }
+.quantity {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-2);
+  font: 600 12px var(--font-body);
+}
+.resourceLink {
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--brand-ink);
+  font: 400 11px/1.5 var(--font-mono);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.resourceLink:hover {
+  text-decoration: underline;
+}
+.resourceLink:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
 .legend {
   display: flex;
   align-items: center;
@@ -256,6 +281,10 @@
 .legend i {
   width: 24px;
   border-top: 1px dashed var(--ink-4);
+}
+.legend i[data-flow] {
+  border-top-style: solid;
+  border-color: var(--brand);
 }
 .details {
   flex: none;

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ecsResources, ecsConnections } from "./fixtures/ecs-architecture";
 import { test } from "node:test";
 import {
   buildDiagram,
@@ -480,6 +481,175 @@ const completeInventory = [
     ["aws_route53_zone", "domain"],
   ].map(([type, name]) => resource(type!, name!)),
 ];
+
+test("should simplify the reported 29-resource inventory without inventing missing traffic", () => {
+  // Arrange
+  const proposal = target.proposalFromDraft(draft(ecsResources));
+
+  // Act
+  const overview = target.buildDiagram(proposal, {}, "Usuários", "overview");
+  const complete = target.buildDiagram(proposal, {}, "Usuários", "resources");
+
+  // Assert
+  assert.equal(overview.totalResources, 29);
+  assert.deepEqual(
+    overview.nodes.map((node) => node.id),
+    [
+      "users",
+      "aws_lb.alb",
+      "aws_ecs_service.app_service",
+      "aws_s3_bucket.static_site",
+      "aws_cloudfront_distribution.web",
+    ],
+  );
+  assert.equal(overview.hasExplicitFlow, false);
+  assert.deepEqual(overview.edges, []);
+  assert.equal(complete.nodes.length, 30);
+  assert.equal(new Set(complete.nodes.map((node) => node.id)).size, 30);
+});
+
+test("should group equivalent replicas while preserving every instance and supporting connection in the complete view", () => {
+  // Arrange
+  const resources = ecsResources.map((item) =>
+    item.type === "aws_ecs_service" ? { ...item, quantity: 3 } : item,
+  );
+  const connections = ecsConnections.flatMap((edge) =>
+    edge.to === "aws_ecs_service.app_service"
+      ? [0, 1, 2].map((index) => ({
+          ...edge,
+          to: `${edge.to}[${index}]`,
+          label: `${edge.label} ${index}`,
+        }))
+      : [
+          {
+            ...edge,
+            from:
+              edge.from === "aws_ecs_service.app_service"
+                ? `${edge.from}[0]`
+                : edge.from,
+          },
+        ],
+  );
+  const proposal = target.proposalFromDraft(draft(resources, connections));
+
+  // Act
+  const overview = target.buildDiagram(
+    proposal,
+    { "aws_ecs_service.app_service[2]": "changed" },
+    "Usuários",
+    "overview",
+  );
+  const complete = target.buildDiagram(proposal, {}, "Usuários", "resources");
+
+  // Assert
+  assert.equal(overview.totalResources, 31);
+  assert.equal(overview.nodes.length, 5);
+  assert.equal(overview.edges.length, 4);
+  assert.equal(
+    overview.edges.find((edge) => edge.to === "aws_ecs_service.app_service")
+      ?.label,
+    "Encaminha à API 0 · Encaminha à API 1 · Encaminha à API 2",
+  );
+  assert.equal(complete.edges.length, 8);
+  assert.equal(complete.nodes.length, 32);
+  const service = overview.nodes.find(
+    (node) => node.id === "aws_ecs_service.app_service",
+  )!;
+  assert.deepEqual(
+    service.addresses,
+    [0, 1, 2].map((index) => `aws_ecs_service.app_service[${index}]`),
+  );
+  assert.equal(service.change, "changed");
+  assert.equal(service.address, undefined);
+  assert.ok(
+    overview.edges.every((edge) =>
+      ["request", "data", "event"].includes(edge.kind),
+    ),
+  );
+  assert.ok(
+    overview.edges.every(
+      (edge) => edge.path.startsWith("M ") && !/NaN|Infinity/.test(edge.path),
+    ),
+  );
+  assert.equal(
+    complete.edges.filter(
+      (edge) => edge.kind === "security" || edge.kind === "observability",
+    ).length,
+    2,
+  );
+});
+
+test("should compress declared traffic through auxiliary nodes and terminate on cycles without using creation dependencies", () => {
+  // Arrange
+  const proposal = target.proposalFromDraft(
+    draft(ecsResources, [
+      { from: "users", to: "aws_lb.alb", kind: "request", label: "HTTPS" },
+      {
+        from: "aws_lb.alb",
+        to: "aws_lb_listener.alb_listener",
+        kind: "request",
+        label: "Listener",
+      },
+      {
+        from: "aws_lb_listener.alb_listener",
+        to: "aws_lb_target_group.alb_tg",
+        kind: "request",
+        label: "Destinos",
+      },
+      {
+        from: "aws_lb_target_group.alb_tg",
+        to: "aws_lb_listener.alb_listener",
+        kind: "request",
+        label: "Ciclo",
+      },
+      {
+        from: "aws_lb_target_group.alb_tg",
+        to: "aws_ecs_service.app_service",
+        kind: "request",
+        label: "API",
+      },
+    ]),
+  );
+
+  // Act
+  const overview = target.buildDiagram(proposal, {}, "Usuários", "overview");
+
+  // Assert
+  assert.deepEqual(
+    overview.edges.map(({ from, to, label }) => ({ from, to, label })),
+    [
+      { from: "users", to: "aws_lb.alb", label: "HTTPS" },
+      {
+        from: "aws_lb.alb",
+        to: "aws_ecs_service.app_service",
+        label: "Listener · Destinos · API",
+      },
+    ],
+  );
+  assert.ok(
+    overview.nodes.find((node) => node.id === "users")!.x <
+      overview.nodes.find((node) => node.id === "aws_lb.alb")!.x,
+  );
+});
+
+test("should keep producer and consumer as distinct overview components", () => {
+  // Arrange
+  const proposal = target.proposalFromDraft(draft(fourFunctions));
+
+  // Act
+  const overview = target.buildDiagram(proposal, {}, "Usuários", "overview");
+
+  // Assert
+  assert.deepEqual(
+    overview.nodes
+      .filter((node) => !node.neutral)
+      .map((node) => ({ id: node.id, count: node.addresses?.length })),
+    [
+      { id: "aws_lambda_function.producer", count: 2 },
+      { id: "aws_lambda_function.consumer", count: 2 },
+    ],
+  );
+});
 
 test("should expose every one of 35 Terraform instances including network IAM and TLS", () => {
   // Arrange

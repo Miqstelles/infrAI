@@ -43,6 +43,7 @@ test("should propose an unpriced architecture without fetching prices or saving 
     {},
   );
   const dynamicPlan = {
+    connections: [],
     ...plan,
     resources: [
       {

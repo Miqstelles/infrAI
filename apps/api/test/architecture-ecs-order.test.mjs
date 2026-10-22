@@ -34,6 +34,7 @@ const ruleMessage =
 test("should reject an ECS execution role created after its task definition with static tool feedback", () => {
   // Arrange
   const input = {
+    connections: [],
     productType: "CRM",
     stack: ["Next.js"],
     estimatedUsers: 100,

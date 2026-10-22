@@ -20,6 +20,7 @@ import {
 
 const name = "propor_arquitetura_sem_custo";
 const plan = {
+  connections: [],
   productType: "Aplicação web",
   stack: ["Next.js"],
   estimatedUsers: 10,

@@ -761,7 +761,7 @@ export function sameProposal(a: Proposal, b: Proposal): boolean {
 
 export const NODE_WIDTH = 230;
 export const NODE_HEIGHT = 100;
-export type DiagramView = "flow" | "resources";
+export type DiagramView = "overview" | "flow" | "resources";
 
 export type DiagramNode = {
   id: string;
@@ -770,6 +770,8 @@ export type DiagramNode = {
   spec: string;
   purpose: string;
   address?: string;
+  /** Physical instances represented by a component in the overview. */
+  addresses?: string[];
   dependsOn?: string[];
   icon: IconKey;
   awsIcon?: string;
@@ -881,6 +883,100 @@ function resourceNodes(
   });
 }
 
+/** The overview describes application components, not Terraform plumbing. */
+function overviewResource(type: string): boolean {
+  return (
+    primaryResource(type) &&
+    !/^(?:aws_acm_|aws_cloudwatch_|aws_scheduler_|aws_secretsmanager_|aws_ssm_|aws_ecr_|aws_route53_)/.test(
+      type,
+    )
+  );
+}
+
+function overviewGraph(
+  resources: TerraformResource[],
+  allNodes: DiagramNode[],
+  users: DiagramNode,
+  explicit: UnroutedEdge[],
+): { nodes: DiagramNode[]; edges: UnroutedEdge[] } {
+  const byAddress = new Map(allNodes.map((node) => [node.id, node]));
+  const groups = new Map<string, string>();
+  const nodes: DiagramNode[] = [users];
+  groups.set(users.id, users.id);
+  for (const resource of resources.filter((item) =>
+    overviewResource(item.type),
+  )) {
+    const addresses = instanceAddresses(resource);
+    const instances = addresses.flatMap((address) => {
+      const node = byAddress.get(address);
+      return node ? [node] : [];
+    });
+    const first = instances[0];
+    if (!first) continue;
+    const id = `${resource.type}.${resource.name}`;
+    for (const address of addresses) groups.set(address, id);
+    const change = instances.some((node) => node.change === "changed")
+      ? "changed"
+      : instances.some((node) => node.change === "new")
+        ? "new"
+        : undefined;
+    const {
+      address: _address,
+      dependsOn: _dependsOn,
+      change: _change,
+      ...component
+    } = first;
+    nodes.push({
+      ...component,
+      id,
+      addresses,
+      title: resource.name.replace(/_/g, " "),
+      ...(change ? { change } : {}),
+    });
+  }
+  // Walk only declared application traffic. A hidden listener/integration can
+  // sit between components; compress that path without inventing a connection
+  // from Terraform dependencies, service families or resource names.
+  const outgoing = new Map<string, UnroutedEdge[]>();
+  for (const edge of explicit) {
+    if (!["request", "event", "data"].includes(edge.kind)) continue;
+    outgoing.set(edge.from, [...(outgoing.get(edge.from) ?? []), edge]);
+  }
+  const edges = new Map<string, UnroutedEdge>();
+  const projectedLabels = new Map<string, Set<string>>();
+  for (const [address, from] of groups) {
+    const queue = (outgoing.get(address) ?? []).map((edge) => ({
+      edge,
+      labels: [edge.label],
+    }));
+    const visited = new Set<string>();
+    for (let index = 0; index < queue.length; index++) {
+      const { edge, labels } = queue[index]!;
+      const to = groups.get(edge.to);
+      if (to) {
+        if (from === to) continue;
+        const id = `overview:${from}:${to}:${edge.kind}`;
+        const combined = projectedLabels.get(id) ?? new Set<string>();
+        for (const label of labels) combined.add(label);
+        projectedLabels.set(id, combined);
+        edges.set(id, {
+          id,
+          from,
+          to,
+          kind: edge.kind,
+          label: [...combined].join(" · "),
+        });
+        continue;
+      }
+      if (visited.has(edge.to)) continue;
+      visited.add(edge.to);
+      for (const next of outgoing.get(edge.to) ?? [])
+        queue.push({ edge: next, labels: [...labels, next.label] });
+    }
+  }
+  return { nodes, edges: [...edges.values()] };
+}
+
 function legacyNodes(
   proposal: Proposal,
   changes: Record<string, ChangeKind>,
@@ -988,6 +1084,7 @@ function dependencyEdges(
 function routeDiagram(
   nodes: DiagramNode[],
   edges: UnroutedEdge[],
+  horizontal = false,
 ): {
   width: number;
   height: number;
@@ -1022,7 +1119,7 @@ function routeDiagram(
       multigraph: true,
     });
     graph.setGraph({
-      rankdir: "TB",
+      rankdir: horizontal ? "LR" : "TB",
       nodesep: 44,
       ranksep: 84,
       edgesep: 24,
@@ -1118,7 +1215,7 @@ export function buildDiagram(
       .filter((resource) => primaryResource(resource.type))
       .flatMap(instanceAddresses),
   );
-  const nodes = [
+  let nodes = [
     users,
     ...allNodes.filter(
       (node) =>
@@ -1132,9 +1229,24 @@ export function buildDiagram(
     view === "resources" || !hasExplicitFlow
       ? dependencyEdges(resources, nodes)
       : [];
-  const candidates = [...explicit, ...dependencies];
+  let candidates = [...explicit, ...dependencies];
+  if (view === "overview") {
+    if (hasPhysicalResources) {
+      const overview = overviewGraph(resources, allNodes, users, explicit);
+      nodes = overview.nodes;
+      candidates = overview.edges;
+    } else {
+      // Billing-only legacy proposals have no evidence for physical instances.
+      nodes = [users, ...allNodes];
+      candidates = [];
+    }
+  }
   const omittedEdges = Math.max(0, candidates.length - MAX_DIAGRAM_EDGES);
-  const layout = routeDiagram(nodes, candidates.slice(0, MAX_DIAGRAM_EDGES));
+  const layout = routeDiagram(
+    nodes,
+    candidates.slice(0, MAX_DIAGRAM_EDGES),
+    view === "overview",
+  );
   return {
     ...layout,
     nodes,

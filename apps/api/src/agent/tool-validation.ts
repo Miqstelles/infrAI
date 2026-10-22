@@ -119,9 +119,11 @@ export function parseToolInput<T>(schema: z.ZodType<T>, input: unknown): T {
       const message =
         endpointField && (rule === "invalid_type" || rule === "invalid_format")
           ? 'Este endpoint deve ser UMA string JSON, como "users" ou "aws_s3_bucket.static_site", usando um recurso declarado. Nunca array, objeto ou null. Para vários destinos, declare conexões separadas; use índice na string para quantity > 1.'
-          : field === "provider" && rule === "invalid_value"
-            ? 'Use exatamente a string minúscula "aws".'
-            : rules[rule]!;
+          : field === "connections" && rule === "invalid_type"
+            ? "Informe connections com todos os fluxos conhecidos da aplicação. Use [] somente quando o fluxo for desconhecido; não omita o campo."
+            : field === "provider" && rule === "invalid_value"
+              ? 'Use exatamente a string minúscula "aws".'
+              : rules[rule]!;
       return { field, rule, message };
     }),
   );

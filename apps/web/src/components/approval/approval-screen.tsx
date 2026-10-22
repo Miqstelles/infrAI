@@ -625,7 +625,6 @@ function Approval({
           />
         ) : tab === "diagram" ? (
           <ArchitectureDiagram
-            fitOnLoad={!!embedded}
             proposal={proposal}
             familyChanges={familyChanges}
             itemChanges={itemChanges}

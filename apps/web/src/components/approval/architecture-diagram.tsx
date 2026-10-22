@@ -30,19 +30,17 @@ type Props = {
   itemChanges: Record<string, ChangeKind>;
   usersSpec: string;
 };
-const MIN_ZOOM = 0.45;
+const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 1.6;
 
 export const ArchitectureDiagram = memo(function ArchitectureDiagram({
   proposal,
-  fitOnLoad = false,
+  fitOnLoad = true,
   familyChanges,
   itemChanges,
   usersSpec,
 }: Props) {
-  const [view, setView] = useState<DiagramView>(
-    proposal.connections?.length ? "flow" : "resources",
-  );
+  const [view, setView] = useState<DiagramView>("overview");
   const [zoom, setZoom] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -93,17 +91,21 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
       ? base
       : address;
   };
-  const runtime = (proposal.connections ?? []).map((edge, index) => ({
-    ...edge,
-    from: canonical(edge.from),
-    to: canonical(edge.to),
-    id: `connection:${index}`,
-  }));
+  const runtime =
+    view === "overview"
+      ? layout.edges
+      : (proposal.connections ?? []).map((edge, index) => ({
+          ...edge,
+          from: canonical(edge.from),
+          to: canonical(edge.to),
+          id: `connection:${index}`,
+        }));
   const incoming = runtime.filter((edge) => edge.to === selectedId);
   const outgoing = runtime.filter((edge) => edge.from === selectedId);
-  useEffect(() => {
-    setSelectedId(null);
-  }, [view]);
+  function changeView(next: DiagramView, selected: string | null = null) {
+    setSelectedId(selected);
+    setView(next);
+  }
   const zoomAt = useCallback(
     (value: number, clientX?: number, clientY?: number) => {
       const element = viewport.current;
@@ -181,7 +183,7 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
   }
   useLayoutEffect(() => {
     if (fitOnLoad) fit();
-  }, [fitOnLoad, layout.width, layout.height]);
+  }, [fitOnLoad, layout.width, layout.height, view]);
 
   function startPan(event: PointerEvent<HTMLDivElement>) {
     if (
@@ -212,7 +214,7 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
   }
   const count = layout.hasPhysicalResources
     ? `${layout.totalResources} recursos Terraform`
-    : `${layout.totalResources} itens da proposta`;
+    : `${layout.nodes.filter((node) => !node.neutral).length} serviços da proposta`;
   return (
     <div
       className={styles.diagram}
@@ -228,23 +230,17 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
         >
           <button
             type="button"
-            aria-pressed={view === "flow"}
-            disabled={!layout.hasExplicitFlow}
-            title={
-              !proposal.connections?.length
-                ? "A proposta ainda não descreve conexões de fluxo."
-                : undefined
-            }
-            onClick={() => setView("flow")}
+            aria-pressed={view === "overview"}
+            onClick={() => changeView("overview")}
           >
-            Fluxo da aplicação
+            Visão geral
           </button>
           <button
             type="button"
             aria-pressed={view === "resources"}
-            onClick={() => setView("resources")}
+            onClick={() => changeView("resources")}
           >
-            Recursos e dependências
+            Todos os recursos
           </button>
         </div>
         <div className={styles.zoom} role="group" aria-label="Zoom do diagrama">
@@ -277,20 +273,22 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
       </div>
       <div className={styles.caption}>
         <span>
-          {count}
-          {view === "flow"
-            ? ` · ${layout.nodes.filter((node) => !node.neutral).length} em destaque`
-            : " · cada instância é um nó"}
+          {view === "overview"
+            ? `${layout.nodes.filter((node) => !node.neutral).length} componentes principais · ${count} no total`
+            : `${count} · cada instância é um nó`}
         </span>
         <span>
-          {view === "flow"
-            ? "Setas rotuladas mostram as conexões descritas na proposta."
+          {view === "overview"
+            ? "Fluxo da aplicação, com réplicas agrupadas. Rede, permissões e auxiliares estão em Todos os recursos."
             : "Setas cheias são conexões declaradas; tracejadas são dependências de criação do Terraform."}
         </span>
-        {!layout.hasExplicitFlow ? (
+        {(
+          view === "overview" ? !layout.edges.length : !layout.hasExplicitFlow
+        ) ? (
           <span className={styles.missingFlow}>
-            O fluxo da aplicação ainda não foi informado nesta proposta. Peça à
-            IA para detalhar as conexões.
+            As conexões do fluxo da aplicação não estão descritas nesta
+            proposta. Os componentes estão disponíveis, mas o fluxo ainda
+            precisa ser detalhado pela IA.
           </span>
         ) : null}
         {!layout.hasPhysicalResources ? (
@@ -424,7 +422,10 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
       </div>
       <div className={styles.legend}>
         <span>
-          <i /> {"Cheia: conexão declarada · tracejada: criação"}
+          <i data-flow={view === "overview" || undefined} />{" "}
+          {view === "overview"
+            ? "Setas: fluxo declarado na proposta"
+            : "Cheia: conexão declarada · tracejada: criação"}
         </span>
         <span>
           Role ou faça pinça no trackpad para dar zoom. Arraste o fundo para
@@ -453,6 +454,26 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
             </button>
           </div>
           <p>{selected.purpose || selected.spec}</p>
+          {selected.addresses?.length ? (
+            <details open>
+              <summary>
+                Instâncias representadas ({selected.addresses.length})
+              </summary>
+              <ul>
+                {selected.addresses.map((address) => (
+                  <li key={address}>
+                    <button
+                      type="button"
+                      className={styles.resourceLink}
+                      onClick={() => changeView("resources", address)}
+                    >
+                      {address} · ver recurso
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
           <div className={styles.connections}>
             <div>
               <h4>Conexões que chegam</h4>
@@ -524,8 +545,8 @@ function ResourceNode({
       data-selected={selected || undefined}
       data-dim={dimmed || undefined}
       aria-pressed={selected}
-      aria-label={`${node.service || ""} ${node.title}. ${node.purpose || node.spec}. Ver detalhes.`}
-      title={`${node.address || node.title}\n${node.purpose || node.spec}`}
+      aria-label={`${node.service || ""} ${node.title}. ${node.addresses && node.addresses.length > 1 ? `${node.addresses.length} instâncias. ` : ""}${node.purpose || node.spec}. Ver detalhes.`}
+      title={`${node.address || node.addresses?.join("\n") || node.title}\n${node.purpose || node.spec}`}
       style={{
         left: node.x,
         top: node.y,
@@ -554,6 +575,14 @@ function ResourceNode({
         <span className={styles.title}>{node.title}</span>
         <span className={styles.spec}>{node.purpose || node.spec}</span>
       </span>
+      {node.addresses && node.addresses.length > 1 ? (
+        <span
+          className={styles.quantity}
+          aria-label={`${node.addresses.length} instâncias`}
+        >
+          ×{node.addresses.length}
+        </span>
+      ) : null}
       {node.change ? (
         <span className={styles.badge}>
           {node.change === "new" ? "novo" : "alterado"}

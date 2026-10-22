@@ -9,6 +9,7 @@ import {
   planSchema,
   unpricedPlanSchema,
   toolSchemas,
+  toolDefinitions,
 } from "../dist/agent/agent.contracts.js";
 import {
   parseToolInput,
@@ -210,6 +211,46 @@ test("should accept old plans without connections and explicit unknown connectio
       connections: [],
     },
   );
+});
+
+test("should require an explicit connection list in new model proposals while keeping legacy plans readable", () => {
+  // Arrange
+  const { connections: _unpricedConnections, ...oldUnpriced } = unpriced;
+  const { connections: _pricedConnections, ...oldPriced } = priced;
+
+  // Act / Assert
+  for (const [name, input] of [
+    ["propor_plano", oldPriced],
+    ["propor_arquitetura_sem_custo", oldUnpriced],
+  ]) {
+    const target = toolSchemas[name];
+    assert.throws(
+      () => parseToolInput(target, input),
+      (error) => {
+        assert.ok(error instanceof ToolInputError);
+        assert.deepEqual(error.issues, [
+          {
+            field: "connections",
+            rule: "invalid_type",
+            message:
+              "Informe connections com todos os fluxos conhecidos da aplicação. Use [] somente quando o fluxo for desconhecido; não omita o campo.",
+          },
+        ]);
+        return true;
+      },
+    );
+    assert.deepEqual(
+      target.parse({ ...input, connections: [] }).connections,
+      [],
+    );
+    assert.ok(
+      toolDefinitions
+        .find((definition) => definition.function.name === name)
+        .function.parameters.required.includes("connections"),
+    );
+  }
+  assert.deepEqual(unpricedPlanSchema.parse(oldUnpriced), oldUnpriced);
+  assert.deepEqual(planSchema.parse(oldPriced), oldPriced);
 });
 
 test("should permit runtime cycles while keeping Terraform creation dependencies acyclic", () => {

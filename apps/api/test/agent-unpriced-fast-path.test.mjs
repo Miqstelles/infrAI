@@ -6,6 +6,7 @@ import { ProjectsRepository } from "../dist/projects/projects.repository.js";
 import { ToolInputError } from "../dist/agent/tool-validation.js";
 
 const plan = {
+  connections: [],
   productType: "Aplicação web",
   stack: ["Next.js"],
   estimatedUsers: 10,
