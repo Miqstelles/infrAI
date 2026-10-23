@@ -7,6 +7,7 @@ import { AgentRepository } from "./agent.repository.js";
 import type { LlmMessage } from "./glm.provider.js";
 import { LlmError } from "./glm.provider.js";
 import { AGENT_HEARTBEAT_MS } from "./agent-lease.js";
+import type { DiagramEdit } from "./diagram-edit.js";
 import {
   errorFields,
   logEvent,
@@ -177,5 +178,9 @@ export class AgentService {
   async confirm(ownerId: string, id: string, draftId: string) {
     this.config.requireKey();
     return this.repository.confirm(ownerId, id, draftId, this.config.model);
+  }
+  async editDiagram(ownerId: string, id: string, input: DiagramEdit) {
+    const nextId = await this.repository.editDiagram(ownerId, id, input);
+    return this.getSession(ownerId, nextId);
   }
 }

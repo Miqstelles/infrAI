@@ -95,6 +95,118 @@
   overscroll-behavior: contain;
   overflow-anchor: none;
 }
+.workspace {
+  flex: 1;
+  display: flex;
+  min-height: 180px;
+  overflow: hidden;
+}
+.workspace > .viewport {
+  min-width: 0;
+}
+.editActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.editActions button {
+  min-height: 34px;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+.editorNotice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 10px 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-soft);
+}
+.editorNotice > p {
+  flex-basis: 100%;
+}
+.editorNotice button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.editorPanel {
+  flex: 0 0 310px;
+  min-width: 0;
+  overflow: auto;
+  padding: 14px;
+  border-left: 1px solid var(--line);
+  background: var(--bg-soft);
+}
+.editorTabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.editorTabs button {
+  flex: 1;
+  padding: 9px 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.editorTabs button[aria-pressed="true"] {
+  background: var(--card);
+  color: var(--brand-ink);
+  border-color: var(--brand);
+}
+.editorFields,
+.editorField {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.editorFields label {
+  margin-top: 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.editorFields input,
+.editorFields select {
+  height: 38px;
+  font-size: 12px;
+}
+.editorFields textarea {
+  height: auto;
+  min-height: 80px;
+  padding: 10px 12px;
+  resize: vertical;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.editorFields button {
+  min-height: 36px;
+  font-size: 12px;
+}
+.fieldHelp {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.node[data-editing] {
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
 .viewport[data-dragging] {
   cursor: grabbing;
   user-select: none;
@@ -115,6 +227,172 @@
   inset: 0;
   overflow: visible;
   pointer-events: none;
+}
+.edgeHit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 18px;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.edgeHit:focus {
+  stroke: var(--ring);
+  outline: none;
+}
+.connectPreview {
+  fill: none;
+  stroke: var(--brand);
+  stroke-width: 2px;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
+}
+.nodeContainer {
+  position: absolute;
+}
+.port {
+  position: absolute;
+  top: calc(50% - 9px);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--brand);
+  background: var(--card);
+  z-index: 2;
+  cursor: crosshair;
+  touch-action: none;
+}
+.port[data-side="in"] {
+  left: -9px;
+}
+.port[data-side="out"] {
+  right: -9px;
+  background: var(--brand);
+}
+.port:hover,
+.port[data-connecting],
+.port:focus-visible {
+  box-shadow: 0 0 0 5px var(--ring);
+  outline: none;
+}
+.paletteSearch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink-3);
+}
+.paletteSearch:focus-within {
+  border-color: var(--brand);
+}
+.paletteSearch input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font: 400 13px var(--font-body);
+}
+.palette {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+.paletteService {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 92px;
+  padding: 14px 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--ink);
+  font: 500 12px var(--font-body);
+  text-align: center;
+  cursor: pointer;
+}
+.paletteService img {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+}
+.paletteService:hover:not(:disabled),
+.paletteService:focus-visible {
+  border-color: var(--brand);
+  background: var(--hover);
+  outline: none;
+}
+.paletteService:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.paletteAdd {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  color: var(--ink-4);
+}
+.selectionProperties {
+  margin: 0 0 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 12px;
+}
+.selectionProperties summary {
+  cursor: pointer;
+  line-height: 1.6;
+}
+.selectionProperties > .editorFields {
+  margin-top: 10px;
+}
+.connectionEndpoints {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.connectionList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.connectionList > button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font: 500 12px var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.connectionList > button[aria-pressed="true"] {
+  border-color: var(--brand);
+}
+.connectionList button span {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.connectionList small {
+  color: var(--ink-3);
+  font-weight: 400;
 }
 .edge {
   fill: none;
@@ -340,6 +618,19 @@
   color: var(--ink-3);
 }
 @media (max-width: 700px) {
+  .workspace[data-editing] {
+    flex-direction: column;
+    overflow: auto;
+  }
+  .workspace[data-editing] > .viewport {
+    flex: 0 0 300px;
+  }
+  .editorPanel {
+    flex: none;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    overflow: visible;
+  }
   .toolbar {
     padding: 10px;
   }

@@ -19,6 +19,11 @@ import { CatalogRepository } from "../catalog/catalog.repository.js";
 import { RecommendationsRepository } from "../recommendations/recommendations.repository.js";
 import type { RunResult } from "./agent.runner.js";
 import { AGENT_LEASE_MS } from "./agent-lease.js";
+import {
+  editedDiagramDraft,
+  diagramLayoutSchema,
+  type DiagramEdit,
+} from "./diagram-edit.js";
 
 type TurnLimits = {
   model: string;
@@ -68,7 +73,7 @@ export class AgentRepository {
     return this.db.agentSession.findMany({
       where: { ownerId, projectId },
       select: { id: true, status: true, createdAt: true },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 20,
     });
   }
@@ -300,6 +305,7 @@ export class AgentRepository {
         const draft = session.draft as {
           plan?: unknown;
           model?: string;
+          diagramLayout?: unknown;
         } | null;
         const plan = parseInput(proposalSchema, draft?.plan);
         const quote =
@@ -344,6 +350,7 @@ export class AgentRepository {
             quote,
             draft?.model ?? model,
             tx,
+            ...(draft?.diagramLayout ? ([draft.diagramLayout] as const) : []),
           );
         else if ("services" in plan)
           await this.recommendations.createConfirmedUnpriced(
@@ -353,6 +360,7 @@ export class AgentRepository {
             plan,
             draft?.model ?? model,
             tx,
+            ...(draft?.diagramLayout ? ([draft.diagramLayout] as const) : []),
           );
         await tx.agentSession.update({
           where: { id },
@@ -362,6 +370,111 @@ export class AgentRepository {
           },
         });
         return { recommendationId, projectId: session.projectId };
+      },
+      { timeout: 8000, maxWait: 2000 },
+    );
+  }
+
+  async editDiagram(ownerId: string, id: string, input: DiagramEdit) {
+    return this.db.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SET LOCAL statement_timeout = '3000ms'`;
+        await tx.$queryRaw`SELECT id FROM public.agent_sessions WHERE id = ${id}::uuid AND owner_id = ${ownerId}::uuid FOR UPDATE`;
+        const session = await tx.agentSession.findFirst({
+          where: { id, ownerId, project: { ownerId, archivedAt: null } },
+        });
+        if (!session) throw new NotFoundException("Conversa não encontrada.");
+        const draft = session.draft as { diagramRevision?: string } | null;
+        if (
+          !draft ||
+          session.draftId !== input.draftId ||
+          (draft.diagramRevision ?? null) !== input.diagramRevision
+        )
+          throw new ConflictException(
+            "O diagrama mudou. Reabra a conversa antes de editar novamente.",
+          );
+        if (
+          (session.lockedUntil && session.lockedUntil > new Date()) ||
+          (session.status !== "ACTIVE" && !session.confirmedRecommendationId)
+        )
+          throw new ConflictException(
+            "Aguarde o turno terminar antes de editar o diagrama.",
+          );
+        const latest = await tx.agentSession.findFirst({
+          where: { ownerId, projectId: session.projectId },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: { id: true },
+        });
+        if (latest?.id !== id)
+          throw new ConflictException(
+            "Existe uma conversa mais recente. Reabra o projeto para continuar.",
+          );
+        const edited = editedDiagramDraft(session.draft, input);
+        const nextDraft = json({
+          ...edited.draft,
+          ...(edited.architectureChanged ? { model: "manual" } : {}),
+          diagramRevision: randomUUID(),
+        });
+        // Layout metadata can change without rewriting the approved architecture.
+        if (!edited.architectureChanged) {
+          if (session.confirmedRecommendationId) {
+            const alternatives = await tx.architectureAlternative.findMany({
+              where: { recommendationId: session.confirmedRecommendationId },
+            });
+            for (const alternative of alternatives) {
+              const spec = alternative.architectureSpec as Record<
+                string,
+                unknown
+              > | null;
+              await tx.architectureAlternative.update({
+                where: { id: alternative.id },
+                data: {
+                  architectureSpec: json({
+                    ...(spec ?? { provider: "aws" }),
+                    diagramLayout: diagramLayoutSchema.parse(input.layout),
+                  }),
+                },
+              });
+            }
+          }
+          await tx.agentSession.update({
+            where: { id },
+            data: { draft: nextDraft },
+          });
+          return id;
+        }
+        const draftId = randomUUID();
+        // A confirmed recommendation remains immutable; save a new review session.
+        const next = session.confirmedRecommendationId
+          ? await tx.agentSession.create({
+              data: {
+                ownerId,
+                projectId: session.projectId,
+                draft: nextDraft,
+                draftId,
+              },
+              select: { id: true },
+            })
+          : await tx.agentSession.update({
+              where: { id },
+              data: { draft: nextDraft, draftId },
+              select: { id: true },
+            });
+        await tx.agentTurn.create({
+          data: {
+            sessionId: next.id,
+            requestId: randomUUID(),
+            userMessage: "Editei os recursos e as conexões no diagrama.",
+            answer:
+              "Alterações manuais salvas. Revise o diagrama e os recursos antes de aprovar a infraestrutura.",
+            model: "manual",
+            promptVersion: "diagram-editor@1",
+            toolsVersion: "diagram-editor@1",
+            status: "COMPLETED",
+            stopReason: "final_answer",
+          },
+        });
+        return next.id;
       },
       { timeout: 8000, maxWait: 2000 },
     );

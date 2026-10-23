@@ -437,9 +437,17 @@ function confirm(session) {
               name: "AWS",
               description: plan.summary,
               currency: "USD",
-              estimatedMonthlyCost: quote.monthlyCost,
-              architectureSpec: null,
-              items: quote.items.map((entry) => ({
+              estimatedMonthlyCost: quote?.monthlyCost ?? null,
+              architectureSpec: {
+                provider: "aws",
+                ...(plan.services ? { services: plan.services } : {}),
+                ...(plan.resources ? { resources: plan.resources } : {}),
+                connections: plan.connections ?? [],
+                ...(session.draft.diagramLayout
+                  ? { diagramLayout: session.draft.diagramLayout }
+                  : {}),
+              },
+              items: (quote?.items ?? []).map((entry) => ({
                 id: randomUUID(),
                 justification: entry.justification,
                 estimatedMonthlyCost: entry.monthlyCost,
@@ -960,6 +968,74 @@ async function handleApi(req, res, url, origin) {
       return send(res, 404, { message: "Conversa não encontrada." }, origin);
     const { changes: _changes, createdAt: _createdAt, ...view } = session;
     return send(res, 200, view, origin);
+  }
+  if (
+    method === "POST" &&
+    (match = path.match(/^\/agent\/sessions\/([^/]+)\/diagram$/))
+  ) {
+    const source = sessions.get(match[1]);
+    const body = await readBody(req);
+    if (!source?.draft)
+      return send(res, 404, { message: "Conversa não encontrada." }, origin);
+    if (
+      source.draftId !== body.draftId ||
+      (source.draft.diagramRevision ?? null) !== body.diagramRevision
+    )
+      return send(
+        res,
+        409,
+        {
+          message:
+            "O diagrama mudou. Reabra a conversa antes de editar novamente.",
+        },
+        origin,
+      );
+    if (source.lockedUntil && new Date(source.lockedUntil) > new Date())
+      return send(res, 409, { message: "Aguarde o turno terminar." }, origin);
+    const changed =
+      JSON.stringify(source.draft.plan.resources ?? []) !==
+        JSON.stringify(body.resources ?? []) ||
+      JSON.stringify(source.draft.plan.connections ?? []) !==
+        JSON.stringify(body.connections);
+    const next =
+      changed && source.confirmedRecommendationId
+        ? addSession(source.projectId)
+        : source;
+    next.draft = structuredClone(source.draft);
+    next.draft.diagramLayout = body.layout;
+    next.draft.diagramRevision = randomUUID();
+    if (changed) {
+      delete next.draft.plan.items;
+      next.draft.plan.provider = "aws";
+      next.draft.plan.pricingStatus = "UNESTIMATED";
+      next.draft.plan.resources = body.resources;
+      next.draft.plan.connections = body.connections;
+      next.draft.plan.services = (body.resources ?? []).map((resource) => ({
+        slug: resource.type.replaceAll("_", "-"),
+        quantity: resource.quantity,
+        justification: resource.purpose,
+      }));
+      next.draft.quote = null;
+      next.draftId = randomUUID();
+      next.turns.push(
+        turn(
+          "Editei os recursos e as conexões no diagrama.",
+          "Alterações manuais salvas. Revise o diagrama e os recursos antes de aprovar a infraestrutura.",
+        ),
+      );
+    } else if (next.confirmedRecommendationId) {
+      const project = projects.get(next.projectId);
+      for (const profile of project.demandProfiles)
+        for (const recommendation of profile.recommendations) {
+          if (recommendation.id === next.confirmedRecommendationId)
+            for (const alternative of recommendation.alternatives)
+              alternative.architectureSpec = {
+                ...alternative.architectureSpec,
+                diagramLayout: body.layout,
+              };
+        }
+    }
+    return send(res, 200, next, origin);
   }
   if ((match = path.match(/^\/agent\/sessions\/([^/]+)\/messages$/))) {
     const session = sessions.get(match[1]);

@@ -10,8 +10,32 @@ import {
   useRef,
   useState,
   type PointerEvent,
+  type KeyboardEvent,
 } from "react";
-import { Box, Users, Minus, Plus, Scan, X } from "lucide-react";
+import {
+  Box,
+  Users,
+  Minus,
+  Plus,
+  Scan,
+  X,
+  Pencil,
+  Check,
+  Undo2,
+  LoaderCircle,
+} from "lucide-react";
+import {
+  errorMessage,
+  type DiagramEdit,
+} from "../../infrastructure/agent/api-client";
+import {
+  diagramEditError,
+  positionDiagram,
+  newDiagramResource,
+  resourceAddress,
+  type DiagramService,
+} from "../../lib/diagram-editor";
+import { DiagramEditorPanel } from "./diagram-editor-panel";
 import {
   buildDiagram,
   NODE_HEIGHT,
@@ -29,6 +53,9 @@ type Props = {
   familyChanges: Record<string, ChangeKind>;
   itemChanges: Record<string, ChangeKind>;
   usersSpec: string;
+  onSave?: ((edit: DiagramEdit) => Promise<void>) | undefined;
+  onEditingChange?: ((editing: boolean) => void) | undefined;
+  editDisabled?: boolean | undefined;
 };
 const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 1.6;
@@ -39,7 +66,39 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
   familyChanges,
   itemChanges,
   usersSpec,
+  onSave,
+  onEditingChange,
+  editDisabled = false,
 }: Props) {
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [editError, setEditError] = useState("");
+  const [savedNotice, setSavedNotice] = useState("");
+  const [selectedConnection, setSelectedConnection] = useState<number | null>(
+    null,
+  );
+  const [connectingFrom, setConnectingFrom] = useState<string | null>(null);
+  const connectionSource = useRef<string | null>(null);
+  const [connectionPoint, setConnectionPoint] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const [edit, setEdit] = useState<DiagramEdit>({
+    connections: [],
+    layout: {},
+  });
+  const nodeDrag = useRef<{
+    id: string;
+    clientX: number;
+    clientY: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const suppressClick = useRef(false);
+  useEffect(() => {
+    onEditingChange?.(editing);
+  }, [editing, onEditingChange]);
+  useEffect(() => () => onEditingChange?.(false), [onEditingChange]);
   const [view, setView] = useState<DiagramView>("overview");
   const [zoom, setZoom] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -64,9 +123,25 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
     () => ({ ...familyChanges, ...itemChanges }),
     [familyChanges, itemChanges],
   );
+  const preview = useMemo(
+    () =>
+      editing
+        ? {
+            ...proposal,
+            resources: edit.resources ?? [],
+            connections: edit.connections,
+            diagramLayout: edit.layout,
+          }
+        : proposal,
+    [editing, edit, proposal],
+  );
   const layout = useMemo(
-    () => buildDiagram(proposal, changes, usersSpec, view),
-    [proposal, changes, usersSpec, view],
+    () =>
+      positionDiagram(
+        buildDiagram(preview, changes, usersSpec, view),
+        preview.diagramLayout?.[view],
+      ),
+    [preview, changes, usersSpec, view],
   );
   const selected = layout.nodes.find((node) => node.id === selectedId) ?? null;
   const neighbours = new Set(
@@ -83,7 +158,7 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
   const canonical = (address: string) => {
     const base = address.replace(/\[0\]$/, "");
     return address !== base &&
-      proposal.resources?.some(
+      preview.resources?.some(
         (resource) =>
           `${resource.type}.${resource.name}` === base &&
           resource.quantity === 1,
@@ -94,7 +169,7 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
   const runtime =
     view === "overview"
       ? layout.edges
-      : (proposal.connections ?? []).map((edge, index) => ({
+      : (preview.connections ?? []).map((edge, index) => ({
           ...edge,
           from: canonical(edge.from),
           to: canonical(edge.to),
@@ -103,6 +178,8 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
   const incoming = runtime.filter((edge) => edge.to === selectedId);
   const outgoing = runtime.filter((edge) => edge.from === selectedId);
   function changeView(next: DiagramView, selected: string | null = null) {
+    cancelConnection();
+    setSelectedConnection(null);
     setSelectedId(selected);
     setView(next);
   }
@@ -182,14 +259,311 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
     element.scrollTo({ left: 0, top: 0 });
   }
   useLayoutEffect(() => {
-    if (fitOnLoad) fit();
-  }, [fitOnLoad, layout.width, layout.height, view]);
+    if (fitOnLoad && !editing) fit();
+  }, [fitOnLoad, layout.width, layout.height, view, editing]);
+
+  function beginEditing() {
+    setEdit({
+      ...(proposal.resources?.length
+        ? { resources: structuredClone(proposal.resources) }
+        : {}),
+      connections: structuredClone(proposal.connections ?? []),
+      layout: {
+        ...structuredClone(proposal.diagramLayout ?? {}),
+        [view]: Object.fromEntries(
+          layout.nodes.map((node) => [node.id, { x: node.x, y: node.y }]),
+        ),
+      },
+    });
+    setEditError("");
+    setSavedNotice("");
+    setSelectedId(null);
+    setSelectedConnection(null);
+    cancelConnection();
+    zoomValue.current = Math.max(0.8, zoomValue.current);
+    setZoom(zoomValue.current);
+    setEditing(true);
+  }
+  function cancelConnection() {
+    connectionSource.current = null;
+    setConnectingFrom(null);
+    setConnectionPoint(null);
+  }
+  function endpointFor(node: DiagramNode): string | null {
+    if (node.id === "users") return "users";
+    if (node.address) return node.address;
+    if (node.addresses?.length === 1) return node.addresses[0]!;
+    setEditError(
+      node.addresses?.length
+        ? "Escolha uma instância em Todos os recursos para conectar este bloco."
+        : "Esta proposta antiga precisa ter os recursos detalhados para criar conexões.",
+    );
+    if (node.addresses?.length) setView("resources");
+    return null;
+  }
+  function beginConnection(node: DiagramNode) {
+    if (saving) return;
+    const endpoint = endpointFor(node);
+    if (!endpoint) return;
+    setEditError("");
+    connectionSource.current = endpoint;
+    setConnectingFrom(endpoint);
+    setSelectedId(null);
+    setSelectedConnection(null);
+    setConnectionPoint({
+      x: node.x + NODE_WIDTH + 60,
+      y: node.y + NODE_HEIGHT / 2,
+    });
+  }
+  function finishConnection(node: DiagramNode) {
+    const from = connectionSource.current;
+    if (!from || saving) return;
+    const to = endpointFor(node);
+    if (!to) {
+      cancelConnection();
+      return;
+    }
+    if (from === to) return;
+    if (
+      edit.connections.some(
+        (edge) =>
+          canonical(edge.from) === from &&
+          canonical(edge.to) === to &&
+          edge.kind === "request",
+      )
+    ) {
+      setEditError("Esses blocos já têm essa conexão.");
+      cancelConnection();
+      return;
+    }
+    if (edit.connections.length >= 200) {
+      setEditError("Use até 200 conexões.");
+      cancelConnection();
+      return;
+    }
+    setEdit((current) => ({
+      ...current,
+      layout: {
+        ...current.layout,
+        [view]: {
+          ...current.layout[view],
+          ...Object.fromEntries(
+            layout.nodes.map((value) => [value.id, { x: value.x, y: value.y }]),
+          ),
+        },
+      },
+      connections: [
+        ...current.connections,
+        { from, to, kind: "request", label: "Acesso" },
+      ],
+    }));
+    setSelectedConnection(edit.connections.length);
+    setEditError("");
+    cancelConnection();
+  }
+  function addService(service: DiagramService) {
+    if (saving || (edit.resources?.length ?? 0) >= 60) return;
+    const resource = newDiagramResource(service, edit.resources ?? []);
+    const id = resourceAddress(resource);
+    const drawing = canvas.current?.getBoundingClientRect();
+    const bounds = viewport.current?.getBoundingClientRect();
+    let x = Math.max(
+      32,
+      drawing && bounds
+        ? (bounds.left + bounds.width / 2 - drawing.left) / zoomValue.current -
+            NODE_WIDTH / 2
+        : 320,
+    );
+    let y = Math.max(
+      32,
+      drawing && bounds
+        ? (bounds.top + 140 - drawing.top) / zoomValue.current
+        : 180,
+    );
+    for (
+      let attempt = 0;
+      attempt < 100 &&
+      layout.nodes.some(
+        (node) =>
+          Math.abs(node.x - x) < NODE_WIDTH + 24 &&
+          Math.abs(node.y - y) < NODE_HEIGHT + 24,
+      );
+      attempt++
+    ) {
+      y += NODE_HEIGHT + 44;
+      if (attempt % 4 === 3) {
+        x += NODE_WIDTH + 44;
+        y = 32;
+      }
+    }
+    const resources = [...(edit.resources ?? []), resource];
+    const targetView = buildDiagram(
+      { ...preview, resources },
+      {},
+      usersSpec,
+      view,
+    ).nodes.some((node) => node.id === id)
+      ? view
+      : "resources";
+    const currentPositions = Object.fromEntries(
+      layout.nodes
+        .filter((node) => node.id === "users" || node.id.startsWith("aws_"))
+        .map((node) => [node.id, { x: node.x, y: node.y }]),
+    );
+    setEdit((current) => ({
+      ...current,
+      resources,
+      layout: {
+        ...current.layout,
+        [view]: { ...current.layout[view], ...currentPositions },
+        [targetView]: {
+          ...(view === targetView
+            ? currentPositions
+            : current.layout[targetView]),
+          [id]: { x: Math.min(10000, x), y: Math.min(10000, y) },
+        },
+      },
+    }));
+    setSelectedId(id);
+    setSelectedConnection(null);
+    setEditError("");
+    cancelConnection();
+    setView(targetView);
+  }
+  function changeEdit(next: DiagramEdit) {
+    const index =
+      edit.resources?.findIndex(
+        (resource) =>
+          resourceAddress(resource) === selectedId?.replace(/\[\d+\]$/, ""),
+      ) ?? -1;
+    if (index >= 0 && next.resources?.length === edit.resources?.length) {
+      const resource = next.resources?.[index];
+      if (resource)
+        setSelectedId(
+          `${resourceAddress(resource)}${view !== "overview" && resource.quantity > 1 ? (selectedId?.match(/\[\d+\]$/)?.[0] ?? "[0]") : ""}`,
+        );
+    }
+    setEdit(next);
+    setEditError("");
+  }
+  function selectEdge(from: string, to: string, kind: string) {
+    const index = edit.connections.findIndex(
+      (edge) =>
+        canonical(edge.from) === from &&
+        canonical(edge.to) === to &&
+        edge.kind === kind,
+    );
+    if (index < 0) {
+      changeView("resources");
+      setEditError("Selecione a conexão na visão Todos os recursos.");
+      return;
+    }
+    setSelectedConnection(index);
+    setSelectedId(null);
+  }
+  async function save() {
+    const invalid = diagramEditError(edit);
+    if (invalid) {
+      setEditError(invalid);
+      return;
+    }
+    if (!onSave || saving) return;
+    setSaving(true);
+    setEditError("");
+    try {
+      await onSave(edit);
+      setEditing(false);
+      cancelConnection();
+      setSavedNotice("Diagrama salvo.");
+    } catch (cause) {
+      setEditError(
+        errorMessage(
+          cause,
+          "Não foi possível salvar. Suas alterações continuam no editor.",
+        ),
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+  function moveNode(id: string, x: number, y: number) {
+    setEdit((current) => ({
+      ...current,
+      layout: {
+        ...current.layout,
+        [view]: {
+          ...current.layout[view],
+          [id]: {
+            x: Math.max(0, Math.min(10000, x)),
+            y: Math.max(0, Math.min(10000, y)),
+          },
+        },
+      },
+    }));
+  }
+  function startNodeDrag(
+    event: PointerEvent<HTMLButtonElement>,
+    node: DiagramNode,
+  ) {
+    if (!editing || saving || event.button !== 0 || connectionSource.current)
+      return;
+    event.stopPropagation();
+    suppressClick.current = false;
+    nodeDrag.current = {
+      id: node.id,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      x: node.x,
+      y: node.y,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setSelectedId(node.id);
+  }
+  function dragNode(event: PointerEvent<HTMLButtonElement>) {
+    const start = nodeDrag.current;
+    if (!start) return;
+    event.stopPropagation();
+    const dx = (event.clientX - start.clientX) / zoomValue.current;
+    const dy = (event.clientY - start.clientY) / zoomValue.current;
+    if (Math.abs(dx) + Math.abs(dy) < 3 && !suppressClick.current) return;
+    suppressClick.current = true;
+    moveNode(start.id, start.x + dx, start.y + dy);
+  }
+  function moveWithKeyboard(
+    event: KeyboardEvent<HTMLButtonElement>,
+    node: DiagramNode,
+  ) {
+    if (
+      !editing ||
+      saving ||
+      !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    const step = event.shiftKey ? 50 : 10;
+    moveNode(
+      node.id,
+      node.x +
+        (event.key === "ArrowLeft"
+          ? -step
+          : event.key === "ArrowRight"
+            ? step
+            : 0),
+      node.y +
+        (event.key === "ArrowUp"
+          ? -step
+          : event.key === "ArrowDown"
+            ? step
+            : 0),
+    );
+  }
 
   function startPan(event: PointerEvent<HTMLDivElement>) {
     if (
       event.pointerType !== "mouse" ||
       event.button !== 0 ||
-      (event.target as Element).closest("button")
+      (event.target as Element).closest("button, [role='button']")
     )
       return;
     drag.current = {
@@ -219,7 +593,11 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
     <div
       className={styles.diagram}
       onKeyDown={(event) => {
-        if (event.key === "Escape") setSelectedId(null);
+        if (event.key === "Escape") {
+          setSelectedId(null);
+          setSelectedConnection(null);
+          cancelConnection();
+        }
       }}
     >
       <div className={styles.toolbar}>
@@ -243,6 +621,49 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
             Todos os recursos
           </button>
         </div>
+        {onSave ? (
+          <div className={styles.editActions}>
+            {editing ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={saving}
+                  onClick={() => {
+                    setEditing(false);
+                    setEditError("");
+                    setSelectedId(null);
+                  }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={saving}
+                  onClick={() => void save()}
+                >
+                  {saving ? (
+                    <LoaderCircle size={14} className="spin" />
+                  ) : (
+                    <Check size={14} />
+                  )}
+                  Salvar diagrama
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={editDisabled}
+                onClick={beginEditing}
+              >
+                <Pencil size={14} />
+                Editar diagrama
+              </button>
+            )}
+          </div>
+        ) : null}
         <div className={styles.zoom} role="group" aria-label="Zoom do diagrama">
           <button
             type="button"
@@ -271,6 +692,39 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
           </button>
         </div>
       </div>
+      {savedNotice && !editing ? (
+        <p className={styles.editorNotice} role="status">
+          {savedNotice}
+        </p>
+      ) : null}
+      {editing ? (
+        <div className={styles.editorNotice}>
+          <span>
+            {connectingFrom
+              ? "Clique no bloco de destino para conectar. Esc cancela."
+              : "Clique nos ícones para adicionar. Arraste os blocos e ligue os pontos de saída e entrada."}
+          </span>
+          <button
+            type="button"
+            className="text-link"
+            disabled={saving}
+            onClick={() =>
+              setEdit((current) => ({
+                ...current,
+                layout: { ...current.layout, [view]: {} },
+              }))
+            }
+          >
+            <Undo2 size={13} />
+            Reorganizar esta visão
+          </button>
+          {editError ? (
+            <p className="notice notice-error" role="alert">
+              {editError}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       <div className={styles.caption}>
         <span>
           {view === "overview"
@@ -304,121 +758,208 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
           </span>
         ) : null}
       </div>
-      <div
-        ref={viewport}
-        className={styles.viewport}
-        data-dragging={dragging || undefined}
-        onPointerDown={startPan}
-        onPointerMove={pan}
-        onPointerUp={stopPan}
-        onPointerCancel={stopPan}
-      >
+      <div className={styles.workspace} data-editing={editing || undefined}>
         <div
-          className={styles.scaledCanvas}
-          style={{ width: layout.width * zoom, height: layout.height * zoom }}
+          ref={viewport}
+          className={styles.viewport}
+          data-dragging={dragging || undefined}
+          onPointerDown={startPan}
+          onPointerMove={(event) => {
+            if (connectionSource.current && canvas.current) {
+              const rect = canvas.current.getBoundingClientRect();
+              setConnectionPoint({
+                x: (event.clientX - rect.left) / zoomValue.current,
+                y: (event.clientY - rect.top) / zoomValue.current,
+              });
+            } else pan(event);
+          }}
+          onPointerUp={stopPan}
+          onPointerCancel={stopPan}
         >
           <div
-            ref={canvas}
-            className={styles.canvas}
-            style={{
-              width: layout.width,
-              height: layout.height,
-              transform: `scale(${zoom})`,
-            }}
-            role="group"
-            aria-label="Diagrama interativo da arquitetura"
+            className={styles.scaledCanvas}
+            style={{ width: layout.width * zoom, height: layout.height * zoom }}
           >
-            <svg
-              className={styles.lines}
-              width={layout.width}
-              height={layout.height}
-              aria-hidden="true"
+            <div
+              ref={canvas}
+              className={styles.canvas}
+              style={{
+                width: layout.width,
+                height: layout.height,
+                transform: `scale(${zoom})`,
+              }}
+              role="group"
+              aria-label="Diagrama interativo da arquitetura"
             >
-              <defs>
-                <marker
-                  id={`${markerId}-flow`}
-                  markerWidth="8"
-                  markerHeight="8"
-                  refX="7"
-                  refY="4"
-                  orient="auto"
-                >
-                  <path d="M 0 0 L 8 4 L 0 8 Z" className={styles.arrowFlow} />
-                </marker>
-                <marker
-                  id={`${markerId}-dependency`}
-                  markerWidth="8"
-                  markerHeight="8"
-                  refX="7"
-                  refY="4"
-                  orient="auto"
-                >
-                  <path
-                    d="M 1 1 L 7 4 L 1 7"
-                    className={styles.arrowDependency}
-                  />
-                </marker>
-              </defs>
-              {layout.edges.map((edge) => {
-                const active =
-                  !selected ||
-                  edge.from === selected.id ||
-                  edge.to === selected.id;
-                return (
-                  <g
-                    key={edge.id}
-                    data-kind={edge.kind}
-                    data-dim={!active || undefined}
+              <svg
+                className={styles.lines}
+                width={layout.width}
+                height={layout.height}
+                aria-label={editing ? "Conexões do diagrama" : undefined}
+                aria-hidden={editing ? undefined : true}
+                data-editing={editing || undefined}
+              >
+                <defs>
+                  <marker
+                    id={`${markerId}-flow`}
+                    markerWidth="8"
+                    markerHeight="8"
+                    refX="7"
+                    refY="4"
+                    orient="auto"
                   >
                     <path
-                      className={styles.edge}
-                      d={edge.path}
-                      markerEnd={`url(#${markerId}-${edge.kind === "dependency" ? "dependency" : "flow"})`}
+                      d="M 0 0 L 8 4 L 0 8 Z"
+                      className={styles.arrowFlow}
                     />
-                    {edge.kind !== "dependency" ? (
-                      <g transform={`translate(${edge.labelX},${edge.labelY})`}>
-                        <rect
-                          className={styles.labelBg}
-                          x={-Math.min(190, edge.label.length * 6.2 + 20) / 2}
-                          y={-13}
-                          width={Math.min(190, edge.label.length * 6.2 + 20)}
-                          height="26"
-                          rx="5"
+                  </marker>
+                  <marker
+                    id={`${markerId}-dependency`}
+                    markerWidth="8"
+                    markerHeight="8"
+                    refX="7"
+                    refY="4"
+                    orient="auto"
+                  >
+                    <path
+                      d="M 1 1 L 7 4 L 1 7"
+                      className={styles.arrowDependency}
+                    />
+                  </marker>
+                </defs>
+                {layout.edges.map((edge) => {
+                  const active =
+                    !selected ||
+                    edge.from === selected.id ||
+                    edge.to === selected.id;
+                  return (
+                    <g
+                      key={edge.id}
+                      data-kind={edge.kind}
+                      data-dim={!active || undefined}
+                    >
+                      {editing && edge.kind !== "dependency" ? (
+                        <path
+                          d={edge.path}
+                          className={styles.edgeHit}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Editar conexão: ${edge.label}`}
+                          onClick={() =>
+                            selectEdge(edge.from, edge.to, edge.kind)
+                          }
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              selectEdge(edge.from, edge.to, edge.kind);
+                            }
+                          }}
                         />
-                        <text
-                          className={styles.edgeLabel}
-                          textAnchor="middle"
-                          dominantBaseline="central"
+                      ) : null}
+                      <path
+                        className={styles.edge}
+                        d={edge.path}
+                        markerEnd={`url(#${markerId}-${edge.kind === "dependency" ? "dependency" : "flow"})`}
+                      />
+                      {edge.kind !== "dependency" ? (
+                        <g
+                          transform={`translate(${edge.labelX},${edge.labelY})`}
                         >
-                          {edge.label.length > 29
-                            ? `${edge.label.slice(0, 28)}…`
-                            : edge.label}
-                        </text>
-                      </g>
-                    ) : null}
-                  </g>
-                );
-              })}
-            </svg>
-            {layout.nodes.map((node) => (
-              <ResourceNode
-                key={node.id}
-                node={node}
-                selected={node.id === selectedId}
-                dimmed={
-                  !!selected &&
-                  !neighbours.has(node.id) &&
-                  node.id !== selectedId
-                }
-                onSelect={() =>
-                  setSelectedId((current) =>
-                    current === node.id ? null : node.id,
-                  )
-                }
-              />
-            ))}
+                          <rect
+                            className={styles.labelBg}
+                            x={-Math.min(190, edge.label.length * 6.2 + 20) / 2}
+                            y={-13}
+                            width={Math.min(190, edge.label.length * 6.2 + 20)}
+                            height="26"
+                            rx="5"
+                          />
+                          <text
+                            className={styles.edgeLabel}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                          >
+                            {edge.label.length > 29
+                              ? `${edge.label.slice(0, 28)}…`
+                              : edge.label}
+                          </text>
+                        </g>
+                      ) : null}
+                    </g>
+                  );
+                })}
+                {editing && connectingFrom && connectionPoint
+                  ? (() => {
+                      const origin = layout.nodes.find(
+                        (node) =>
+                          node.id === connectingFrom ||
+                          node.addresses?.includes(connectingFrom),
+                      );
+                      if (!origin) return null;
+                      const x = origin.x + NODE_WIDTH;
+                      const y = origin.y + NODE_HEIGHT / 2;
+                      const mid = (x + connectionPoint.x) / 2;
+                      return (
+                        <path
+                          className={styles.connectPreview}
+                          d={`M ${x} ${y} C ${mid} ${y}, ${mid} ${connectionPoint.y}, ${connectionPoint.x} ${connectionPoint.y}`}
+                        />
+                      );
+                    })()
+                  : null}
+              </svg>
+              {layout.nodes.map((node) => (
+                <ResourceNode
+                  key={node.id}
+                  node={node}
+                  selected={node.id === selectedId}
+                  dimmed={
+                    !editing &&
+                    !!selected &&
+                    !neighbours.has(node.id) &&
+                    node.id !== selectedId
+                  }
+                  onSelect={() =>
+                    suppressClick.current
+                      ? (suppressClick.current = false)
+                      : connectionSource.current
+                        ? finishConnection(node)
+                        : (setSelectedConnection(null),
+                          setSelectedId((current) =>
+                            current === node.id ? null : node.id,
+                          ))
+                  }
+                  editing={editing && !saving}
+                  onPointerDown={(event) => startNodeDrag(event, node)}
+                  onPointerMove={dragNode}
+                  onPointerUp={() => {
+                    nodeDrag.current = null;
+                  }}
+                  onPointerCancel={() => {
+                    nodeDrag.current = null;
+                  }}
+                  onKeyDown={(event) => moveWithKeyboard(event, node)}
+                  connecting={connectingFrom !== null}
+                  onConnectStart={() => beginConnection(node)}
+                  onConnectEnd={() => finishConnection(node)}
+                />
+              ))}
+            </div>
           </div>
         </div>
+        {editing ? (
+          <DiagramEditorPanel
+            edit={edit}
+            onChange={changeEdit}
+            selectedId={selectedId}
+            selectedConnection={selectedConnection}
+            onSelectConnection={(index) => {
+              setSelectedConnection(index);
+              setSelectedId(null);
+            }}
+            onAddService={addService}
+            disabled={saving}
+          />
+        ) : null}
       </div>
       <div className={styles.legend}>
         <span>
@@ -432,7 +973,7 @@ export const ArchitectureDiagram = memo(function ArchitectureDiagram({
           mover. Selecione um recurso para ver os detalhes.
         </span>
       </div>
-      {selected ? (
+      {selected && !editing ? (
         <section
           className={styles.details}
           aria-label={`Detalhes de ${selected.title}`}
@@ -531,63 +1072,127 @@ function ResourceNode({
   selected,
   dimmed,
   onSelect,
+  editing,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  onPointerCancel,
+  onKeyDown,
+  connecting,
+  onConnectStart,
+  onConnectEnd,
 }: {
   node: DiagramNode;
   selected: boolean;
   dimmed: boolean;
   onSelect: () => void;
+  editing: boolean;
+  onPointerDown: (event: PointerEvent<HTMLButtonElement>) => void;
+  onPointerMove: (event: PointerEvent<HTMLButtonElement>) => void;
+  onPointerUp: () => void;
+  onPointerCancel: () => void;
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
+  connecting: boolean;
+  onConnectStart: () => void;
+  onConnectEnd: () => void;
 }) {
   return (
-    <button
-      type="button"
-      className={styles.node}
-      data-change={node.change}
-      data-selected={selected || undefined}
-      data-dim={dimmed || undefined}
-      aria-pressed={selected}
-      aria-label={`${node.service || ""} ${node.title}. ${node.addresses && node.addresses.length > 1 ? `${node.addresses.length} instâncias. ` : ""}${node.purpose || node.spec}. Ver detalhes.`}
-      title={`${node.address || node.addresses?.join("\n") || node.title}\n${node.purpose || node.spec}`}
+    <div
+      className={styles.nodeContainer}
       style={{
         left: node.x,
         top: node.y,
         width: NODE_WIDTH,
         height: NODE_HEIGHT,
       }}
-      onClick={onSelect}
     >
-      <span className={styles.icon}>
-        {node.awsIcon ? (
-          <img
-            src={node.awsIcon}
-            alt=""
-            width="40"
-            height="40"
-            draggable={false}
+      <button
+        type="button"
+        className={styles.node}
+        data-change={node.change}
+        data-selected={selected || undefined}
+        data-dim={dimmed || undefined}
+        data-editing={editing || undefined}
+        aria-pressed={selected}
+        aria-label={`${node.service || ""} ${node.title}. ${node.addresses && node.addresses.length > 1 ? `${node.addresses.length} instâncias. ` : ""}${node.purpose || node.spec}. ${editing ? "Arraste para mover ou use as setas do teclado." : "Ver detalhes."}`}
+        title={`${node.address || node.addresses?.join("\n") || node.title}\n${node.purpose || node.spec}`}
+        style={{
+          left: 0,
+          top: 0,
+          width: NODE_WIDTH,
+          height: NODE_HEIGHT,
+        }}
+        onClick={onSelect}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onKeyDown={onKeyDown}
+      >
+        <span className={styles.icon}>
+          {node.awsIcon ? (
+            <img
+              src={node.awsIcon}
+              alt=""
+              width="40"
+              height="40"
+              draggable={false}
+            />
+          ) : node.neutral ? (
+            <Users size={25} aria-hidden="true" />
+          ) : (
+            <Box size={25} aria-hidden="true" />
+          )}
+        </span>
+        <span className={styles.text}>
+          <span className={styles.service}>{node.service || "Cliente"}</span>
+          <span className={styles.title}>{node.title}</span>
+          <span className={styles.spec}>{node.purpose || node.spec}</span>
+        </span>
+        {node.addresses && node.addresses.length > 1 ? (
+          <span
+            className={styles.quantity}
+            aria-label={`${node.addresses.length} instâncias`}
+          >
+            ×{node.addresses.length}
+          </span>
+        ) : null}
+        {node.change ? (
+          <span className={styles.badge}>
+            {node.change === "new" ? "novo" : "alterado"}
+          </span>
+        ) : null}
+      </button>
+      {editing ? (
+        <>
+          <button
+            type="button"
+            className={styles.port}
+            data-side="in"
+            data-connecting={connecting || undefined}
+            aria-label={`Conectar em ${node.title}`}
+            title="Entrada"
+            onPointerDown={(event) => event.stopPropagation()}
+            onPointerUp={(event) => {
+              event.stopPropagation();
+              onConnectEnd();
+            }}
+            onClick={onConnectEnd}
           />
-        ) : node.neutral ? (
-          <Users size={25} aria-hidden="true" />
-        ) : (
-          <Box size={25} aria-hidden="true" />
-        )}
-      </span>
-      <span className={styles.text}>
-        <span className={styles.service}>{node.service || "Cliente"}</span>
-        <span className={styles.title}>{node.title}</span>
-        <span className={styles.spec}>{node.purpose || node.spec}</span>
-      </span>
-      {node.addresses && node.addresses.length > 1 ? (
-        <span
-          className={styles.quantity}
-          aria-label={`${node.addresses.length} instâncias`}
-        >
-          ×{node.addresses.length}
-        </span>
+          <button
+            type="button"
+            className={styles.port}
+            data-side="out"
+            aria-label={`Conectar a partir de ${node.title}`}
+            title="Saída: clique e escolha o destino"
+            onPointerDown={(event) => {
+              event.stopPropagation();
+              onConnectStart();
+            }}
+            onClick={onConnectStart}
+          />
+        </>
       ) : null}
-      {node.change ? (
-        <span className={styles.badge}>
-          {node.change === "new" ? "novo" : "alterado"}
-        </span>
-      ) : null}
-    </button>
+    </div>
   );
 }

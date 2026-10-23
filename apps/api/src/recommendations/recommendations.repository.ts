@@ -3,6 +3,7 @@ import { PrismaService } from "../database/prisma.service.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import type { Plan, UnpricedPlan } from "../agent/agent.contracts.js";
 import type { Quote } from "../agent/cost-calculator.js";
+import { diagramLayoutSchema } from "../agent/diagram-edit.js";
 @Injectable()
 export class RecommendationsRepository {
   constructor(private readonly db: PrismaService) {}
@@ -13,6 +14,7 @@ export class RecommendationsRepository {
     plan: UnpricedPlan,
     model: string,
     client: Prisma.TransactionClient,
+    diagramLayout?: unknown,
   ) {
     await client.recommendation.create({
       data: {
@@ -31,6 +33,9 @@ export class RecommendationsRepository {
             currency: "USD",
             estimatedMonthlyCost: null,
             architectureSpec: {
+              ...(diagramLayout
+                ? { diagramLayout: diagramLayoutSchema.parse(diagramLayout) }
+                : {}),
               provider: plan.provider,
               services: plan.services,
               ...(plan.resources ? { resources: plan.resources } : {}),
@@ -58,6 +63,7 @@ export class RecommendationsRepository {
     quote: Quote,
     model: string,
     client: Prisma.TransactionClient,
+    diagramLayout?: unknown,
   ) {
     await client.recommendation.create({
       data: {
@@ -75,9 +81,15 @@ export class RecommendationsRepository {
             description: plan.summary,
             currency: quote.currency,
             estimatedMonthlyCost: quote.monthlyCost,
-            ...(plan.resources || plan.codebaseStack
+            ...(plan.resources || plan.codebaseStack || diagramLayout
               ? {
                   architectureSpec: {
+                    ...(diagramLayout
+                      ? {
+                          diagramLayout:
+                            diagramLayoutSchema.parse(diagramLayout),
+                        }
+                      : {}),
                     provider: plan.provider ?? "aws",
                     ...(plan.resources ? { resources: plan.resources } : {}),
                     ...(plan.connections !== undefined

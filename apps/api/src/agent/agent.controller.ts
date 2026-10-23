@@ -17,6 +17,7 @@ import { SupabaseJwtGuard } from "../auth/supabase-jwt.guard.js";
 import { AgentConfig } from "./agent.config.js";
 import { AgentService } from "./agent.service.js";
 import { confirmInput, messageInput, parseInput } from "./agent.contracts.js";
+import { diagramEditInput } from "./diagram-edit.js";
 
 @Controller("agent")
 @UseGuards(SupabaseJwtGuard)
@@ -77,6 +78,17 @@ export class AgentController {
       user.id,
       id,
       parseInput(confirmInput, body).draftId,
+    );
+  }
+  @Post("sessions/:id/diagram") editDiagram(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    return this.agent.editDiagram(
+      user.id,
+      id,
+      parseInput(diagramEditInput, body),
     );
   }
 }

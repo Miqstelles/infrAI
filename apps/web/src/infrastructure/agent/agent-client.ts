@@ -1,4 +1,23 @@
-import { ApiError, apiRequest, type AgentSession } from "./api-client";
+import {
+  ApiError,
+  apiRequest,
+  type AgentSession,
+  type DiagramEdit,
+} from "./api-client";
+
+export function saveDiagram(
+  session: AgentSession,
+  edit: DiagramEdit,
+): Promise<AgentSession> {
+  return apiRequest<AgentSession>(`/agent/sessions/${session.id}/diagram`, {
+    method: "POST",
+    body: JSON.stringify({
+      ...edit,
+      draftId: session.draftId,
+      diagramRevision: session.draft?.diagramRevision ?? null,
+    }),
+  });
+}
 
 const UNLOCK_POLL_MS = 1500;
 const UNLOCK_WAIT_MS = 120_000;

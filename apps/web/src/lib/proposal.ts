@@ -3,6 +3,7 @@ import type {
   ArchitectureConnection,
   ProjectDetail,
   TerraformResource,
+  DiagramLayoutSettings,
 } from "../infrastructure/agent/api-client";
 import dagre, {
   type EdgeLabel,
@@ -414,6 +415,7 @@ export type Proposal = {
   /** Physical Terraform inventory, kept separately from metered cost items. */
   resources?: TerraformResource[];
   connections?: ArchitectureConnection[];
+  diagramLayout?: DiagramLayoutSettings;
   stack: string[];
   summary: string;
   assumptions: string[];
@@ -506,6 +508,7 @@ export function proposalFromDraft(draft: Draft): Proposal {
     budget: plan.monthlyBudget,
     resources: plan.resources ?? [],
     connections: plan.connections ?? [],
+    ...(draft.diagramLayout ? { diagramLayout: draft.diagramLayout } : {}),
   };
   if (quote) {
     const items = quote.items.map((item) => {
@@ -606,6 +609,7 @@ export function proposalFromRecommendation(
     items,
     resources: spec?.resources ?? [],
     connections: spec?.connections ?? [],
+    ...(spec?.diagramLayout ? { diagramLayout: spec.diagramLayout } : {}),
     stack: strings(profile.stack),
     summary: recommendation.summary ?? alternative.description,
     assumptions: strings(recommendation.assumptions),

@@ -28,6 +28,7 @@ import {
   errorMessage,
   type AgentSession,
   type ProjectDetail,
+  type DiagramEdit,
 } from "../../infrastructure/agent/api-client";
 import {
   confirmDraft,
@@ -37,6 +38,7 @@ import {
   isSessionLocked,
   latestSession,
   sendAgentMessage,
+  saveDiagram,
 } from "../../infrastructure/agent/agent-client";
 import { useApiResource } from "../../infrastructure/agent/use-api-resource";
 import { formatCompactNumber } from "../../lib/format";
@@ -158,6 +160,8 @@ function Approval({
   const preparedCorrection = useRef<string | null>(null);
   const [tab, setTab] = useState<Tab>("diagram");
   const [expanded, setExpanded] = useState(false);
+  const [editingDiagram, setEditingDiagram] = useState(false);
+  const [savingDiagram, setSavingDiagram] = useState(false);
   const [panelHeight, setPanelHeight] = useState(0);
   const panelRef = useRef<HTMLElement>(null);
 
@@ -171,6 +175,7 @@ function Approval({
     panel.focus({ preventScroll: true });
     function onKeyDown(event: globalThis.KeyboardEvent) {
       if (event.key === "Escape") {
+        if (editingDiagram) return;
         event.preventDefault();
         event.stopPropagation();
         setExpanded(false);
@@ -204,7 +209,7 @@ function Approval({
       if (previousFocus instanceof HTMLElement && previousFocus.isConnected)
         previousFocus.focus({ preventScroll: true });
     };
-  }, [expanded]);
+  }, [expanded, editingDiagram]);
   const [diffs, setDiffs] = useState<Record<string, ProposalDiff>>({});
   const [familyChanges, setFamilyChanges] = useState<
     Record<string, ChangeKind>
@@ -282,7 +287,12 @@ function Approval({
     (inspection.job?.status === "CONCLUIDA" && inspection.snapshot === null);
   const hasExistingTerraform =
     !!inspection.snapshot?.report.hasExistingTerraform;
-  const canChat = agentEnabled === true && !pending && !locked;
+  const canChat =
+    agentEnabled === true &&
+    !pending &&
+    !locked &&
+    !editingDiagram &&
+    !savingDiagram;
   const turns = session?.turns ?? [];
 
   const requestCorrection = useCallback(
@@ -455,6 +465,7 @@ function Approval({
   }
 
   async function approve() {
+    if (editingDiagram || savingDiagram) return;
     setExpanded(false);
     if (approved) {
       setModalOpen(true);
@@ -485,6 +496,28 @@ function Approval({
         .catch(() => undefined);
     } finally {
       setConfirming(false);
+    }
+  }
+
+  async function saveDiagramEdit(edit: DiagramEdit) {
+    if (!session?.draftId || savingDiagram || pending || locked)
+      throw new Error("Aguarde a conversa terminar e tente salvar novamente.");
+    setSavingDiagram(true);
+    try {
+      const next = await saveDiagram(session, edit);
+      const nextProposal = next.draft ? proposalFromDraft(next.draft) : null;
+      if (proposal && nextProposal && !sameProposal(proposal, nextProposal)) {
+        const diff = diffProposals(proposal, nextProposal);
+        setFamilyChanges(diff.families);
+        setItemChanges(diff.items);
+        if (next.id !== session.id || next.draftId !== session.draftId)
+          delivery.markStale();
+      }
+      setSession(next);
+      setModalOpen(false);
+      reloadProject();
+    } finally {
+      setSavingDiagram(false);
     }
   }
 
@@ -576,6 +609,7 @@ function Approval({
               role="tab"
               aria-selected={tab === id}
               className={styles.tab}
+              disabled={editingDiagram || savingDiagram}
               onClick={() => setTab(id)}
             >
               {label}
@@ -592,6 +626,7 @@ function Approval({
           <button
             type="button"
             className={styles.expandPanel}
+            disabled={editingDiagram || savingDiagram}
             aria-label={
               expanded ? "Voltar ao chat" : "Expandir proposta em tela cheia"
             }
@@ -629,6 +664,11 @@ function Approval({
             familyChanges={familyChanges}
             itemChanges={itemChanges}
             usersSpec={usersSpec}
+            onSave={
+              session?.draftId && session.draft ? saveDiagramEdit : undefined
+            }
+            onEditingChange={setEditingDiagram}
+            editDisabled={!!pending || locked || confirming || savingDiagram}
           />
         ) : tab === "res" ? (
           <ResourcesTable proposal={proposal} changes={itemChanges} />
@@ -651,6 +691,8 @@ function Approval({
           disabled={
             !proposal ||
             confirming ||
+            editingDiagram ||
+            savingDiagram ||
             !!pending ||
             locked ||
             (awaiting && session?.status !== "ACTIVE")

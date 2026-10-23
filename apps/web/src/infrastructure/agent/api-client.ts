@@ -92,6 +92,16 @@ export type ArchitectureConnection = {
   label: string;
 };
 
+export type DiagramPositions = Record<string, { x: number; y: number }>;
+export type DiagramLayoutSettings = Partial<
+  Record<"overview" | "resources" | "flow", DiagramPositions>
+>;
+export type DiagramEdit = {
+  resources?: TerraformResource[];
+  connections: ArchitectureConnection[];
+  layout: DiagramLayoutSettings;
+};
+
 export type ProjectSummary = {
   id: string;
   name: string;
@@ -133,6 +143,7 @@ export type ProjectDetail = {
           }>;
           resources?: TerraformResource[];
           connections?: ArchitectureConnection[];
+          diagramLayout?: DiagramLayoutSettings;
           codebaseStack?: ScaffoldStack;
         } | null;
         items: Array<{
@@ -165,6 +176,8 @@ export type AgentSession = {
   confirmedRecommendationId: string | null;
   lockedUntil: string | null;
   draft: null | {
+    diagramLayout?: DiagramLayoutSettings;
+    diagramRevision?: string;
     plan: {
       productType: string;
       stack: string[];

@@ -11,7 +11,7 @@
     "format": "prettier . --write",
     "format:check": "prettier . --check",
     "check:repositories": "node scripts/check-repositories.mjs",
-    "test:diagrams": "pnpm exec tsx --test apps/web/scripts/test-architecture-graph.ts",
+    "test:diagrams": "pnpm exec tsx --test apps/web/scripts/test-architecture-graph.ts apps/web/scripts/test-diagram-editor.ts",
     "test:codebase-setup": "pnpm exec tsx --test apps/web/scripts/test-codebase-setup.ts",
     "test:chat": "pnpm exec tsx --test apps/web/scripts/test-chat-opening.ts apps/web/scripts/test-github-popup.ts",
     "test:chat-opening": "pnpm exec tsx --test apps/web/scripts/test-chat-opening.ts",
