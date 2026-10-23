@@ -42,6 +42,7 @@ export function useIdeaChat(onProjectCreated: () => void) {
   const generation = useRef(0);
   const timers = useRef<number[]>([]);
   const idea = useRef("");
+  const name = useRef("");
   const stack = useRef(AI_STACK_LINE);
   const project = useRef<string | null>(null);
 
@@ -80,6 +81,7 @@ export function useIdeaChat(onProjectCreated: () => void) {
         project.current = await createIdeaProject(
           idea.current,
           stack.current,
+          name.current,
           controller.signal,
         );
         setProjectId(project.current);
@@ -142,8 +144,9 @@ export function useIdeaChat(onProjectCreated: () => void) {
   }, [clearTimers, onProjectCreated]);
 
   const start = useCallback(
-    (description: string, stackLine = AI_STACK_LINE) => {
+    (description: string, projectName: string, stackLine = AI_STACK_LINE) => {
       idea.current = description;
+      name.current = projectName;
       stack.current = stackLine;
       void analyze();
     },
@@ -203,6 +206,7 @@ export function useIdeaChat(onProjectCreated: () => void) {
     clearTimers();
     generation.current += 1;
     idea.current = "";
+    name.current = "";
     project.current = null;
     setProjectId(null);
     setSession(null);

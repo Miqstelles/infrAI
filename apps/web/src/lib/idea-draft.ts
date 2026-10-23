@@ -5,6 +5,7 @@ export const AI_DECIDES = "ai";
 
 export type IdeaDraft = {
   description: string;
+  projectName?: string;
   projectId?: string;
 };
 

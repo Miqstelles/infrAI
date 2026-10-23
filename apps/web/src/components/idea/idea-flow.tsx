@@ -35,6 +35,11 @@ import {
   type StackLayer,
 } from "../../lib/idea-draft";
 import { useRequiredSession } from "../auth/auth-provider";
+import {
+  PROJECT_NAME_MAX_LENGTH,
+  PROJECT_NAME_QUESTION,
+  requireProjectName,
+} from "../../lib/project-name";
 import { CloudMark } from "../brand/logo";
 import { FlowHeader } from "../flow/flow-header";
 import { Stepper } from "../flow/stepper";
@@ -144,7 +149,10 @@ function Flow({
   const router = useRouter();
   const [mode, setMode] = useState<Mode>(startWithAi ? "ai" : "custom");
   const [stack, setStack] = useState<StackChoice>(DEFAULT_STACK);
-  const [phase, setPhase] = useState<Phase>(startWithAi ? "analysis" : "stack");
+  const [phase, setPhase] = useState<Phase>(
+    startWithAi && draft.projectId ? "analysis" : "stack",
+  );
+  const [projectName, setProjectName] = useState(draft.projectName ?? "");
   const [step, setStep] = useState(0);
   const [error, setError] = useState("");
   const abort = useRef<AbortController | null>(null);
@@ -172,19 +180,27 @@ function Flow({
       clearTimers();
       const controller = new AbortController();
       abort.current = controller;
-      setPhase("analysis");
       setError("");
       setStep(0);
       try {
+        const name = projectId.current
+          ? projectName
+          : requireProjectName(projectName);
+        setPhase("analysis");
         await assertAgentEnabled(controller.signal);
         const line = stackLine(analysisMode, analysisStack);
         if (!projectId.current) {
           projectId.current = await createIdeaProject(
             draft.description,
             line,
+            name,
             controller.signal,
           );
-          saveIdeaDraft({ ...draft, projectId: projectId.current });
+          saveIdeaDraft({
+            ...draft,
+            projectName: name,
+            projectId: projectId.current,
+          });
         }
         controller.signal.throwIfAborted();
         setStep(1);
@@ -210,11 +226,11 @@ function Flow({
         );
       }
     },
-    [clearTimers, draft, router],
+    [clearTimers, draft, projectName, router],
   );
 
   useEffect(() => {
-    if (!startWithAi) return;
+    if (!startWithAi || !draft.projectId) return;
     void runAnalysis("ai", DEFAULT_STACK);
     return () => abort.current?.abort();
     // Starts once per mount; later runs come from explicit user actions.
@@ -247,6 +263,27 @@ function Flow({
             <div className={styles.intro}>
               <h1>Como definir a stack?</h1>
               <p>{draft.description}</p>
+              {!projectId.current ? (
+                <>
+                  <label htmlFor="idea-project-name">
+                    {PROJECT_NAME_QUESTION}
+                  </label>
+                  <input
+                    id="idea-project-name"
+                    className="field-input"
+                    value={projectName}
+                    onChange={(event) => setProjectName(event.target.value)}
+                    maxLength={PROJECT_NAME_MAX_LENGTH}
+                    placeholder="Nome do projeto"
+                    required
+                  />
+                </>
+              ) : null}
+              {error ? (
+                <p className="notice notice-error" role="alert">
+                  {error}
+                </p>
+              ) : null}
             </div>
             <div
               className={styles.modes}
@@ -340,6 +377,7 @@ function Flow({
               <button
                 type="button"
                 className="btn btn-primary"
+                disabled={!projectId.current && !projectName.trim()}
                 onClick={() => void runAnalysis(mode, stack)}
               >
                 Continuar para análise

@@ -44,7 +44,11 @@ import { readIdeaDraft } from "../../lib/idea-draft";
 import { completeGitHubPopup } from "../../infrastructure/github/github-popup";
 import { StackPicker } from "./stack-picker";
 import { isKickoffMessage } from "../../lib/kickoff";
-import { projectNameFromIdea } from "../../lib/project-name";
+import {
+  PROJECT_NAME_MAX_LENGTH,
+  PROJECT_NAME_QUESTION,
+  requireProjectName,
+} from "../../lib/project-name";
 import { proposalFromDraft } from "../../lib/proposal";
 import { RichText } from "../approval/rich-text";
 import { firstName, signOut, useRequiredSession } from "../auth/auth-provider";
@@ -100,6 +104,10 @@ function Home({ session }: { session: Session }) {
   const [salutation, setSalutation] = useState("Olá");
   /** The user's answer to "who picks the stack", once the AI was chosen. */
   const [decision, setDecision] = useState<string | null>(null);
+  const [projectName, setProjectName] = useState<string | null>(null);
+  const [pendingStackLine, setPendingStackLine] = useState<
+    string | undefined
+  >();
   /** The "no code yet" answer, asked when the idea says the product exists. */
   const [codeAnswer, setCodeAnswer] = useState<string | null>(null);
   const { typing, type: typeReply, stop: stopTyping } = useTyping();
@@ -116,6 +124,7 @@ function Home({ session }: { session: Session }) {
   const discovering = discovery !== null && discovery.description === null;
   const ideaDescription = discovery?.description ?? sentText;
   const askingCode = !discovery && !!opening?.existing && codeAnswer === null;
+  const askingName = decision !== null && projectName === null;
 
   const turns = chat.session?.turns ?? [];
   const kickoffTurn = turns.findLast((turn) =>
@@ -161,6 +170,12 @@ function Home({ session }: { session: Session }) {
               ]
             : []),
           ...(decision ? [{ role: "user" as const, text: decision }] : []),
+          ...(projectName
+            ? [
+                { role: "assistant" as const, text: PROJECT_NAME_QUESTION },
+                { role: "user" as const, text: projectName },
+              ]
+            : []),
         ]
       : undefined;
 
@@ -220,6 +235,7 @@ function Home({ session }: { session: Session }) {
     endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [
     decision,
+    projectName,
     discovery,
     codeAnswer,
     typing,
@@ -238,6 +254,8 @@ function Home({ session }: { session: Session }) {
     setDiscovery(null);
     setCodeAnswer(null);
     setDecision(null);
+    setProjectName(null);
+    setPendingStackLine(undefined);
     setSentText(null);
     setText("");
     setHint("");
@@ -250,11 +268,11 @@ function Home({ session }: { session: Session }) {
   ) {
     if (!ideaDescription || discovering) return;
     if (mode === "ai") {
-      // The analysis runs right here in the conversation.
       setDecision(reply ?? "Pode decidir a stack por mim.");
+      setPendingStackLine(stackLine);
       setText("");
+      setHint("");
       setCustomStack(false);
-      chat.start(ideaDescription, stackLine);
       return;
     }
     setCustomStack(true);
@@ -281,6 +299,18 @@ function Home({ session }: { session: Session }) {
     if (importing) {
       reset();
       beginIdeaMessage(value);
+      return;
+    }
+    if (askingName && ideaDescription) {
+      try {
+        const chosenName = requireProjectName(value);
+        setProjectName(chosenName);
+        setText("");
+        setHint("");
+        chat.start(ideaDescription, chosenName, pendingStackLine);
+      } catch (cause) {
+        setHint((cause as Error).message);
+      }
       return;
     }
     if (decision !== null) {
@@ -566,11 +596,7 @@ function Home({ session }: { session: Session }) {
         ) : (
           <>
             <div className={styles.chatHeader}>
-              <span>
-                {chat.projectId && sentText
-                  ? projectNameFromIdea(ideaDescription ?? sentText)
-                  : "Nova conversa"}
-              </span>
+              <span>{projectName ?? "Nova conversa"}</span>
             </div>
             <div className={styles.thread} aria-live="polite">
               {sentText ? (
@@ -681,46 +707,59 @@ function Home({ session }: { session: Session }) {
                     <div className={styles.userBubble}>{decision}</div>
                   </div>
                   <div className={styles.aiRow}>
-                    <CloudMark
-                      size={30}
-                      className={analyzing ? "pulse" : undefined}
-                    />
+                    <CloudMark size={30} />
                     <div className={styles.aiBody}>
-                      {thinking ? (
-                        <ThinkingBlock
-                          thinking={thinking}
-                          calls={kickoffTurn?.calls ?? []}
-                        />
-                      ) : null}
-                      {analysisFailed ? (
-                        <>
-                          <p className="notice notice-error" role="alert">
-                            {thinking?.error ||
-                              "Não consegui concluir a análise. Nada foi perdido."}
-                          </p>
-                          <button
-                            type="button"
-                            className={styles.inlineAction}
-                            onClick={() => void chat.retry()}
-                          >
-                            <Sparkles size={14} aria-hidden="true" />
-                            Tentar de novo
-                          </button>
-                        </>
-                      ) : !analyzing && kickoffTurn?.answer ? (
-                        <RichText text={kickoffTurn.answer} />
-                      ) : null}
-                      {proposal &&
-                      chat.projectId &&
-                      cardAfter === kickoffTurn?.id ? (
-                        <ProposalCard
-                          proposal={proposal}
-                          projectId={chat.projectId}
-                          onReview={openProject}
-                        />
-                      ) : null}
+                      <p>{PROJECT_NAME_QUESTION}</p>
                     </div>
                   </div>
+                  {projectName !== null ? (
+                    <div className={styles.userRow}>
+                      <div className={styles.userBubble}>{projectName}</div>
+                    </div>
+                  ) : null}
+                  {thinking ? (
+                    <div className={styles.aiRow}>
+                      <CloudMark
+                        size={30}
+                        className={analyzing ? "pulse" : undefined}
+                      />
+                      <div className={styles.aiBody}>
+                        {thinking ? (
+                          <ThinkingBlock
+                            thinking={thinking}
+                            calls={kickoffTurn?.calls ?? []}
+                          />
+                        ) : null}
+                        {analysisFailed ? (
+                          <>
+                            <p className="notice notice-error" role="alert">
+                              {thinking?.error ||
+                                "Não consegui concluir a análise. Nada foi perdido."}
+                            </p>
+                            <button
+                              type="button"
+                              className={styles.inlineAction}
+                              onClick={() => void chat.retry()}
+                            >
+                              <Sparkles size={14} aria-hidden="true" />
+                              Tentar de novo
+                            </button>
+                          </>
+                        ) : !analyzing && kickoffTurn?.answer ? (
+                          <RichText text={kickoffTurn.answer} />
+                        ) : null}
+                        {proposal &&
+                        chat.projectId &&
+                        cardAfter === kickoffTurn?.id ? (
+                          <ProposalCard
+                            proposal={proposal}
+                            projectId={chat.projectId}
+                            onReview={openProject}
+                          />
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
 
                   {followUps.map((turn) => (
                     <Fragment key={turn.id}>
@@ -774,6 +813,11 @@ function Home({ session }: { session: Session }) {
               <div ref={endRef} />
             </div>
             <div className={styles.replyWrap}>
+              {hint ? (
+                <p className={styles.hint} role="status">
+                  {hint}
+                </p>
+              ) : null}
               {chat.error ? (
                 <p className="notice notice-error" role="alert">
                   {chat.error}
@@ -789,22 +833,24 @@ function Home({ session }: { session: Session }) {
                   id="home-reply"
                   ref={replyRef}
                   value={text}
-                  maxLength={4000}
+                  maxLength={askingName ? PROJECT_NAME_MAX_LENGTH : 4000}
                   onChange={(event) => setText(event.target.value)}
                   placeholder={
                     importing
                       ? "Descreva uma ideia ou selecione um repositório acima…"
-                      : typing
-                        ? "A IA está digitando…"
-                        : discovering
-                          ? "Conte um pouco sobre o que você quer resolver…"
-                          : askingCode
-                            ? "Responda “sim” ou “ainda não”"
-                            : decision === null
-                              ? "Responda “decida por mim” ou “quero escolher”"
-                              : chat.busy
-                                ? "A IA está pensando…"
-                                : "Pedir mudança à IA…"
+                      : askingName
+                        ? "Digite o nome do projeto…"
+                        : typing
+                          ? "A IA está digitando…"
+                          : discovering
+                            ? "Conte um pouco sobre o que você quer resolver…"
+                            : askingCode
+                              ? "Responda “sim” ou “ainda não”"
+                              : decision === null
+                                ? "Responda “decida por mim” ou “quero escolher”"
+                                : chat.busy
+                                  ? "A IA está pensando…"
+                                  : "Pedir mudança à IA…"
                   }
                 />
                 {chat.busy ? (
@@ -826,7 +872,7 @@ function Home({ session }: { session: Session }) {
                     data-active={
                       (hasText &&
                         !typing &&
-                        (decision === null || canFollowUp)) ||
+                        (decision === null || askingName || canFollowUp)) ||
                       undefined
                     }
                     aria-label="Enviar resposta"

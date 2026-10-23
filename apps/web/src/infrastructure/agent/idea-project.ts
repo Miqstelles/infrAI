@@ -1,5 +1,5 @@
 import { ideaKickoffMessage, isKickoffMessage } from "../../lib/kickoff";
-import { projectNameFromIdea } from "../../lib/project-name";
+import { requireProjectName } from "../../lib/project-name";
 import {
   ensureActiveSession,
   isAgentEnabled,
@@ -19,13 +19,14 @@ export async function assertAgentEnabled(signal?: AbortSignal) {
 export async function createIdeaProject(
   idea: string,
   stackLine: string,
+  projectName: string,
   signal?: AbortSignal,
 ): Promise<string> {
   const description = `${idea.trim().slice(0, 3600)}\n\nStack: ${stackLine}.`;
   const project = await apiRequest<{ id: string }>("/projects", {
     method: "POST",
     body: JSON.stringify({
-      name: projectNameFromIdea(idea),
+      name: requireProjectName(projectName),
       origin: "GREENFIELD",
       description,
     }),
