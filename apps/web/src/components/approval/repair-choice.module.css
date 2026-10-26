@@ -1,0 +1,31 @@
+.choice {
+  display: grid;
+  gap: 12px;
+  margin-block: 16px;
+}
+
+.choice p {
+  margin: 0;
+}
+
+.choice summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.choice details details {
+  margin-block: 8px;
+}
+
+.issues {
+  margin: 0;
+  padding-inline-start: 20px;
+  overflow-wrap: anywhere;
+}
+
+.code {
+  max-height: 320px;
+  max-width: 100%;
+  overflow: auto;
+  font-size: 12px;
+}

@@ -103,6 +103,8 @@ export class CodebaseWorker {
           },
           signal,
           progress,
+          (draft) =>
+            this.repository.checkpointRepair(job.id, job.leaseId!, draft),
         );
       } else {
         await progress("VALIDATING");
@@ -170,7 +172,13 @@ export class CodebaseWorker {
                   ? "CODEBASE_INPUT_INVALID"
                   : "GENERATION_INTERRUPTED";
       const retry = !attempt.lastAttempt && retryableGeneration(code);
-      await this.repository.failGeneration(job.id, job.leaseId!, code, retry);
+      const failed = await this.repository.failGeneration(
+        job.id,
+        job.leaseId!,
+        code,
+        retry,
+      );
+      if (failed?.count === 0) return;
       logEvent("error", "job.failed", {
         ...fields,
         ...errorFields(error),

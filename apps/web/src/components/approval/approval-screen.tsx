@@ -577,7 +577,10 @@ function Approval({
     : "web · mobile";
   // Generated files belong to the approved version, never to a newer draft.
   const files =
-    approved && delivery.artifact?.valid ? delivery.artifact.files : null;
+    approved &&
+    (delivery.artifact?.valid || delivery.artifact?.acceptedWithErrors)
+      ? delivery.artifact.files
+      : null;
 
   const review = (
     <section
@@ -675,6 +678,7 @@ function Approval({
         ) : (
           <TerraformView
             files={files}
+            acceptedWithErrors={!!delivery.artifact?.acceptedWithErrors}
             previewLines={terraformPreview(project.name, proposal)}
           />
         )}

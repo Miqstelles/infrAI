@@ -39,6 +39,26 @@ export class CodebaseController {
       parseInput(prepareCodebaseSchema, body),
     );
   }
+  @Post(":id/continue-with-errors") continueWithErrors(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    const input = parseInput(
+      z.strictObject({
+        acceptErrors: z.literal(true),
+        contentHash: z.string().regex(/^[a-f0-9]{64}$/),
+      }),
+      body,
+    );
+    return this.service.continueWithErrors(
+      user.id,
+      projectId,
+      id,
+      input.contentHash,
+    );
+  }
   @Post(":id/publish") @HttpCode(201) publish(
     @CurrentUser() user: AuthenticatedUser,
     @Param("projectId", ParseUUIDPipe) projectId: string,

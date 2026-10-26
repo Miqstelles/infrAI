@@ -162,6 +162,7 @@ export class CodebasePublisher {
           headBranch: terraformBranch(input.contentHash),
           files: terraformFiles(files),
           contentHash: input.contentHash,
+          acceptedWithErrors: bundle.acceptedWithErrors === true,
         });
         await this.repository.checkpoint(artifact.id, lease, {
           status: "PUBLISHED",

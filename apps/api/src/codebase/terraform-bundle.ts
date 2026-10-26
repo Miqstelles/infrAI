@@ -6,6 +6,7 @@ import {
 } from "../terraform/architecture.contracts.js";
 import { validArtifactFiles } from "../terraform/artifact-files.js";
 import { validDynamicFiles } from "../terraform/dynamic-files.js";
+import { acceptedErrorsSchema } from "../terraform/generation-review.js";
 import {
   scaffoldFilesSchema,
   scaffoldHash,
@@ -40,16 +41,25 @@ export const generationInputSchema = z.strictObject({
   assumptions: z.unknown(),
   deliveryMode: z.enum(["INITIAL", "TERRAFORM_PR"]),
 });
-export const bundleValidationSchema = z.object({
-  version: z.literal(BUNDLE_VERSION),
-  valid: z.literal(true),
-  recommendationId: z.uuid(),
-  alternativeId: z.uuid(),
-  planHash: z.string().regex(/^[a-f0-9]{64}$/),
-  scaffoldHash: z.string().regex(/^[a-f0-9]{64}$/),
-  terraformHash: z.string().regex(/^[a-f0-9]{64}$/),
-  deliveryMode: z.enum(["INITIAL", "TERRAFORM_PR"]),
-});
+export const bundleValidationSchema = z
+  .object({
+    version: z.literal(BUNDLE_VERSION),
+    valid: z.boolean(),
+    acceptedWithErrors: z.boolean().optional(),
+    acceptedAt: z.iso.datetime().optional(),
+    acceptedBy: z.uuid().optional(),
+    errorCode: z.string().optional(),
+    diagnostics: acceptedErrorsSchema.shape.diagnostics.optional(),
+    recommendationId: z.uuid(),
+    alternativeId: z.uuid(),
+    planHash: z.string().regex(/^[a-f0-9]{64}$/),
+    scaffoldHash: z.string().regex(/^[a-f0-9]{64}$/),
+    terraformHash: z.string().regex(/^[a-f0-9]{64}$/),
+    deliveryMode: z.enum(["INITIAL", "TERRAFORM_PR"]),
+  })
+  .refine(
+    (report) => report.valid || acceptedErrorsSchema.safeParse(report).success,
+  );
 export type GenerationInput = z.infer<typeof generationInputSchema>;
 export function planHash(
   recommendationId: string,

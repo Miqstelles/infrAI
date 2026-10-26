@@ -129,6 +129,26 @@ export class TerraformController {
   ) {
     return this.terraform.latest(user.id, projectId);
   }
+  @Post(":id/continue-with-errors") continueWithErrors(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    const input = parseInput(
+      z.strictObject({
+        acceptErrors: z.literal(true),
+        contentHash: z.string().regex(/^[a-f0-9]{64}$/),
+      }),
+      body,
+    );
+    return this.terraform.continueWithErrors(
+      user.id,
+      projectId,
+      id,
+      input.contentHash,
+    );
+  }
   @Post(":id/publish") publish(
     @CurrentUser() user: AuthenticatedUser,
     @Param("projectId", ParseUUIDPipe) projectId: string,

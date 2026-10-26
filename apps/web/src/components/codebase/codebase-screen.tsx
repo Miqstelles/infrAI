@@ -27,6 +27,7 @@ import {
   latestCodebase,
   prepareCodebase,
   publishCodebase,
+  continueCodebaseWithErrors,
   type CodebaseArtifact,
   type ScaffoldStack,
 } from "../../infrastructure/codebase/codebase-client";
@@ -37,6 +38,7 @@ import { FullScreenStatus } from "../ui/full-screen-status";
 import { FlowHeader } from "../flow/flow-header";
 import { createZip, downloadBlob } from "../../lib/zip";
 import styles from "./codebase.module.css";
+import { RepairChoice, ValidationIssues } from "../approval/repair-choice";
 import {
   CODEBASE_STACK_CHOICES as CHOICES,
   DEFAULT_CODEBASE_STACK as DEFAULT_STACK,
@@ -106,7 +108,9 @@ function Codebase({
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadRevision, setLoadRevision] = useState(0);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState<"prepare" | "publish" | null>(null);
+  const [busy, setBusy] = useState<"prepare" | "publish" | "continue" | null>(
+    null,
+  );
   const [repositoryName, setRepositoryName] = useState("");
   const [isPrivate, setPrivate] = useState(true);
   const [stack, setStack] = useState<ScaffoldStack>(DEFAULT_STACK);
@@ -114,6 +118,7 @@ function Codebase({
   const [activePath, setActivePath] = useState("package.json");
   const [editing, setEditing] = useState(false);
   const autoGenerationStarted = useRef(false);
+  const deliverySequence = useRef(0);
   const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!embedded || !loaded) return;
@@ -216,6 +221,7 @@ function Codebase({
       setActivePath("infra/terraform/main.tf");
   }, [artifact?.status, artifact?.terraformIncluded]);
   useEffect(() => {
+    if (busy === "continue") return;
     if (
       artifact?.status !== "PUBLISHING" &&
       artifact?.status !== "GENERATING" &&
@@ -224,9 +230,10 @@ function Codebase({
       return;
     let active = true;
     const timer = window.setInterval(() => {
+      const current = deliverySequence.current;
       void latestCodebase(projectId)
         .then((value) => {
-          if (active) {
+          if (active && current === deliverySequence.current) {
             setArtifact(value);
             if (value?.status === "PUBLISHED") {
               setBusy(null);
@@ -417,6 +424,21 @@ function Codebase({
     artifact?.files.find((file) => file.path === activePath) ??
     artifact?.files[0];
   const published = artifact?.status === "PUBLISHED";
+  async function continueWithErrors() {
+    if (busy || !artifact?.repair?.canContinue) return;
+    setBusy("continue");
+    deliverySequence.current++;
+    setError("");
+    try {
+      setArtifact(await continueCodebaseWithErrors(projectId, artifact));
+    } catch (cause) {
+      setError(
+        errorMessage(cause, "Não foi possível preparar os arquivos com erros."),
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
   const generating = artifact?.status === "GENERATING";
   const generationFailed = artifact?.status === "FAILED";
   const correction = generationFailed
@@ -751,6 +773,21 @@ function Codebase({
                 {generationStage(artifact.stage)}. A publicação será liberada
                 quando todo o pacote estiver validado.
               </p>
+            ) : null}
+            <RepairChoice
+              repair={artifact.repair}
+              busy={!!busy}
+              onContinue={() => void continueWithErrors()}
+            />
+            {artifact.acceptedWithErrors ? (
+              <div className="notice" role="status">
+                <strong>Terraform com erros pendentes.</strong>
+                <p>
+                  Você optou por continuar sem concluir a validação. Corrija os
+                  arquivos antes de aplicar.
+                </p>
+                <ValidationIssues issues={artifact.diagnostics ?? []} />
+              </div>
             ) : null}
             <div className={styles.preview}>
               <nav aria-label="Arquivos da codebase">

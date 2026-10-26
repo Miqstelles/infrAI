@@ -18,24 +18,39 @@ import { dynamicArchitectureSchema } from "./architecture.contracts.js";
 import { validDynamicFiles } from "./dynamic-files.js";
 import { AgentConfig } from "../agent/agent.config.js";
 import { errorFields, logEvent } from "../observability/logging.js";
+import {
+  acceptRepair,
+  acceptedErrorsSchema,
+  repairReview,
+} from "./generation-review.js";
+import { generationInputSchema } from "./terraform.worker.js";
 
-const reportSchema = z.object({
-  valid: z.literal(true),
-  contentHash: z.string().regex(/^[a-f0-9]{64}$/),
-  files: z
-    .array(
-      z.object({
-        path: z.string(),
-        content: z.string().max(100000),
-      }),
-    )
-    .min(4)
-    .max(28)
-    .refine(
-      (files) =>
-        validArtifactFiles(files, true, true) || validDynamicFiles(files),
-    ),
-});
+const reportSchema = z
+  .object({
+    valid: z.boolean(),
+    acceptedWithErrors: z.boolean().optional(),
+    acceptedAt: z.iso.datetime().optional(),
+    acceptedBy: z.uuid().optional(),
+    errorCode: z.string().optional(),
+    diagnostics: acceptedErrorsSchema.shape.diagnostics.optional(),
+    contentHash: z.string().regex(/^[a-f0-9]{64}$/),
+    files: z
+      .array(
+        z.object({
+          path: z.string(),
+          content: z.string().max(100000),
+        }),
+      )
+      .min(4)
+      .max(28)
+      .refine(
+        (files) =>
+          validArtifactFiles(files, true, true) || validDynamicFiles(files),
+      ),
+  })
+  .refine(
+    (report) => report.valid || acceptedErrorsSchema.safeParse(report).success,
+  );
 @Injectable()
 export class TerraformService {
   constructor(
@@ -166,6 +181,7 @@ export class TerraformService {
       return {
         id: generation.id,
         valid: false,
+        acceptedWithErrors: false,
         contentHash: "",
         files: [],
         generationStatus: generation.status,
@@ -178,6 +194,10 @@ export class TerraformService {
         status: generation.status,
         pullRequestUrl: null,
         expiresAt: null,
+        repair: repairReview(
+          generation.validationReport,
+          generation.status === "FALHOU",
+        ),
       };
     const parsed = reportSchema.safeParse(generation.validationReport);
     if (
@@ -190,9 +210,10 @@ export class TerraformService {
     return {
       id: generation.id,
       generationStatus: "CONCLUIDA",
-      stage: "COMPLETED",
-      errorCode: null,
+      stage: parsed.data.valid ? "COMPLETED" : "COMPLETED_WITH_ERRORS",
       ...parsed.data,
+      errorCode: parsed.data.valid ? null : "VALIDATION_FAILED",
+      repair: null,
       baseCommitSha: generation.sourceSnapshot?.commitSha,
       baseBranch: generation.repositoryDelivery?.baseBranch,
       headBranch: generation.repositoryDelivery?.headBranch,
@@ -201,6 +222,54 @@ export class TerraformService {
       expiresAt: generation.artifact?.expiresAt,
     };
   }
+  async continueWithErrors(
+    ownerId: string,
+    projectId: string,
+    id: string,
+    contentHash: string,
+  ) {
+    const generation = await this.repository.get(ownerId, projectId, id);
+    const completed = reportSchema.safeParse(generation.validationReport);
+    if (
+      generation.status === "CONCLUIDA" &&
+      completed.success &&
+      completed.data.contentHash === contentHash
+    )
+      return this.get(ownerId, projectId, id);
+    const input = generationInputSchema.parse(generation.jobInput);
+    if (input.ownerId !== ownerId || input.projectId !== projectId)
+      throw new ConflictException("A geração não pertence a este projeto.");
+    const connection = await this.github.connectedProject(ownerId, projectId);
+    const latest = await this.sources.latest(ownerId, projectId);
+    if (
+      !connection ||
+      connection.id !== input.connectionId ||
+      connection.fullName !== input.repository ||
+      connection.defaultBranch !== input.branch ||
+      latest?.id !== generation.sourceSnapshotId
+    )
+      throw new ConflictException(
+        "A base ou a conexão mudou. Gere os arquivos novamente.",
+      );
+    const accepted = acceptRepair(
+      generation.validationReport,
+      generation.status === "FALHOU",
+      contentHash,
+      ownerId,
+    );
+    await this.repository.finishGeneration(
+      id,
+      generation.leaseId ?? "",
+      {
+        ...accepted,
+        connectionId: input.connectionId,
+        branch: input.branch,
+        commitSha: input.commitSha,
+      },
+      { ownerId, projectId, contentHash },
+    );
+    return this.get(ownerId, projectId, id);
+  }
   async publish(
     ownerId: string,
     projectId: string,
@@ -208,7 +277,10 @@ export class TerraformService {
     contentHash: string,
   ) {
     const preview = await this.get(ownerId, projectId, id);
-    if (!preview.valid || preview.contentHash !== contentHash)
+    if (
+      (!preview.valid && !preview.acceptedWithErrors) ||
+      preview.contentHash !== contentHash
+    )
       throw new ConflictException(
         "O conteúdo revisado não corresponde ao artefato.",
       );
@@ -245,6 +317,7 @@ export class TerraformService {
         headBranch: delivery.headBranch,
         files: preview.files,
         contentHash,
+        acceptedWithErrors: preview.acceptedWithErrors === true,
       });
       await this.repository.complete(
         delivery.id,

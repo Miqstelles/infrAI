@@ -28,6 +28,7 @@ import { createZip, downloadBlob } from "../../lib/zip";
 import modal from "../ui/modal.module.css";
 import styles from "./approval.module.css";
 import type { TerraformDelivery } from "./use-terraform-delivery";
+import { RepairChoice, ValidationIssues } from "./repair-choice";
 
 type CheckState = "done" | "running" | "pending" | "error" | "warn";
 
@@ -129,6 +130,8 @@ export function ApprovalDialog({
 
   const artifact = delivery.artifact;
   const valid = !!artifact?.valid;
+  const acceptedWithErrors = !!artifact?.acceptedWithErrors;
+  const available = valid || acceptedWithErrors;
   const failed = artifact?.generationStatus === "FALHOU";
   const correction = failed ? generationCorrection(artifact?.errorCode) : null;
   const running =
@@ -142,7 +145,7 @@ export function ApprovalDialog({
   );
   const repoName = repository?.split("/").pop() ?? projectName;
   function downloadZip() {
-    if (!artifact?.valid) return;
+    if (!artifact || !available) return;
     const filename = `${repoName}-terraform.zip`;
     downloadBlob(createZip(artifact.files), filename);
     setDoneMessage(<>Download iniciado: {filename}.</>);
@@ -232,9 +235,9 @@ export function ApprovalDialog({
         ) : null}
       </CheckRow>
     );
-  else if (valid)
+  else if (available)
     generationRow = (
-      <CheckRow state="done">
+      <CheckRow state={acceptedWithErrors ? "warn" : "done"}>
         Terraform gerado · {fileCount} arquivos
         {directory ? ` em ${directory}` : ""}
       </CheckRow>
@@ -293,12 +296,18 @@ export function ApprovalDialog({
             {origin === "code" ? (
               <>
                 {generationRow}
-                <CheckRow state={valid ? "done" : "pending"}>
+                <CheckRow
+                  state={
+                    valid ? "done" : acceptedWithErrors ? "warn" : "pending"
+                  }
+                >
                   {valid
                     ? "terraform fmt e validate sem erros"
-                    : failed
-                      ? "Não foi possível concluir a validação"
-                      : "Validação dos arquivos pendente"}
+                    : acceptedWithErrors
+                      ? "Arquivos liberados com erros de validação pendentes"
+                      : failed
+                        ? "Não foi possível concluir a validação"
+                        : "Validação dos arquivos pendente"}
                 </CheckRow>
                 {pullRequestUrl ? (
                   <CheckRow state="done">
@@ -318,6 +327,24 @@ export function ApprovalDialog({
             )}
           </ul>
 
+          {origin === "code" ? (
+            <RepairChoice
+              repair={artifact?.repair}
+              busy={!!delivery.busy}
+              onContinue={() => void delivery.continueWithErrors()}
+            />
+          ) : null}
+          {origin === "code" && acceptedWithErrors ? (
+            <div className="notice" role="status">
+              <strong>Terraform com erros pendentes.</strong>
+              <p>
+                Você optou por continuar sem concluir a validação. Corrija os
+                arquivos antes de aplicar.
+              </p>
+              <ValidationIssues issues={artifact?.diagnostics ?? []} />
+            </div>
+          ) : null}
+
           {delivery.error && origin === "code" ? (
             <p className="notice notice-error" role="alert">
               {delivery.error}
@@ -332,7 +359,7 @@ export function ApprovalDialog({
             </p>
           ) : null}
 
-          {origin === "code" && valid && !pullRequestUrl ? (
+          {origin === "code" && available && !pullRequestUrl ? (
             <>
               <div className={styles.reviewLinks}>
                 <button
@@ -379,7 +406,7 @@ export function ApprovalDialog({
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  disabled={!valid}
+                  disabled={!available}
                   onClick={downloadZip}
                 >
                   <Download size={16} aria-hidden="true" />
@@ -409,7 +436,7 @@ export function ApprovalDialog({
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={!valid || !consent || !!delivery.busy}
+                    disabled={!available || !consent || !!delivery.busy}
                     onClick={() => void openPullRequest()}
                   >
                     {delivery.busy === "publish" ? (

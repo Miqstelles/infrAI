@@ -9,6 +9,10 @@ import { isDeepStrictEqual } from "node:util";
 import { PrismaService } from "../database/prisma.service.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { scaffoldHash, type ScaffoldFile } from "./codebase.contracts.js";
+import {
+  repairReview,
+  type RepairCheckpoint,
+} from "../terraform/generation-review.js";
 
 @Injectable()
 export class CodebaseRepository {
@@ -263,20 +267,33 @@ export class CodebaseRepository {
     leaseId: string,
     files: ScaffoldFile[],
     validation: Prisma.InputJsonValue,
+    continuation?: { ownerId: string; projectId: string; contentHash: string },
   ) {
     const updated = await this.db.codebaseArtifact.updateMany({
       where: {
         id,
-        leaseId,
-        status: "GENERATING",
-        lockedUntil: { gt: new Date() },
-        project: { archivedAt: null },
+        ...(continuation
+          ? {
+              status: { in: ["GENERATING", "FAILED"] },
+              projectId: continuation.projectId,
+              project: { archivedAt: null, ownerId: continuation.ownerId },
+              terraformValidation: {
+                path: ["repairDraft", "contentHash"],
+                equals: continuation.contentHash,
+              },
+            }
+          : {
+              leaseId,
+              status: "GENERATING",
+              lockedUntil: { gt: new Date() },
+              project: { archivedAt: null },
+            }),
       },
       data: {
         files,
         contentHash: scaffoldHash(files),
         terraformValidation: validation,
-        stage: "COMPLETED",
+        stage: continuation ? "COMPLETED_WITH_ERRORS" : "COMPLETED",
         status: "READY",
         errorCode: null,
         leaseId: null,
@@ -285,6 +302,32 @@ export class CodebaseRepository {
     });
     if (updated.count !== 1)
       throw new ConflictException("GENERATION_LEASE_LOST");
+  }
+  async checkpointRepair(id: string, leaseId: string, draft: RepairCheckpoint) {
+    return this.db.$transaction(async (tx) => {
+      const current = await tx.codebaseArtifact.findUnique({ where: { id } });
+      const previous = repairReview(current?.terraformValidation);
+      const updated = await tx.codebaseArtifact.updateMany({
+        where: {
+          id,
+          leaseId,
+          status: "GENERATING",
+          lockedUntil: { gt: new Date() },
+          project: { archivedAt: null },
+        },
+        data: {
+          terraformValidation: {
+            repairDraft: {
+              ...draft,
+              firstFailureAt:
+                previous?.firstFailureAt ?? new Date().toISOString(),
+            },
+          },
+        },
+      });
+      if (updated.count !== 1)
+        throw new ConflictException("GENERATION_LEASE_LOST");
+    });
   }
   failGeneration(
     id: string,

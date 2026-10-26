@@ -27,6 +27,7 @@ export type Publication = {
   headBranch: string;
   files: ArtifactFile[];
   contentHash: string;
+  acceptedWithErrors?: boolean;
 };
 
 @Injectable()
@@ -157,11 +158,13 @@ export class GitHubPublisher {
     const pull = await request<Pull>("/pulls", {
       method: "POST",
       body: JSON.stringify({
-        title: "[infrAI] Terraform AWS para revisão",
+        title: input.acceptedWithErrors
+          ? "[infrAI] Terraform com erros pendentes — revisão necessária"
+          : "[infrAI] Terraform AWS para revisão",
         head: input.headBranch,
         base: input.branch,
         draft: true,
-        body: `Artefato aprovado no infrAI.\n\nBase analisada: ${input.baseSha}\nHash: ${input.contentHash}\n\nSomente arquivos em infra/terraform/. Nenhum apply, deploy ou merge automático. Revise variáveis, rede e segurança antes de usar. terraform validate foi executado sem credenciais de nuvem.`,
+        body: `${input.acceptedWithErrors ? "O usuário optou por interromper as correções automáticas. Este Terraform contém erros de validação pendentes; corrija-os antes de aplicar." : "Artefato aprovado no infrAI. terraform validate foi executado sem credenciais de nuvem."}\n\nBase analisada: ${input.baseSha}\nHash: ${input.contentHash}\n\nSomente arquivos em infra/terraform/. Nenhum apply, deploy ou merge automático. Revise variáveis, rede e segurança antes de usar.`,
       }),
     });
     return this.result(pull, input);

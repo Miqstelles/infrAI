@@ -155,6 +155,7 @@ export class DynamicValidator {
     signal: AbortSignal,
     work: (runtime: {
       schemas: (types: string[]) => Promise<object>;
+      reviewFiles: (files: ArtifactFile[]) => Promise<ArtifactFile[]>;
       validate: (
         files: ArtifactFile[],
         architecture: DynamicArchitecture,
@@ -256,6 +257,17 @@ export class DynamicValidator {
       const automaticCorrections: HclEncodingCorrection[] = [];
       const automaticDependencyCorrections: HclDependencyCorrection[] = [];
       return await work({
+        reviewFiles: async (files) => [
+          { path: "infra/terraform/main.tf", content: PROVIDER_HCL },
+          ...files,
+          {
+            path: "infra/terraform/.terraform.lock.hcl",
+            content: await readFile(
+              join(directory, ".terraform.lock.hcl"),
+              "utf8",
+            ),
+          },
+        ],
         schemas: async (types) => {
           const selected: Record<string, unknown> = {};
           for (const type of new Set(types)) {

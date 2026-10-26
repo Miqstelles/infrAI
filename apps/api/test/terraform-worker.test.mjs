@@ -154,3 +154,18 @@ test("should distinguish worker shutdown from deadline expiry", async (t) => {
   ]);
   assert.equal(mockRepository.finishGeneration.mock.callCount(), 0);
 });
+
+test("should stop a stale worker after the user has finalized the files with errors", async (t) => {
+  // Arrange
+  const { target, mockRepository } = fixture(t, async () => {
+    throw new GenerationError("GENERATION_PROGRESS_FAILED");
+  });
+  mockRepository.failGeneration = t.mock.fn(async () => ({ count: 0 }));
+
+  // Act
+  await target.process("job", { queueJobId: "queue-job", lastAttempt: true });
+
+  // Assert
+  assert.equal(mockRepository.failGeneration.mock.callCount(), 1);
+  assert.equal(mockRepository.finishGeneration.mock.callCount(), 0);
+});

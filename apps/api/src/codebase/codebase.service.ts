@@ -28,7 +28,14 @@ import {
   checkedBundle,
   terraformPlanSchema,
   planHash,
+  generationInputSchema,
+  mergeBundle,
 } from "./terraform-bundle.js";
+import {
+  acceptRepair,
+  acceptedErrorsSchema,
+  repairReview,
+} from "../terraform/generation-review.js";
 import { CodebaseStackResolver } from "./codebase-stack-resolver.js";
 import { isDeepStrictEqual } from "node:util";
 
@@ -257,6 +264,18 @@ export class CodebaseService {
         !artifact.lockedUntil ||
         artifact.lockedUntil <= new Date(),
       stage: artifact.stage,
+      repair: ["GENERATING", "FAILED"].includes(artifact.status)
+        ? repairReview(
+            artifact.terraformValidation,
+            artifact.status === "FAILED",
+          )
+        : null,
+      acceptedWithErrors: acceptedErrorsSchema.safeParse(
+        artifact.terraformValidation,
+      ).success,
+      diagnostics:
+        acceptedErrorsSchema.safeParse(artifact.terraformValidation).data
+          ?.diagnostics ?? [],
       terraformIncluded: (() => {
         try {
           checkedBundle(files, artifact.terraformValidation);
@@ -277,6 +296,70 @@ export class CodebaseService {
         (artifact.generationInput as { deliveryMode?: string } | null)
           ?.deliveryMode ?? "INITIAL",
     };
+  }
+  async continueWithErrors(
+    ownerId: string,
+    projectId: string,
+    id: string,
+    contentHash: string,
+  ) {
+    const artifact = await this.repository.get(ownerId, projectId, id);
+    if (!artifact) throw new NotFoundException("Codebase não encontrada.");
+    if (
+      artifact.status === "READY" &&
+      acceptedErrorsSchema.safeParse(artifact.terraformValidation).success &&
+      (artifact.terraformValidation as { reviewContentHash?: string })
+        .reviewContentHash === contentHash
+    )
+      return this.latest(ownerId, projectId);
+    if (artifact.installation.status !== "ACTIVE")
+      throw new ConflictException("Reconecte o GitHub.");
+    const input = generationInputSchema.parse(artifact.generationInput);
+    if (input.ownerId !== ownerId || input.projectId !== projectId)
+      throw new ConflictException("A geração não pertence a este projeto.");
+    if (
+      planHash(input.recommendationId, input.alternativeId, input.plan) !==
+      input.planHash
+    )
+      throw new ConflictException(
+        "A arquitetura mudou. Gere os arquivos novamente.",
+      );
+    await this.terraform.alternative(
+      ownerId,
+      projectId,
+      input.recommendationId,
+      input.alternativeId,
+    );
+    const scaffold = scaffoldFilesSchema.parse(artifact.files);
+    if (scaffoldHash(scaffold) !== input.scaffoldHash)
+      throw new ConflictException("A base mudou. Gere novamente.");
+    const accepted = acceptRepair(
+      artifact.terraformValidation,
+      artifact.status === "FAILED",
+      contentHash,
+      ownerId,
+    );
+    const combined = mergeBundle(scaffold, accepted.files);
+    const validation = {
+      ...accepted.validation,
+      version: BUNDLE_VERSION,
+      reviewContentHash: contentHash,
+      recommendationId: input.recommendationId,
+      alternativeId: input.alternativeId,
+      planHash: input.planHash,
+      scaffoldHash: input.scaffoldHash!,
+      terraformHash: scaffoldHash(accepted.files),
+      deliveryMode: input.deliveryMode,
+    };
+    checkedBundle(combined, validation);
+    await this.repository.finishGeneration(
+      id,
+      artifact.leaseId ?? "",
+      combined,
+      validation,
+      { ownerId, projectId, contentHash },
+    );
+    return this.latest(ownerId, projectId);
   }
   async startPublication(
     ownerId: string,

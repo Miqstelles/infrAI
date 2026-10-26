@@ -9,6 +9,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import { digest, TEMPLATE_VERSION, type ArtifactFile } from "./aws-template.js";
 import { randomUUID } from "node:crypto";
 import { DYNAMIC_VERSION } from "./dynamic-files.js";
+import { repairReview, type RepairCheckpoint } from "./generation-review.js";
 
 @Injectable()
 export class TerraformRepository {
@@ -66,6 +67,7 @@ export class TerraformRepository {
           sourceSnapshotId: input.snapshotId,
           generatorVersion: DYNAMIC_VERSION,
           status: "CONCLUIDA",
+          validationReport: { path: ["valid"], equals: true },
           artifact: { expiresAt: { gt: new Date() } },
         },
       });
@@ -140,6 +142,31 @@ export class TerraformRepository {
     if (result.count !== 1)
       throw new ConflictException("GENERATION_LEASE_LOST");
   }
+  async checkpointRepair(id: string, leaseId: string, draft: RepairCheckpoint) {
+    return this.db.$transaction(async (tx) => {
+      const current = await tx.artifactGeneration.findUnique({ where: { id } });
+      const previous = repairReview(current?.validationReport);
+      const result = await tx.artifactGeneration.updateMany({
+        where: {
+          id,
+          leaseId,
+          status: "PROCESSANDO",
+          lockedUntil: { gt: new Date() },
+        },
+        data: {
+          validationReport: {
+            repairDraft: {
+              ...draft,
+              firstFailureAt:
+                previous?.firstFailureAt ?? new Date().toISOString(),
+            },
+          },
+        },
+      });
+      if (result.count !== 1)
+        throw new ConflictException("GENERATION_LEASE_LOST");
+    });
+  }
   async finishGeneration(
     id: string,
     leaseId: string,
@@ -150,16 +177,45 @@ export class TerraformRepository {
       branch: string;
       commitSha: string;
     },
+    continuation?: { ownerId: string; projectId: string; contentHash: string },
   ) {
     return this.db.$transaction(async (tx) => {
       const updated = await tx.artifactGeneration.updateMany({
         where: {
           id,
-          leaseId,
-          status: "PROCESSANDO",
-          lockedUntil: { gt: new Date() },
+          ...(continuation
+            ? {
+                status: { in: ["PROCESSANDO", "FALHOU"] },
+                validationReport: {
+                  path: ["repairDraft", "contentHash"],
+                  equals: continuation.contentHash,
+                },
+                infrastructurePlan: {
+                  alternative: {
+                    recommendation: {
+                      demandProfile: {
+                        projectId: continuation.projectId,
+                        project: {
+                          ownerId: continuation.ownerId,
+                          archivedAt: null,
+                        },
+                      },
+                    },
+                  },
+                },
+              }
+            : {
+                leaseId,
+                status: "PROCESSANDO",
+                lockedUntil: { gt: new Date() },
+              }),
         },
-        data: { stage: "COMPLETED" },
+        data: {
+          stage:
+            "valid" in input.validation && input.validation.valid === false
+              ? "COMPLETED_WITH_ERRORS"
+              : "COMPLETED",
+        },
       });
       if (updated.count !== 1)
         throw new ConflictException("GENERATION_LEASE_LOST");

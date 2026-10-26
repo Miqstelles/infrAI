@@ -10,9 +10,11 @@ type File = { path: string; content: string };
 export function TerraformView({
   files,
   previewLines,
+  acceptedWithErrors = false,
 }: {
   files: File[] | null;
   previewLines: string[];
+  acceptedWithErrors?: boolean;
 }) {
   const [active, setActive] = useState(0);
   const [copied, setCopied] = useState(false);
@@ -37,6 +39,12 @@ export function TerraformView({
 
   return (
     <div className={styles.tabScroll}>
+      {acceptedWithErrors ? (
+        <p className="notice" role="status">
+          Terraform com erros pendentes. Você optou por continuar sem concluir a
+          validação; revise e corrija os arquivos antes de aplicar.
+        </p>
+      ) : null}
       {!generated ? (
         <p className={styles.previewNote}>
           Prévia montada a partir da proposta. Depois da aprovação, o infrAI

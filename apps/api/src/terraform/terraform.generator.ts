@@ -22,6 +22,8 @@ import {
 import { errorFields, logEvent } from "../observability/logging.js";
 import type { ArtifactFile } from "./aws-template.js";
 import { validationRepairPaths } from "./validation-diagnostic.js";
+import type { RepairCheckpoint } from "./generation-review.js";
+import { digest } from "./aws-template.js";
 
 const snapshotPath = fileURLToPath(
   new URL("./terraform-repair-snapshot.runner.js", import.meta.url),
@@ -148,6 +150,7 @@ export class TerraformGenerator {
     },
     signal: AbortSignal,
     progress: (stage: string) => Promise<void>,
+    checkpoint?: (draft: RepairCheckpoint) => Promise<void>,
   ) {
     const source = input.commitSha
       ? `Commit ${input.commitSha}`
@@ -285,6 +288,61 @@ Na primeira geração retorne o conjunto completo. Em reparos com paths solicita
             error instanceof GenerationError
               ? (error.repairFiles ?? attemptedFiles ?? repairBase)
               : attemptedFiles;
+          if (
+            checkpoint &&
+            error instanceof GenerationError &&
+            error.code === "VALIDATION_FAILED" &&
+            error.repairFiles
+          ) {
+            // A failed Terraform validation may be reviewed, but never bypass
+            // the independent policy for secrets, execution and approved scope.
+            await this.validator.policy(
+              error.repairFiles,
+              input.architecture,
+              signal,
+            );
+            const reviewFiles = [
+              ...(await runtime.reviewFiles(error.repairFiles)),
+              {
+                path: "infra/terraform/.gitignore",
+                content:
+                  ".terraform/\n*.tfstate\n*.tfstate.*\n*.tfvars\n*.tfvars.json\n*.tfplan\ncrash.log\n",
+              },
+              {
+                path: "infra/terraform/README.md",
+                content: `# Terraform com erros pendentes\n\nEsta versão não passou no terraform validate. A correção automática pode ser interrompida pelo usuário para revisão manual.\n\nBase: ${source}. Provider AWS 6.0.0.\n\nCorrija os erros antes de aplicar. Nenhum plan ou apply foi executado.\n\n## Erros identificados\n\n${
+                  (error.validationDiagnostics ?? [])
+                    .slice(0, 12)
+                    .map(
+                      (d) =>
+                        `- ${d.rule}${d.fileIndex !== undefined ? `: ${error.repairFiles?.[d.fileIndex]?.path ?? "arquivo"}` : ""}${d.line ? `:${d.line}` : ""}${d.field ? ` (${d.field})` : ""}`,
+                    )
+                    .join("\n") ||
+                  "- VALIDATION_FAILED: revise a configuração com terraform validate."
+                }\n`,
+              },
+            ];
+            try {
+              await checkpoint({
+                files: reviewFiles,
+                contentHash: digest(reviewFiles),
+                attempts: attempt,
+                diagnostics: (error.validationDiagnostics ?? [])
+                  .slice(0, 12)
+                  .map((d) => ({
+                    rule: d.rule,
+                    ...(d.fileIndex !== undefined &&
+                    error.repairFiles?.[d.fileIndex]
+                      ? { path: error.repairFiles[d.fileIndex]!.path }
+                      : {}),
+                    ...(d.line ? { line: d.line } : {}),
+                    ...(d.field ? { field: d.field } : {}),
+                  })),
+              });
+            } catch {
+              throw new GenerationError("GENERATION_PROGRESS_FAILED");
+            }
+          }
           const envelopeFailure =
             error instanceof GenerationError &&
             [

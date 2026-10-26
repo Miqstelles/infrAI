@@ -1,4 +1,8 @@
 import { apiRequest } from "../agent/api-client";
+import type {
+  RepairReview,
+  ValidationIssue,
+} from "../../lib/generation-review";
 export type ScaffoldStack = {
   frontend:
     "next" | "tanstack-router" | "react-router" | "nuxt" | "svelte" | "none";
@@ -24,6 +28,9 @@ export type CodebaseArtifact = {
   canRetry: boolean;
   stage: string | null;
   terraformIncluded: boolean;
+  acceptedWithErrors?: boolean;
+  diagnostics?: ValidationIssue[];
+  repair?: RepairReview | null;
   terraformFileCount: number;
   recommendationId: string | null;
   deliveryMode: "INITIAL" | "TERRAFORM_PR";
@@ -31,6 +38,20 @@ export type CodebaseArtifact = {
 };
 export const latestCodebase = (projectId: string) =>
   apiRequest<CodebaseArtifact | null>(`/projects/${projectId}/codebase/latest`);
+export const continueCodebaseWithErrors = (
+  projectId: string,
+  artifact: CodebaseArtifact,
+) =>
+  apiRequest<CodebaseArtifact>(
+    `/projects/${projectId}/codebase/${artifact.id}/continue-with-errors`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        acceptErrors: true,
+        contentHash: artifact.repair?.contentHash,
+      }),
+    },
+  );
 export const prepareCodebase = (
   projectId: string,
   input: {

@@ -101,6 +101,8 @@ export class TerraformWorker {
             });
             return this.repository.generationStage(job.id, job.leaseId!, stage);
           },
+          (draft) =>
+            this.repository.checkpointRepair(job.id, job.leaseId!, draft),
         );
         signal.throwIfAborted();
         await checkConnection();
@@ -130,13 +132,20 @@ export class TerraformWorker {
               : error instanceof GenerationError || error instanceof LlmError
                 ? error.code.split(":")[0]!
                 : "GENERATION_INTERRUPTED";
+        const retry = !attempt.lastAttempt && retryableGeneration(code);
+        const failed = await this.repository.failGeneration(
+          job.id,
+          job.leaseId!,
+          code,
+          retry,
+        );
+        // A user may have finalized the reviewed draft while the model was busy.
+        if (failed?.count === 0) return;
         logEvent("error", "job.failed", {
           ...errorFields(error),
           code,
           durationMs: Math.round(performance.now() - started),
         });
-        const retry = !attempt.lastAttempt && retryableGeneration(code);
-        await this.repository.failGeneration(job.id, job.leaseId!, code, retry);
         if (retry) throw new Error(code);
         throw new UnrecoverableError(code);
       }

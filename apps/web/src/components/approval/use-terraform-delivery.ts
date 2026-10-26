@@ -6,6 +6,10 @@ import {
   apiRequest,
   errorMessage,
 } from "../../infrastructure/agent/api-client";
+import type {
+  RepairReview,
+  ValidationIssue,
+} from "../../lib/generation-review";
 
 export type TerraformArtifact = {
   id: string;
@@ -17,6 +21,9 @@ export type TerraformArtifact = {
   status: string;
   pullRequestUrl: string | null;
   valid: boolean;
+  acceptedWithErrors?: boolean;
+  diagnostics?: ValidationIssue[];
+  repair?: RepairReview | null;
   generationStatus?:
     "PENDENTE" | "PROCESSANDO" | "CONCLUIDA" | "FALHOU" | (string & {});
   stage?: string;
@@ -56,7 +63,7 @@ export function useTerraformDelivery(projectId: string, enabled: boolean) {
     undefined,
   );
   const [stale, setStale] = useState<ReadonlySet<string>>(new Set());
-  const [busy, setBusy] = useState<"" | "prepare" | "publish">("");
+  const [busy, setBusy] = useState<"" | "prepare" | "publish" | "continue">("");
   const [error, setError] = useState("");
   const inFlight = useRef(false);
   // Any write invalidates a slower initial read.
@@ -87,6 +94,10 @@ export function useTerraformDelivery(projectId: string, enabled: boolean) {
     let stopped = false;
     let timer: number | undefined;
     const poll = async () => {
+      if (inFlight.current) {
+        if (!stopped) timer = window.setTimeout(() => void poll(), 2500);
+        return;
+      }
       const current = sequence.current;
       try {
         const result = await apiRequest<TerraformArtifact | null>(
@@ -158,7 +169,12 @@ export function useTerraformDelivery(projectId: string, enabled: boolean) {
   const waitingPrevious = !!raw && stale.has(raw.id) && rawGenerating;
 
   const publish = useCallback(async (): Promise<TerraformArtifact | null> => {
-    if (inFlight.current || !artifact?.valid) return null;
+    if (
+      inFlight.current ||
+      !artifact ||
+      (!artifact.valid && !artifact.acceptedWithErrors)
+    )
+      return null;
     inFlight.current = true;
     sequence.current++;
     setBusy("publish");
@@ -186,6 +202,34 @@ export function useTerraformDelivery(projectId: string, enabled: boolean) {
     }
   }, [artifact, base]);
 
+  const continueWithErrors = useCallback(async () => {
+    if (inFlight.current || !artifact?.repair?.canContinue) return;
+    inFlight.current = true;
+    sequence.current++;
+    setBusy("continue");
+    setError("");
+    try {
+      const result = await apiRequest<TerraformArtifact>(
+        `${base}/${artifact.id}/continue-with-errors`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            acceptErrors: true,
+            contentHash: artifact.repair.contentHash,
+          }),
+        },
+      );
+      setRaw(result);
+    } catch (cause) {
+      setError(
+        errorMessage(cause, "Não foi possível preparar os arquivos com erros."),
+      );
+    } finally {
+      inFlight.current = false;
+      setBusy("");
+    }
+  }, [artifact, base]);
+
   return {
     artifact,
     busy,
@@ -197,6 +241,7 @@ export function useTerraformDelivery(projectId: string, enabled: boolean) {
     markStale,
     prepare,
     publish,
+    continueWithErrors,
   };
 }
 
