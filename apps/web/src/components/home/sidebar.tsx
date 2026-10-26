@@ -148,7 +148,6 @@ export function Sidebar({
         </span>
         <div className={styles.who}>
           <div className={styles.name}>{displayName(user)}</div>
-          <div className={styles.plan}>Plano gratuito</div>
         </div>
         <ThemeToggle size="sm" />
         <button
