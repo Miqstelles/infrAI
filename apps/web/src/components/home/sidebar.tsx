@@ -95,7 +95,7 @@ export function Sidebar({
         >
           Recentes
         </span>
-        {error ? (
+        {error && projects === null ? (
           <p className={styles.recentsEmpty}>
             Não foi possível carregar os projetos.{" "}
             <button type="button" className="text-link" onClick={onReload}>
@@ -140,6 +140,14 @@ export function Sidebar({
             </div>
           ))
         )}
+        {error && projects !== null ? (
+          <p className={styles.recentsEmpty} role="status">
+            Não foi possível atualizar o histórico.{" "}
+            <button type="button" className="text-link" onClick={onReload}>
+              Tentar de novo
+            </button>
+          </p>
+        ) : null}
       </nav>
 
       <div className={styles.footer}>

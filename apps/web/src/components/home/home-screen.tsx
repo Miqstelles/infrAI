@@ -94,8 +94,8 @@ function Home({ session }: { session: Session }) {
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
   const { data, error, reload } = useApiResource<{
     projects: ProjectSummary[];
-  }>("/projects");
-  const projects = data?.projects ?? (error ? [] : null);
+  }>("/projects", session.user.id);
+  const projects = data?.projects ?? null;
   const latest = data?.projects[0];
   const [text, setText] = useState("");
   const [sentText, setSentText] = useState<string | null>(null);
@@ -217,7 +217,6 @@ function Home({ session }: { session: Session }) {
       "",
       `/?projeto=${encodeURIComponent(projectId)}`,
     );
-    reload();
   }
 
   function importRepository() {
