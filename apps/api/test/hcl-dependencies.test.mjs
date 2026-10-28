@@ -106,8 +106,8 @@ for (const [description, content, code] of [
     "RESOURCE_COUNT_NOT_APPROVED",
   ],
   [
-    "a secret attribute",
-    'resource "aws_s3_bucket" "a" { password = "must-not-expose" }',
+    "a cloud access key attribute",
+    'resource "aws_s3_bucket" "a" { access_key = "must-not-expose" }',
     "SECRET_OR_EXECUTION_ATTRIBUTE_NOT_ALLOWED",
   ],
 ]) {

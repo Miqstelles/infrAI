@@ -27,11 +27,7 @@ const deniedAttributes = new Set([
   "access_key",
   "secret_key",
   "token",
-  "password",
-  "master_password",
   "private_key",
-  "secret_string",
-  "secret_binary",
 ]);
 const knownSecret =
   /-----BEGIN .*PRIVATE KEY|\bAKIA[A-Z0-9]{16}\b|\bgh[pousr]_[A-Za-z0-9_]{16,}\b|\bgithub_pat_[A-Za-z0-9_]+/;
@@ -689,12 +685,6 @@ export async function checkHclPolicy(
               kind === "resource" ? 2 : kind === "locals" ? 0 : 1;
             if (labels.length !== expectedLabels) fail("HCL_PARSE_ERROR");
             const attrs = attributes(block);
-            if (
-              kind === "variable" &&
-              attrs.has("default") &&
-              /secret|password|token|key|credential/i.test(labels[0]!)
-            )
-              fail("SECRET_DEFAULT_NOT_ALLOWED");
             if (kind !== "resource") continue;
             const address = `${labels[0]}.${labels[1]}`;
             const resource = approved.get(address);

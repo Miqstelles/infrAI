@@ -60,11 +60,11 @@ const ERRORS: Record<string, string> = {
   PROJECT_UNAVAILABLE:
     "O projeto ou a conexão com o GitHub não estão disponíveis. Confira o projeto e reconecte o GitHub.",
   SECRET_DEFAULT_NOT_ALLOWED:
-    "O código gerado tentou preencher campos de senha ou chave. Revise com a IA para que esses valores sejam informados apenas na configuração do ambiente e depois gere os arquivos novamente.",
+    "Esta geração foi bloqueada por uma regra antiga. Gere os arquivos novamente; senhas novas e valores padrão agora são permitidos.",
   KNOWN_SECRET_NOT_ALLOWED:
     "A verificação encontrou um valor que parece ser uma credencial nos arquivos gerados. Peça à IA para retirar esse valor e usar uma configuração segura antes de gerar novamente.",
   SECRET_OR_EXECUTION_ATTRIBUTE_NOT_ALLOWED:
-    "O código gerado incluiu credenciais ou instruções de execução que precisam ser revisadas. Peça à IA uma alternativa segura e gere os arquivos novamente.",
+    "O código gerado incluiu credenciais de acesso à cloud ou instruções de execução que precisam ser revisadas. Peça à IA uma alternativa e gere os arquivos novamente.",
   EXECUTION_BLOCK_NOT_ALLOWED:
     "O código gerado incluiu comandos de execução que esta entrega não permite. Revise com a IA para usar apenas a configuração da infraestrutura e gere novamente.",
   HCL_PARSE_ERROR:
@@ -93,9 +93,9 @@ const ERRORS: Record<string, string> = {
 
 const CORRECTIONS: Array<{ codes: string[]; request: string }> = [
   {
-    codes: ["SECRET_DEFAULT_NOT_ALLOWED", "KNOWN_SECRET_NOT_ALLOWED"],
+    codes: ["KNOWN_SECRET_NOT_ALLOWED"],
     request:
-      "A geração do Terraform foi bloqueada porque o código tentou definir valores para campos de senha ou chave. Revise o tratamento de credenciais desta proposta: não inclua senhas, tokens ou chaves nos arquivos, nem valores padrão nessas variáveis, mesmo vazios ou nulos. Use entradas sensíveis obrigatórias ou credenciais gerenciadas quando compatível com os recursos aprovados. Preserve os demais recursos e conexões. Explique os ajustes necessários para eu revisar a proposta e gerar os arquivos novamente.",
+      "A geração do Terraform encontrou um valor com formato de credencial real ou chave privada. Remova essas credenciais do código e não copie valores do repositório ou do ambiente. Se a aplicação precisar de senhas, crie valores novos e prefira variáveis sensíveis; defaults de senhas novas são permitidos. Preserve os recursos e conexões aprovados.",
   },
   {
     codes: [
@@ -103,7 +103,7 @@ const CORRECTIONS: Array<{ codes: string[]; request: string }> = [
       "EXECUTION_BLOCK_NOT_ALLOWED",
     ],
     request:
-      "A geração do Terraform foi bloqueada por credenciais ou comandos de execução não permitidos. Revise esta proposta para que os arquivos usem entradas seguras e configuração de infraestrutura, sem credenciais embutidas, scripts ou comandos de execução. Preserve os recursos e conexões aprovados; explique qualquer mudança necessária para eu revisar e gerar novamente.",
+      "A geração do Terraform foi bloqueada por credenciais de acesso à cloud ou comandos de execução não permitidos. Remova essas credenciais, scripts e comandos. Senhas novas da aplicação e defaults de variáveis são permitidos. Preserve os recursos e conexões aprovados; explique qualquer mudança necessária para eu revisar e gerar novamente.",
   },
   {
     codes: [

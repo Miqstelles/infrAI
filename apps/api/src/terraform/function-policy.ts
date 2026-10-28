@@ -49,7 +49,7 @@ function safeFunctionName(name: string) {
     : "[identificador omitido]";
 }
 function repairInstructions() {
-  return `Use apenas estas funções: ${ALLOWED_HCL_FUNCTIONS.join(", ")}. Reescreva a expressão usando funções permitidas ou uma variável de entrada obrigatória, sem default sensível. Não leia arquivos locais, não use funções de provider e não adicione recursos fora da proposta aprovada. Retorne o conjunto completo de arquivos corrigidos. Argumentos da função omitidos por segurança.`;
+  return `Use apenas estas funções: ${ALLOWED_HCL_FUNCTIONS.join(", ")}. Reescreva a expressão usando funções permitidas ou uma variável de entrada apropriada. Não leia arquivos locais, não use funções de provider e não adicione recursos fora da proposta aprovada. Retorne o conjunto completo de arquivos corrigidos. Argumentos da função omitidos por segurança.`;
 }
 function specificRepairInstructions(names: readonly string[]) {
   if (!names.some((name) => name === "encode" || name === "core::encode"))

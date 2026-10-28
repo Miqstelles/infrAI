@@ -3,6 +3,10 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { registerHooks } from "node:module";
 import React from "react";
+import {
+  generationError,
+  generationCorrection,
+} from "../src/lib/terraform-messages";
 
 // Ignore CSS only for markup assertions; layout is checked by the Next build.
 registerHooks({
@@ -20,6 +24,15 @@ const { RepairChoice, ValidationIssues } =
   await import("../src/components/approval/repair-choice");
 const { TerraformView } =
   await import("../src/components/approval/terraform-view");
+
+test("should offer regeneration instead of the retired password/default restriction", () => {
+  // Arrange / Act
+  const target = generationError("SECRET_DEFAULT_NOT_ALLOWED");
+  // Assert
+  assert.match(target, /senhas novas e valores padrão agora são permitidos/);
+  assert.equal(generationCorrection("SECRET_DEFAULT_NOT_ALLOWED"), null);
+  assert.doesNotMatch(target, /apenas na configuração do ambiente/);
+});
 const repair = {
   files: [
     {

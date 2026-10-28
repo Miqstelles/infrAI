@@ -17,7 +17,7 @@
     "test:codebase": "pnpm build && node --test test/codebase.test.mjs test/codebase-terraform.test.mjs test/codebase-guided.test.mjs",
     "test:agent": "pnpm build && node --test test/agent.test.mjs test/agent-limits.test.mjs test/agent-tool-repair.test.mjs test/agent-unpriced-fast-path.test.mjs test/agent-clarification.test.mjs",
     "test:terraform": "pnpm build && node --test test/terraform.test.mjs test/generation-review.test.mjs",
-    "test:terraform:dynamic": "pnpm build && node --test test/dynamic-terraform.test.mjs test/hcl-functions.test.mjs test/hcl-encoding.test.mjs test/hcl-preparation.test.mjs test/hcl-dependencies.test.mjs test/terraform-worker.test.mjs test/validation-diagnostic.test.mjs test/terraform-repair-focus.test.mjs test/architecture-ecs-order.test.mjs",
+    "test:terraform:dynamic": "pnpm build && node --test test/dynamic-terraform.test.mjs test/generated-passwords.test.mjs test/hcl-functions.test.mjs test/hcl-encoding.test.mjs test/hcl-preparation.test.mjs test/hcl-dependencies.test.mjs test/terraform-worker.test.mjs test/validation-diagnostic.test.mjs test/terraform-repair-focus.test.mjs test/architecture-ecs-order.test.mjs",
     "test:terraform:validate": "pnpm build && node test/dynamic-terraform-validation.mjs",
     "test:unpriced": "pnpm build && node --test test/unpriced-architecture.test.mjs",
     "test:terraform:db": "pnpm build && node --test test/terraform-persistence.test.mjs",

@@ -1310,11 +1310,6 @@ for (const [name, content, code] of [
     'resource "aws_lb" "app" { user_data = "shell" }',
     "SECRET_OR_EXECUTION_ATTRIBUTE_NOT_ALLOWED",
   ],
-  [
-    "secret default",
-    'variable "db_password" { default = "secret" }',
-    "SECRET_DEFAULT_NOT_ALLOWED",
-  ],
   ["missing resource", 'locals { app = "test" }', "APPROVED_RESOURCE_MISSING"],
   ["invalid HCL", 'resource "', "HCL_PARSE_ERROR"],
 ])
