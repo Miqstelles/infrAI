@@ -103,6 +103,7 @@ export function ApprovalScreen({
   return (
     <Approval
       projectId={projectId}
+      ownerId={session.user.id}
       correctionCode={correctionCode}
       embedded={embedded}
       initialDelivery={initialDelivery}
@@ -119,21 +120,15 @@ function stackFromDescription(description: string): string {
   );
 }
 
-function useStableProject(projectId: string) {
-  const resource = useApiResource<ProjectDetail>(`/projects/${projectId}`);
-  const last = useRef<ProjectDetail | null>(null);
-  if (resource.data) last.current = resource.data;
-  return { ...resource, data: resource.data ?? last.current };
-}
-
 function Approval({
   projectId,
+  ownerId,
   correctionCode,
   embedded,
   initialDelivery,
   onNew,
   preface,
-}: ApprovalScreenProps) {
+}: ApprovalScreenProps & { ownerId: string }) {
   const [showCodebase, setShowCodebase] = useState(!!initialDelivery);
   const autoAnalysis = useRef(false);
   const router = useRouter();
@@ -141,7 +136,7 @@ function Approval({
     data: project,
     error: projectError,
     reload: reloadProject,
-  } = useStableProject(projectId);
+  } = useApiResource<ProjectDetail>(`/projects/${projectId}`, ownerId);
   const isCode = project?.origin === "EXISTING_CODEBASE";
   const inspection = useInspection(projectId, isCode);
   const delivery = useTerraformDelivery(projectId, isCode);

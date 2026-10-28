@@ -7,7 +7,12 @@ import { resourceForScope, type ApiResourceState } from "./api-resource-state";
 export function useApiResource<T>(path: string, ownerId: string) {
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
-  const [state, setState] = useState<ApiResourceState<T>>({ path, ownerId, data: null, error: "" });
+  const [state, setState] = useState<ApiResourceState<T>>({
+    path,
+    ownerId,
+    data: null,
+    error: "",
+  });
   useEffect(() => {
     let active = true;
     let request: AbortController | undefined;
@@ -15,7 +20,10 @@ export function useApiResource<T>(path: string, ownerId: string) {
       request?.abort();
       const controller = new AbortController();
       request = controller;
-      setState((current) => ({ ...resourceForScope(current, path, ownerId), error: "" }));
+      setState((current) => ({
+        ...resourceForScope(current, path, ownerId),
+        error: "",
+      }));
       void apiRequest<T>(path, { signal: controller.signal })
         .then((data) => {
           if (active && !controller.signal.aborted)
@@ -35,10 +43,13 @@ export function useApiResource<T>(path: string, ownerId: string) {
     load();
     const supabase = getSupabaseBrowserClient();
     // supabase-js re-emits SIGNED_IN when the tab regains focus; only a
-    // different user (or a sign-out) should reload the data.
+    // different user (or a sign-out) should clear the data.
     const subscription = supabase?.auth.onAuthStateChange((event, session) => {
       const nextUserId = session?.user.id ?? null;
-      if (event === "SIGNED_OUT" || (event === "SIGNED_IN" && nextUserId !== ownerId)) {
+      if (
+        event === "SIGNED_OUT" ||
+        (event === "SIGNED_IN" && nextUserId !== ownerId)
+      ) {
         request?.abort();
         setState({ path, ownerId: nextUserId, data: null, error: "" });
       }
