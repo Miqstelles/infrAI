@@ -114,12 +114,23 @@ export class TerraformWorker {
         );
         if (latest?.id !== job.sourceSnapshotId)
           throw new GenerationError("SOURCE_CHANGED");
-        if (this.costs) await this.repository.generationStage(job.id, job.leaseId!, "ESTIMATING_COST");
-        const costEstimate = await this.costs?.estimate(generated.files, signal);
+        if (this.costs)
+          await this.repository.generationStage(
+            job.id,
+            job.leaseId!,
+            "ESTIMATING_COST",
+          );
+        const costEstimate = await this.costs?.estimate(
+          generated.files,
+          signal,
+        );
         await this.repository.finishGeneration(job.id, job.leaseId!, {
           ...input,
           ...generated,
-          validation: { ...generated.validation, ...(costEstimate ? { costEstimate } : {}) },
+          validation: {
+            ...generated.validation,
+            ...(costEstimate ? { costEstimate } : {}),
+          },
         });
         logEvent("info", "job.completed", {
           projectId: input.projectId,

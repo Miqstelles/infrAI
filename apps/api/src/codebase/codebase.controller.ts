@@ -67,7 +67,13 @@ export class CodebaseController {
     @Body() body: unknown,
   ) {
     const input = parseInput(costEstimateInput, body);
-    return this.service.estimateCost(user.id, projectId, id, input.contentHash, input.awsRegion);
+    return this.service.estimateCost(
+      user.id,
+      projectId,
+      id,
+      input.contentHash,
+      input.awsRegion,
+    );
   }
   @Post(":id/publish") @HttpCode(201) publish(
     @CurrentUser() user: AuthenticatedUser,

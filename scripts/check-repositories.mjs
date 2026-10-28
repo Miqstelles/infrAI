@@ -11,6 +11,7 @@ const infrastructure = new Set([
 // Decimal arithmetic only; these files never instantiate or query a client.
 const decimalOnly = new Set([
   "apps/api/src/agent/cost-calculator.ts",
+  "apps/api/src/terraform/infracost.service.ts",
   "apps/api/test/agent.test.mjs",
 ]);
 const violations = [];

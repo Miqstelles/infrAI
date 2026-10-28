@@ -271,8 +271,14 @@ export class CodebaseService {
         artifact.lockedUntil <= new Date(),
       stage: artifact.stage,
       costEstimate: (() => {
-        const estimate = costEstimateSchema.safeParse((artifact.terraformValidation as { costEstimate?: unknown } | null)?.costEstimate);
-        return estimate.success && estimate.data.terraformHash === digest(terraformFiles(files)) ? estimate.data : null;
+        const estimate = costEstimateSchema.safeParse(
+          (artifact.terraformValidation as { costEstimate?: unknown } | null)
+            ?.costEstimate,
+        );
+        return estimate.success &&
+          estimate.data.terraformHash === digest(terraformFiles(files))
+          ? estimate.data
+          : null;
       })(),
       repair: ["GENERATING", "FAILED"].includes(artifact.status)
         ? repairReview(
@@ -371,16 +377,42 @@ export class CodebaseService {
     );
     return this.latest(ownerId, projectId);
   }
-  async estimateCost(ownerId: string, projectId: string, id: string, contentHash: string, awsRegion?: string) {
+  async estimateCost(
+    ownerId: string,
+    projectId: string,
+    id: string,
+    contentHash: string,
+    awsRegion?: string,
+  ) {
     const artifact = await this.repository.get(ownerId, projectId, id);
-    if (!artifact || !["READY", "PUBLISHED"].includes(artifact.status) || artifact.contentHash !== contentHash)
-      throw new ConflictException("A entrega mudou. Revise os arquivos novamente.");
+    if (
+      !artifact ||
+      !["READY", "PUBLISHED"].includes(artifact.status) ||
+      artifact.contentHash !== contentHash
+    )
+      throw new ConflictException(
+        "A entrega mudou. Revise os arquivos novamente.",
+      );
     const files = scaffoldFilesSchema.parse(artifact.files);
     const report = checkedBundle(files, artifact.terraformValidation);
-    if (!report.valid) throw new ConflictException("Corrija os erros do Terraform antes de estimar custos.");
-    if (!this.costs) throw new ConflictException("Estimativa de custo indisponível.");
-    const estimate = await this.costs.estimate(terraformFiles(files), undefined, awsRegion);
-    await this.repository.updateCostEstimate(ownerId, projectId, id, contentHash, estimate);
+    if (!report.valid)
+      throw new ConflictException(
+        "Corrija os erros do Terraform antes de estimar custos.",
+      );
+    if (!this.costs)
+      throw new ConflictException("Estimativa de custo indisponível.");
+    const estimate = await this.costs.estimate(
+      terraformFiles(files),
+      undefined,
+      awsRegion,
+    );
+    await this.repository.updateCostEstimate(
+      ownerId,
+      projectId,
+      id,
+      contentHash,
+      estimate,
+    );
     return this.latest(ownerId, projectId);
   }
   async startPublication(

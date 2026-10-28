@@ -16,6 +16,7 @@
     "test:chat": "pnpm exec tsx --test apps/web/scripts/test-chat-opening.ts apps/web/scripts/test-github-popup.ts",
     "test:chat-opening": "pnpm exec tsx --test apps/web/scripts/test-chat-opening.ts",
     "test:generation-review": "pnpm --filter @infrai/api build && node --test apps/api/test/generation-review.test.mjs && tsx --tsconfig apps/web/tsconfig.json --test apps/web/scripts/test-generation-review.tsx",
+    "test:infracost": "pnpm --filter @infrai/api build && node --test apps/api/test/infracost.test.mjs && tsx --tsconfig apps/web/tsconfig.json --test apps/web/scripts/test-cost-estimate.tsx",
     "dev": "pnpm --parallel --filter @infrai/web --filter @infrai/api dev",
     "dev:web": "pnpm --filter @infrai/web dev",
     "dev:api": "pnpm --filter @infrai/api dev",

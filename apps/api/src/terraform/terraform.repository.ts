@@ -429,14 +429,41 @@ export class TerraformRepository {
       select: { id: true },
     });
   }
-  async updateCostEstimate(ownerId: string, projectId: string, id: string, contentHash: string, costEstimate: CostEstimate) {
+  async updateCostEstimate(
+    ownerId: string,
+    projectId: string,
+    id: string,
+    contentHash: string,
+    costEstimate: CostEstimate,
+  ) {
     const current = await this.get(ownerId, projectId, id);
     const result = await this.db.artifactGeneration.updateMany({
-      where: { id, status: "CONCLUIDA", validationReport: { path: ["contentHash"], equals: contentHash },
-        infrastructurePlan: { alternative: { recommendation: { demandProfile: { projectId, project: { ownerId, archivedAt: null } } } } } },
-      data: { validationReport: JSON.parse(JSON.stringify({ ...(current.validationReport as object), costEstimate })) },
+      where: {
+        id,
+        status: "CONCLUIDA",
+        validationReport: { path: ["contentHash"], equals: contentHash },
+        infrastructurePlan: {
+          alternative: {
+            recommendation: {
+              demandProfile: {
+                projectId,
+                project: { ownerId, archivedAt: null },
+              },
+            },
+          },
+        },
+      },
+      data: {
+        validationReport: JSON.parse(
+          JSON.stringify({
+            ...(current.validationReport as object),
+            costEstimate,
+          }),
+        ),
+      },
     });
-    if (result.count !== 1) throw new ConflictException("O Terraform mudou. Atualize a entrega.");
+    if (result.count !== 1)
+      throw new ConflictException("O Terraform mudou. Atualize a entrega.");
   }
   async claim(id: string, startedAt: Date) {
     const result = await this.db.repositoryDelivery.updateMany({

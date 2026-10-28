@@ -23,6 +23,7 @@ const stages: Record<string, string> = {
   GENERATING: "a IA está escrevendo os arquivos",
   REPAIRING: "a IA está corrigindo os arquivos rejeitados",
   VALIDATING: "verificando os arquivos com Terraform",
+  ESTIMATING_COST: "consultando preços da infraestrutura no Infracost",
   COMPLETED: "arquivos concluídos e verificados",
   FAILED: "geração encerrada com falha",
   INIT: "preparação do Terraform e do provider AWS",
@@ -276,6 +277,10 @@ export function humanLogMessage(
       return `Entrada da ${tool} rejeitada${position(fields)}${attemptText}: ${lookup(reasons, fields, "validationRule", "entrada fora das regras da ferramenta")}.${retry(fields)}`;
     case "terraform.stage":
       return `Terraform: ${lookup(stages, fields, "stage", "etapa de geração atualizada")}.`;
+    case "infracost.estimate_completed":
+      return `Estimativa de custo da infraestrutura concluída${duration(fields)}.`;
+    case "infracost.estimate_failed":
+      return `Estimativa de custo indisponível${duration(fields)}. Os arquivos Terraform continuam disponíveis.`;
     case "terraform.attempt_started":
       return `Terraform: tentativa ${attempt === undefined ? "de geração" : Math.floor(attempt)} iniciada.`;
     case "terraform.attempt_failed":

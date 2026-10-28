@@ -73,10 +73,19 @@ export const prepareCodebase = (
     },
     180000,
   );
-export const estimateCodebaseCost = (projectId: string, artifact: CodebaseArtifact, awsRegion: string) =>
-  apiRequest<CodebaseArtifact>(`/projects/${projectId}/codebase/${artifact.id}/cost-estimate`, {
-    method: "POST", body: JSON.stringify({ contentHash: artifact.contentHash, awsRegion }),
-  }, 90000);
+export const estimateCodebaseCost = (
+  projectId: string,
+  artifact: CodebaseArtifact,
+  awsRegion: string,
+) =>
+  apiRequest<CodebaseArtifact>(
+    `/projects/${projectId}/codebase/${artifact.id}/cost-estimate`,
+    {
+      method: "POST",
+      body: JSON.stringify({ contentHash: artifact.contentHash, awsRegion }),
+    },
+    90000,
+  );
 export const publishCodebase = (
   projectId: string,
   artifact: CodebaseArtifact,

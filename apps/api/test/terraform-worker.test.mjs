@@ -6,7 +6,7 @@ import { TerraformWorker } from "../dist/terraform/terraform.worker.js";
 import { GenerationError } from "../dist/terraform/dynamic-files.js";
 import { LlmError } from "../dist/agent/glm.provider.js";
 
-function fixture(t, generate) {
+function fixture(t, generate, costs) {
   const ownerId = randomUUID();
   const projectId = randomUUID();
   const connectionId = randomUUID();
@@ -77,6 +77,7 @@ function fixture(t, generate) {
     mockGenerator,
     { get: () => undefined },
     { enabled: true },
+    costs,
   );
   return { target, mockRepository, mockGenerator, job };
 }
@@ -168,4 +169,29 @@ test("should stop a stale worker after the user has finalized the files with err
   // Assert
   assert.equal(mockRepository.failGeneration.mock.callCount(), 1);
   assert.equal(mockRepository.finishGeneration.mock.callCount(), 0);
+});
+
+test("should persist generated Terraform even when Infracost has no prices available", async (t) => {
+  // Arrange
+  const files = [{ path: "infra/terraform/main.tf", content: "# generated" }];
+  const estimate = {
+    status: "UNAVAILABLE",
+    totalMonthlyCost: null,
+    errorCode: "ESTIMATION_FAILED",
+  };
+  const mockCosts = { estimate: t.mock.fn(async () => estimate) };
+  const { target, mockRepository } = fixture(
+    t,
+    async () => ({ files, validation: { valid: true } }),
+    mockCosts,
+  );
+  // Act
+  await target.process("job", { queueJobId: "queue-job", lastAttempt: true });
+  // Assert
+  assert.equal(mockCosts.estimate.mock.callCount(), 1);
+  assert.deepEqual(
+    mockRepository.finishGeneration.mock.calls[0].arguments[2].validation,
+    { valid: true, costEstimate: estimate },
+  );
+  assert.equal(mockRepository.failGeneration.mock.callCount(), 0);
 });

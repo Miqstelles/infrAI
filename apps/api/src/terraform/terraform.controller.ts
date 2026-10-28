@@ -157,7 +157,13 @@ export class TerraformController {
     @Body() body: unknown,
   ) {
     const input = parseInput(costEstimateInput, body);
-    return this.terraform.estimateCost(user.id, projectId, id, input.contentHash, input.awsRegion);
+    return this.terraform.estimateCost(
+      user.id,
+      projectId,
+      id,
+      input.contentHash,
+      input.awsRegion,
+    );
   }
   @Post(":id/publish") publish(
     @CurrentUser() user: AuthenticatedUser,

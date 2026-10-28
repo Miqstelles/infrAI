@@ -173,7 +173,12 @@ export class TerraformService {
       commitSha: snapshot.commitSha,
       services,
       ...validated,
-      validation: { ...validated.validation, ...(this.costs ? { costEstimate: await this.costs.estimate(validated.files) } : {}) },
+      validation: {
+        ...validated.validation,
+        ...(this.costs
+          ? { costEstimate: await this.costs.estimate(validated.files) }
+          : {}),
+      },
     });
     return this.get(ownerId, projectId, generation.id);
   }
@@ -218,7 +223,10 @@ export class TerraformService {
       generationStatus: "CONCLUIDA",
       stage: parsed.data.valid ? "COMPLETED" : "COMPLETED_WITH_ERRORS",
       ...parsed.data,
-      costEstimate: parsed.data.costEstimate?.terraformHash === digest(parsed.data.files) ? parsed.data.costEstimate : null,
+      costEstimate:
+        parsed.data.costEstimate?.terraformHash === digest(parsed.data.files)
+          ? parsed.data.costEstimate
+          : null,
       errorCode: parsed.data.valid ? null : "VALIDATION_FAILED",
       repair: null,
       baseCommitSha: generation.sourceSnapshot?.commitSha,
@@ -277,16 +285,37 @@ export class TerraformService {
     );
     return this.get(ownerId, projectId, id);
   }
-  async estimateCost(ownerId: string, projectId: string, id: string, contentHash: string, awsRegion?: string) {
+  async estimateCost(
+    ownerId: string,
+    projectId: string,
+    id: string,
+    contentHash: string,
+    awsRegion?: string,
+  ) {
     const artifact = await this.get(ownerId, projectId, id);
     if (!artifact.valid || artifact.contentHash !== contentHash)
-      throw new ConflictException("Revise um Terraform validado antes de estimar os custos.");
+      throw new ConflictException(
+        "Revise um Terraform validado antes de estimar os custos.",
+      );
     const generation = await this.repository.get(ownerId, projectId, id);
     if (!generation.artifact || generation.artifact.expiresAt <= new Date())
-      throw new ConflictException("Artefato expirado. Gere os arquivos novamente.");
-    if (!this.costs) throw new ConflictException("Estimativa de custo indisponível.");
-    const estimate = await this.costs.estimate(artifact.files, undefined, awsRegion);
-    await this.repository.updateCostEstimate(ownerId, projectId, id, contentHash, estimate);
+      throw new ConflictException(
+        "Artefato expirado. Gere os arquivos novamente.",
+      );
+    if (!this.costs)
+      throw new ConflictException("Estimativa de custo indisponível.");
+    const estimate = await this.costs.estimate(
+      artifact.files,
+      undefined,
+      awsRegion,
+    );
+    await this.repository.updateCostEstimate(
+      ownerId,
+      projectId,
+      id,
+      contentHash,
+      estimate,
+    );
     return this.get(ownerId, projectId, id);
   }
   async publish(

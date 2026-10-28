@@ -110,9 +110,9 @@ function Codebase({
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadRevision, setLoadRevision] = useState(0);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState<"prepare" | "publish" | "continue" | "cost" | null>(
-    null,
-  );
+  const [busy, setBusy] = useState<
+    "prepare" | "publish" | "continue" | "cost" | null
+  >(null);
   const [repositoryName, setRepositoryName] = useState("");
   const [isPrivate, setPrivate] = useState(true);
   const [stack, setStack] = useState<ScaffoldStack>(DEFAULT_STACK);
@@ -428,10 +428,17 @@ function Codebase({
   const published = artifact?.status === "PUBLISHED";
   async function estimateCost(awsRegion: string) {
     if (busy || !artifact) return;
-    setBusy("cost"); deliverySequence.current++; setError("");
-    try { setArtifact(await estimateCodebaseCost(projectId, artifact, awsRegion)); }
-    catch (cause) { setError(errorMessage(cause, "Não foi possível estimar os custos.")); throw cause; }
-    finally { setBusy(null); }
+    setBusy("cost");
+    deliverySequence.current++;
+    setError("");
+    try {
+      setArtifact(await estimateCodebaseCost(projectId, artifact, awsRegion));
+    } catch (cause) {
+      setError(errorMessage(cause, "Não foi possível estimar os custos."));
+      throw cause;
+    } finally {
+      setBusy(null);
+    }
   }
   async function continueWithErrors() {
     if (busy || !artifact?.repair?.canContinue) return;
@@ -798,7 +805,14 @@ function Codebase({
                 <ValidationIssues issues={artifact.diagnostics ?? []} />
               </div>
             ) : null}
-            {artifact.terraformIncluded ? <CostEstimatePanel estimate={artifact.costEstimate} valid={!artifact.acceptedWithErrors} disabled={!!busy} onEstimate={estimateCost} /> : null}
+            {artifact.terraformIncluded ? (
+              <CostEstimatePanel
+                estimate={artifact.costEstimate}
+                valid={!artifact.acceptedWithErrors}
+                disabled={!!busy}
+                onEstimate={estimateCost}
+              />
+            ) : null}
             <div className={styles.preview}>
               <nav aria-label="Arquivos da codebase">
                 <select

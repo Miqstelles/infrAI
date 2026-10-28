@@ -29,6 +29,12 @@ import { InfracostRunner, InfracostService } from "./infracost.service.js";
     InfracostRunner,
     InfracostService,
   ],
-  exports: [TerraformGenerator, TerraformValidator, AgentConfig, SourceService, InfracostService],
+  exports: [
+    TerraformGenerator,
+    TerraformValidator,
+    AgentConfig,
+    SourceService,
+    InfracostService,
+  ],
 })
 export class TerraformModule {}
