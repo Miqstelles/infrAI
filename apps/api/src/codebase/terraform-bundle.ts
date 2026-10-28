@@ -7,6 +7,7 @@ import {
 import { validArtifactFiles } from "../terraform/artifact-files.js";
 import { validDynamicFiles } from "../terraform/dynamic-files.js";
 import { acceptedErrorsSchema } from "../terraform/generation-review.js";
+import { costEstimateSchema } from "../terraform/cost-estimate.contracts.js";
 import {
   scaffoldFilesSchema,
   scaffoldHash,
@@ -45,6 +46,7 @@ export const bundleValidationSchema = z
   .object({
     version: z.literal(BUNDLE_VERSION),
     valid: z.boolean(),
+    costEstimate: costEstimateSchema.optional(),
     acceptedWithErrors: z.boolean().optional(),
     acceptedAt: z.iso.datetime().optional(),
     acceptedBy: z.uuid().optional(),

@@ -2,7 +2,8 @@ import { z } from "zod";
 import { ScaffoldGenerator } from "./scaffold-generator.js";
 import { UnrecoverableError } from "bullmq";
 import { type JobAttempt, retryableGeneration } from "../jobs/job-contracts.js";
-import { Injectable, HttpException } from "@nestjs/common";
+import { Injectable, HttpException, Optional } from "@nestjs/common";
+import { InfracostService } from "../terraform/infracost.service.js";
 import { ConfigService } from "@nestjs/config";
 import { CodebaseRepository } from "./codebase.repository.js";
 import {
@@ -35,6 +36,7 @@ export class CodebaseWorker {
     private readonly validator: TerraformValidator,
     private readonly config: ConfigService,
     private readonly scaffold: ScaffoldGenerator,
+    @Optional() private readonly costs?: InfracostService,
   ) {}
   async process(id: string, attempt: JobAttempt) {
     const job = await this.repository.claimGeneration(id, attempt.queueJobId);
@@ -133,8 +135,11 @@ export class CodebaseWorker {
         input.alternativeId,
       );
       const combined = mergeBundle(files, generated.files);
+      if (this.costs) await progress("ESTIMATING_COST");
+      const costEstimate = await this.costs?.estimate(generated.files, signal);
       const validation = {
         ...generated.validation,
+        ...(costEstimate ? { costEstimate } : {}),
         version: BUNDLE_VERSION,
         valid: true,
         recommendationId: input.recommendationId,

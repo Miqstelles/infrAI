@@ -1,4 +1,5 @@
 import { apiRequest } from "../agent/api-client";
+import type { CostEstimate } from "../../lib/cost-estimate";
 import type {
   RepairReview,
   ValidationIssue,
@@ -28,6 +29,7 @@ export type CodebaseArtifact = {
   canRetry: boolean;
   stage: string | null;
   terraformIncluded: boolean;
+  costEstimate?: CostEstimate | null;
   acceptedWithErrors?: boolean;
   diagnostics?: ValidationIssue[];
   repair?: RepairReview | null;
@@ -71,6 +73,10 @@ export const prepareCodebase = (
     },
     180000,
   );
+export const estimateCodebaseCost = (projectId: string, artifact: CodebaseArtifact, awsRegion: string) =>
+  apiRequest<CodebaseArtifact>(`/projects/${projectId}/codebase/${artifact.id}/cost-estimate`, {
+    method: "POST", body: JSON.stringify({ contentHash: artifact.contentHash, awsRegion }),
+  }, 90000);
 export const publishCodebase = (
   projectId: string,
   artifact: CodebaseArtifact,

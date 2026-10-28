@@ -1,6 +1,7 @@
 import { UnrecoverableError } from "bullmq";
 import { type JobAttempt, retryableGeneration } from "../jobs/job-contracts.js";
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
+import { InfracostService } from "./infracost.service.js";
 import { ConfigService } from "@nestjs/config";
 import { z } from "zod";
 import { TerraformRepository } from "./terraform.repository.js";
@@ -39,6 +40,7 @@ export class TerraformWorker {
     private readonly generator: TerraformGenerator,
     private readonly config: ConfigService,
     private readonly agentConfig: AgentConfig,
+    @Optional() private readonly costs?: InfracostService,
   ) {}
   async process(id: string, attempt: JobAttempt) {
     const job = await this.repository.claimGeneration(id, attempt.queueJobId);
@@ -112,9 +114,12 @@ export class TerraformWorker {
         );
         if (latest?.id !== job.sourceSnapshotId)
           throw new GenerationError("SOURCE_CHANGED");
+        if (this.costs) await this.repository.generationStage(job.id, job.leaseId!, "ESTIMATING_COST");
+        const costEstimate = await this.costs?.estimate(generated.files, signal);
         await this.repository.finishGeneration(job.id, job.leaseId!, {
           ...input,
           ...generated,
+          validation: { ...generated.validation, ...(costEstimate ? { costEstimate } : {}) },
         });
         logEvent("info", "job.completed", {
           projectId: input.projectId,

@@ -4,6 +4,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { z } from "zod";
 import { GitHubRepository } from "../github/github.repository.js";
@@ -24,10 +25,13 @@ import {
   repairReview,
 } from "./generation-review.js";
 import { generationInputSchema } from "./terraform.worker.js";
+import { InfracostService } from "./infracost.service.js";
+import { costEstimateSchema } from "./cost-estimate.contracts.js";
 
 const reportSchema = z
   .object({
     valid: z.boolean(),
+    costEstimate: costEstimateSchema.optional(),
     acceptedWithErrors: z.boolean().optional(),
     acceptedAt: z.iso.datetime().optional(),
     acceptedBy: z.uuid().optional(),
@@ -61,6 +65,7 @@ export class TerraformService {
     private readonly publisher: GitHubPublisher,
     private readonly agentConfig: AgentConfig,
     private readonly jobs: JobsService,
+    @Optional() private readonly costs?: InfracostService,
   ) {}
   async prepare(ownerId: string, projectId: string, recommendationId: string) {
     const connection = await this.github.connectedProject(ownerId, projectId);
@@ -168,6 +173,7 @@ export class TerraformService {
       commitSha: snapshot.commitSha,
       services,
       ...validated,
+      validation: { ...validated.validation, ...(this.costs ? { costEstimate: await this.costs.estimate(validated.files) } : {}) },
     });
     return this.get(ownerId, projectId, generation.id);
   }
@@ -212,6 +218,7 @@ export class TerraformService {
       generationStatus: "CONCLUIDA",
       stage: parsed.data.valid ? "COMPLETED" : "COMPLETED_WITH_ERRORS",
       ...parsed.data,
+      costEstimate: parsed.data.costEstimate?.terraformHash === digest(parsed.data.files) ? parsed.data.costEstimate : null,
       errorCode: parsed.data.valid ? null : "VALIDATION_FAILED",
       repair: null,
       baseCommitSha: generation.sourceSnapshot?.commitSha,
@@ -268,6 +275,18 @@ export class TerraformService {
       },
       { ownerId, projectId, contentHash },
     );
+    return this.get(ownerId, projectId, id);
+  }
+  async estimateCost(ownerId: string, projectId: string, id: string, contentHash: string, awsRegion?: string) {
+    const artifact = await this.get(ownerId, projectId, id);
+    if (!artifact.valid || artifact.contentHash !== contentHash)
+      throw new ConflictException("Revise um Terraform validado antes de estimar os custos.");
+    const generation = await this.repository.get(ownerId, projectId, id);
+    if (!generation.artifact || generation.artifact.expiresAt <= new Date())
+      throw new ConflictException("Artefato expirado. Gere os arquivos novamente.");
+    if (!this.costs) throw new ConflictException("Estimativa de custo indisponível.");
+    const estimate = await this.costs.estimate(artifact.files, undefined, awsRegion);
+    await this.repository.updateCostEstimate(ownerId, projectId, id, contentHash, estimate);
     return this.get(ownerId, projectId, id);
   }
   async publish(

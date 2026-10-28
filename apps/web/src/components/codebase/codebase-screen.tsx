@@ -27,6 +27,7 @@ import {
   latestCodebase,
   prepareCodebase,
   publishCodebase,
+  estimateCodebaseCost,
   continueCodebaseWithErrors,
   type CodebaseArtifact,
   type ScaffoldStack,
@@ -39,6 +40,7 @@ import { FlowHeader } from "../flow/flow-header";
 import { createZip, downloadBlob } from "../../lib/zip";
 import styles from "./codebase.module.css";
 import { RepairChoice, ValidationIssues } from "../approval/repair-choice";
+import { CostEstimatePanel } from "../approval/cost-estimate-panel";
 import {
   CODEBASE_STACK_CHOICES as CHOICES,
   DEFAULT_CODEBASE_STACK as DEFAULT_STACK,
@@ -108,7 +110,7 @@ function Codebase({
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadRevision, setLoadRevision] = useState(0);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState<"prepare" | "publish" | "continue" | null>(
+  const [busy, setBusy] = useState<"prepare" | "publish" | "continue" | "cost" | null>(
     null,
   );
   const [repositoryName, setRepositoryName] = useState("");
@@ -424,6 +426,13 @@ function Codebase({
     artifact?.files.find((file) => file.path === activePath) ??
     artifact?.files[0];
   const published = artifact?.status === "PUBLISHED";
+  async function estimateCost(awsRegion: string) {
+    if (busy || !artifact) return;
+    setBusy("cost"); deliverySequence.current++; setError("");
+    try { setArtifact(await estimateCodebaseCost(projectId, artifact, awsRegion)); }
+    catch (cause) { setError(errorMessage(cause, "Não foi possível estimar os custos.")); throw cause; }
+    finally { setBusy(null); }
+  }
   async function continueWithErrors() {
     if (busy || !artifact?.repair?.canContinue) return;
     setBusy("continue");
@@ -789,6 +798,7 @@ function Codebase({
                 <ValidationIssues issues={artifact.diagnostics ?? []} />
               </div>
             ) : null}
+            {artifact.terraformIncluded ? <CostEstimatePanel estimate={artifact.costEstimate} valid={!artifact.acceptedWithErrors} disabled={!!busy} onEstimate={estimateCost} /> : null}
             <div className={styles.preview}>
               <nav aria-label="Arquivos da codebase">
                 <select

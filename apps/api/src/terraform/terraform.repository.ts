@@ -10,6 +10,7 @@ import { digest, TEMPLATE_VERSION, type ArtifactFile } from "./aws-template.js";
 import { randomUUID } from "node:crypto";
 import { DYNAMIC_VERSION } from "./dynamic-files.js";
 import { repairReview, type RepairCheckpoint } from "./generation-review.js";
+import type { CostEstimate } from "./cost-estimate.contracts.js";
 
 @Injectable()
 export class TerraformRepository {
@@ -427,6 +428,15 @@ export class TerraformRepository {
       orderBy: { createdAt: "desc" },
       select: { id: true },
     });
+  }
+  async updateCostEstimate(ownerId: string, projectId: string, id: string, contentHash: string, costEstimate: CostEstimate) {
+    const current = await this.get(ownerId, projectId, id);
+    const result = await this.db.artifactGeneration.updateMany({
+      where: { id, status: "CONCLUIDA", validationReport: { path: ["contentHash"], equals: contentHash },
+        infrastructurePlan: { alternative: { recommendation: { demandProfile: { projectId, project: { ownerId, archivedAt: null } } } } } },
+      data: { validationReport: JSON.parse(JSON.stringify({ ...(current.validationReport as object), costEstimate })) },
+    });
+    if (result.count !== 1) throw new ConflictException("O Terraform mudou. Atualize a entrega.");
   }
   async claim(id: string, startedAt: Date) {
     const result = await this.db.repositoryDelivery.updateMany({

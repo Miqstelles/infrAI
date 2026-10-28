@@ -19,6 +19,7 @@ import { parseInput } from "../agent/agent.contracts.js";
 import { SourceService } from "../source/source.service.js";
 import { SourceRepository } from "../source/source.repository.js";
 import { TerraformService } from "./terraform.service.js";
+import { costEstimateInput } from "./cost-estimate.contracts.js";
 
 @Controller("projects/:projectId/terraform")
 @UseGuards(SupabaseJwtGuard)
@@ -148,6 +149,15 @@ export class TerraformController {
       id,
       input.contentHash,
     );
+  }
+  @Post(":id/cost-estimate") estimateCost(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    const input = parseInput(costEstimateInput, body);
+    return this.terraform.estimateCost(user.id, projectId, id, input.contentHash, input.awsRegion);
   }
   @Post(":id/publish") publish(
     @CurrentUser() user: AuthenticatedUser,

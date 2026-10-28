@@ -7,6 +7,19 @@ RUN printf 'terraform {\n  required_providers {\n    aws = { source = "hashicorp
   && cp -R .terraform/providers/registry.terraform.io /opt/terraform-mirror/ \
   && cp .terraform.lock.hcl /opt/terraform-mirror/.terraform.lock.hcl
 
+FROM alpine:3.23 AS infracost
+ARG TARGETARCH
+ARG INFRACOST_VERSION=2.18.2
+RUN apk add --no-cache ca-certificates curl tar \
+  && arch="${TARGETARCH:-$(uname -m)}" \
+  && case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; amd64|arm64) ;; *) exit 1 ;; esac \
+  && url="https://github.com/infracost/cli/releases/download/v${INFRACOST_VERSION}/infracost-linux-${arch}.tar.gz" \
+  && curl -fsSL "$url" -o /tmp/infracost.tar.gz \
+  && curl -fsSL "${url}.sha256" -o /tmp/infracost.sha256 \
+  && printf '%s  %s\n' "$(cut -d ' ' -f1 /tmp/infracost.sha256)" /tmp/infracost.tar.gz | sha256sum -c - \
+  && mkdir -p /out \
+  && tar -xzf /tmp/infracost.tar.gz -C /out
+
 FROM node:22.23-alpine AS build
 
 ENV CI=true
@@ -29,7 +42,11 @@ FROM node:22.23-alpine AS runtime
 ENV NODE_ENV=production
 ENV API_PORT=3001
 ENV TERRAFORM_PROVIDER_MIRROR=/opt/terraform-mirror
+ENV INFRACOST_CACHE_DIR=/app/infracost-plugins
 WORKDIR /app
+RUN apk add --no-cache ca-certificates git \
+  && mkdir -p /app/infracost-plugins \
+  && chown node:node /app/infracost-plugins
 
 LABEL org.opencontainers.image.title="infrAI API"
 LABEL org.opencontainers.image.description="NestJS API for infrAI"
@@ -38,6 +55,7 @@ COPY --chown=node:node --from=build /opt/infrai-api/node_modules ./node_modules
 COPY --chown=node:node --from=build /workspace/apps/api/dist ./dist
 COPY --chown=node:node --from=build /workspace/apps/api/package.json ./package.json
 COPY --from=terraform /bin/terraform /usr/local/bin/terraform
+COPY --from=infracost /out/infracost /usr/local/bin/infracost
 COPY --from=terraform-provider /opt/terraform-mirror /opt/terraform-mirror
 
 EXPOSE 3001

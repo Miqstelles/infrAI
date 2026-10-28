@@ -29,6 +29,7 @@ import modal from "../ui/modal.module.css";
 import styles from "./approval.module.css";
 import type { TerraformDelivery } from "./use-terraform-delivery";
 import { RepairChoice, ValidationIssues } from "./repair-choice";
+import { CostEstimatePanel } from "./cost-estimate-panel";
 
 type CheckState = "done" | "running" | "pending" | "error" | "warn";
 
@@ -345,6 +346,7 @@ export function ApprovalDialog({
             </div>
           ) : null}
 
+          {origin === "code" && available ? <CostEstimatePanel estimate={artifact?.costEstimate} valid={valid} disabled={!!delivery.busy} onEstimate={delivery.estimateCost} /> : null}
           {delivery.error && origin === "code" ? (
             <p className="notice notice-error" role="alert">
               {delivery.error}

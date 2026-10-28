@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { CostEstimate } from "../../lib/cost-estimate";
 import {
   ApiError,
   apiRequest,
@@ -21,6 +22,7 @@ export type TerraformArtifact = {
   status: string;
   pullRequestUrl: string | null;
   valid: boolean;
+  costEstimate?: CostEstimate | null;
   acceptedWithErrors?: boolean;
   diagnostics?: ValidationIssue[];
   repair?: RepairReview | null;
@@ -63,7 +65,7 @@ export function useTerraformDelivery(projectId: string, enabled: boolean) {
     undefined,
   );
   const [stale, setStale] = useState<ReadonlySet<string>>(new Set());
-  const [busy, setBusy] = useState<"" | "prepare" | "publish" | "continue">("");
+  const [busy, setBusy] = useState<"" | "prepare" | "publish" | "continue" | "cost">("");
   const [error, setError] = useState("");
   const inFlight = useRef(false);
   // Any write invalidates a slower initial read.
@@ -230,6 +232,19 @@ export function useTerraformDelivery(projectId: string, enabled: boolean) {
     }
   }, [artifact, base]);
 
+  const estimateCost = useCallback(async (awsRegion: string) => {
+    if (inFlight.current || !artifact?.valid) return;
+    inFlight.current = true; sequence.current++; setBusy("cost"); setError("");
+    try {
+      setRaw(await apiRequest<TerraformArtifact>(`${base}/${artifact.id}/cost-estimate`, {
+        method: "POST", body: JSON.stringify({ contentHash: artifact.contentHash, awsRegion }),
+      }, 90000));
+    } catch (cause) {
+      setError(errorMessage(cause, "Não foi possível estimar os custos."));
+      throw cause;
+    } finally { inFlight.current = false; setBusy(""); }
+  }, [artifact, base]);
+
   return {
     artifact,
     busy,
@@ -242,6 +257,7 @@ export function useTerraformDelivery(projectId: string, enabled: boolean) {
     prepare,
     publish,
     continueWithErrors,
+    estimateCost,
   };
 }
 

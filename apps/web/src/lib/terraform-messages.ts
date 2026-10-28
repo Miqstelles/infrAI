@@ -6,6 +6,7 @@ const STAGES: Record<string, string> = {
   GENERATING: "A IA está escrevendo os arquivos",
   REPAIRING: "A IA está corrigindo erros de validação",
   VALIDATING: "Rodando terraform fmt e validate",
+  ESTIMATING_COST: "Consultando a estimativa de custos",
 };
 
 export function generationStage(stage?: string | null): string {

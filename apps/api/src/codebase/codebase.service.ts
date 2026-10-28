@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { CodebaseRepository } from "./codebase.repository.js";
@@ -38,6 +39,10 @@ import {
 } from "../terraform/generation-review.js";
 import { CodebaseStackResolver } from "./codebase-stack-resolver.js";
 import { isDeepStrictEqual } from "node:util";
+import { InfracostService } from "../terraform/infracost.service.js";
+import { costEstimateSchema } from "../terraform/cost-estimate.contracts.js";
+import { digest } from "../terraform/aws-template.js";
+import { terraformFiles } from "./terraform-bundle.js";
 
 @Injectable()
 export class CodebaseService {
@@ -52,6 +57,7 @@ export class CodebaseService {
     private readonly environment: ConfigService,
     private readonly stackResolver: CodebaseStackResolver,
     private readonly jobs: JobsService,
+    @Optional() private readonly costs?: InfracostService,
   ) {}
   async prepare(
     ownerId: string,
@@ -264,6 +270,10 @@ export class CodebaseService {
         !artifact.lockedUntil ||
         artifact.lockedUntil <= new Date(),
       stage: artifact.stage,
+      costEstimate: (() => {
+        const estimate = costEstimateSchema.safeParse((artifact.terraformValidation as { costEstimate?: unknown } | null)?.costEstimate);
+        return estimate.success && estimate.data.terraformHash === digest(terraformFiles(files)) ? estimate.data : null;
+      })(),
       repair: ["GENERATING", "FAILED"].includes(artifact.status)
         ? repairReview(
             artifact.terraformValidation,
@@ -359,6 +369,18 @@ export class CodebaseService {
       validation,
       { ownerId, projectId, contentHash },
     );
+    return this.latest(ownerId, projectId);
+  }
+  async estimateCost(ownerId: string, projectId: string, id: string, contentHash: string, awsRegion?: string) {
+    const artifact = await this.repository.get(ownerId, projectId, id);
+    if (!artifact || !["READY", "PUBLISHED"].includes(artifact.status) || artifact.contentHash !== contentHash)
+      throw new ConflictException("A entrega mudou. Revise os arquivos novamente.");
+    const files = scaffoldFilesSchema.parse(artifact.files);
+    const report = checkedBundle(files, artifact.terraformValidation);
+    if (!report.valid) throw new ConflictException("Corrija os erros do Terraform antes de estimar custos.");
+    if (!this.costs) throw new ConflictException("Estimativa de custo indisponível.");
+    const estimate = await this.costs.estimate(terraformFiles(files), undefined, awsRegion);
+    await this.repository.updateCostEstimate(ownerId, projectId, id, contentHash, estimate);
     return this.latest(ownerId, projectId);
   }
   async startPublication(

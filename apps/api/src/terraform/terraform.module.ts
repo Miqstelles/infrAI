@@ -12,6 +12,7 @@ import { DynamicValidator } from "./dynamic-validator.js";
 import { AgentConfig } from "../agent/agent.config.js";
 import { GlmProvider } from "../agent/glm.provider.js";
 import { SemanticArchitectureAnalyzer } from "../repository-analysis/semantic-analysis/llm-analyzer.js";
+import { InfracostRunner, InfracostService } from "./infracost.service.js";
 
 @Module({
   imports: [AuthModule, RepositoriesModule, GitHubModule],
@@ -25,7 +26,9 @@ import { SemanticArchitectureAnalyzer } from "../repository-analysis/semantic-an
     AgentConfig,
     GlmProvider,
     SemanticArchitectureAnalyzer,
+    InfracostRunner,
+    InfracostService,
   ],
-  exports: [TerraformGenerator, TerraformValidator, AgentConfig, SourceService],
+  exports: [TerraformGenerator, TerraformValidator, AgentConfig, SourceService, InfracostService],
 })
 export class TerraformModule {}

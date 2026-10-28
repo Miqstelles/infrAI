@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from "node:util";
 import { PrismaService } from "../database/prisma.service.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { scaffoldHash, type ScaffoldFile } from "./codebase.contracts.js";
+import type { CostEstimate } from "../terraform/cost-estimate.contracts.js";
 import {
   repairReview,
   type RepairCheckpoint,
@@ -328,6 +329,15 @@ export class CodebaseRepository {
       if (updated.count !== 1)
         throw new ConflictException("GENERATION_LEASE_LOST");
     });
+  }
+  async updateCostEstimate(ownerId: string, projectId: string, id: string, contentHash: string, costEstimate: CostEstimate) {
+    const current = await this.get(ownerId, projectId, id);
+    if (!current) throw new NotFoundException("Codebase não encontrada.");
+    const result = await this.db.codebaseArtifact.updateMany({
+      where: { id, projectId, contentHash, status: { in: ["READY", "PUBLISHED"] }, project: { ownerId, archivedAt: null } },
+      data: { terraformValidation: JSON.parse(JSON.stringify({ ...(current.terraformValidation as object), costEstimate })) },
+    });
+    if (result.count !== 1) throw new ConflictException("A entrega mudou. Atualize os arquivos.");
   }
   failGeneration(
     id: string,
