@@ -44,3 +44,31 @@ export function formatMonthlyCost(value: string | null): string {
     maximumFractionDigits: Number(value) > 0 && Number(value) < 0.01 ? 6 : 2,
   }).format(Number(value));
 }
+
+/** One recovery attempt per reviewed artifact; failures remain manually retryable. */
+export class AutomaticCostEstimates {
+  private readonly attempted = new Set<string>();
+  claim(
+    artifact:
+      | {
+          id: string;
+          contentHash: string;
+          valid: boolean;
+          costEstimate?: CostEstimate | null;
+        }
+      | null
+      | undefined,
+  ): boolean {
+    if (
+      !artifact?.valid ||
+      !/^[a-f0-9]{64}$/.test(artifact.contentHash) ||
+      (artifact.costEstimate &&
+        artifact.costEstimate.status !== "NOT_CONFIGURED")
+    )
+      return false;
+    const key = `${artifact.id}:${artifact.contentHash}`;
+    if (this.attempted.has(key)) return false;
+    this.attempted.add(key);
+    return true;
+  }
+}

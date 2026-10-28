@@ -346,11 +346,12 @@ export function ApprovalDialog({
             </div>
           ) : null}
 
-          {origin === "code" && available ? (
+          {origin === "code" && available && !inline ? (
             <CostEstimatePanel
               estimate={artifact?.costEstimate}
               valid={valid}
               disabled={!!delivery.busy}
+              estimating={delivery.busy === "cost"}
               onEstimate={delivery.estimateCost}
             />
           ) : null}

@@ -3,7 +3,11 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { registerHooks } from "node:module";
 import React from "react";
-import { formatMonthlyCost, type CostEstimate } from "../src/lib/cost-estimate";
+import {
+  AutomaticCostEstimates,
+  formatMonthlyCost,
+  type CostEstimate,
+} from "../src/lib/cost-estimate";
 
 registerHooks({
   load(url, context, nextLoad) {
@@ -16,8 +20,10 @@ registerHooks({
     return nextLoad(url, context);
   },
 });
-const { CostEstimatePanel } =
+const { CostEstimatePanel, CostEstimateSummary } =
   await import("../src/components/approval/cost-estimate-panel");
+const { TerraformView } =
+  await import("../src/components/approval/terraform-view");
 const estimate: CostEstimate = {
   source: "INFRACOST",
   cliVersion: "2.18.2",
@@ -112,4 +118,95 @@ test("should preserve sub-cent precision and show unknown separately from explic
   assert.equal(formatMonthlyCost(null), "Não estimado");
   assert.match(formatMonthlyCost("0.000001"), /0,000001/);
   assert.match(formatMonthlyCost("0"), /0,00/);
+});
+
+test("should show costs as soon as generated Terraform files are available", () => {
+  // Arrange / Act
+  const target = renderToStaticMarkup(
+    <TerraformView
+      files={[
+        { path: "infra/terraform/main.tf", content: "# generated Terraform" },
+      ]}
+      previewLines={[]}
+      costEstimate={estimate}
+    />,
+  );
+  // Assert
+  assert.match(target, /Subtotal mensal estimado/);
+  assert.match(target, /10,00/);
+  assert.match(target, /generated Terraform/);
+});
+
+test("should keep the estimated monthly amount visible outside the delivery dialog", () => {
+  // Arrange / Act
+  const target = renderToStaticMarkup(
+    <CostEstimateSummary estimate={estimate} onDetails={() => {}} />,
+  );
+  // Assert
+  assert.match(target, /Subtotal mensal estimado/);
+  assert.match(target, /10,00/);
+  assert.match(target, /Ver custos/);
+});
+
+test("should show pricing progress instead of the old configuration error while recovering", () => {
+  // Arrange
+  const previous: CostEstimate = {
+    ...estimate,
+    status: "NOT_CONFIGURED",
+    totalMonthlyCost: null,
+  };
+  // Act
+  const target = renderToStaticMarkup(
+    <CostEstimatePanel
+      estimate={previous}
+      valid
+      estimating
+      onEstimate={async () => {}}
+    />,
+  );
+  const summary = renderToStaticMarkup(
+    <CostEstimateSummary estimate={previous} estimating onDetails={() => {}} />,
+  );
+  // Assert
+  assert.match(target, /Consultando a estimativa/);
+  assert.match(target, /disabled=""/);
+  assert.doesNotMatch(target, /estimativa está indisponível/);
+  assert.match(summary, /Consultando custos/);
+});
+
+test("should automatically price a completed artifact only once when old configuration prevented pricing", () => {
+  // Arrange
+  const target = new AutomaticCostEstimates();
+  const artifact = {
+    id: "artifact",
+    contentHash: "a".repeat(64),
+    valid: true,
+    costEstimate: { ...estimate, status: "NOT_CONFIGURED" as const },
+  };
+  // Act / Assert
+  assert.equal(target.claim(artifact), true);
+  assert.equal(target.claim({ ...artifact }), false);
+  assert.equal(
+    target.claim({ ...artifact, contentHash: "b".repeat(64) }),
+    true,
+  );
+});
+
+test("should never loop on pricing failures, override a known estimate or price unvalidated files", () => {
+  // Arrange
+  const target = new AutomaticCostEstimates();
+  const artifact = { id: "artifact", contentHash: "a".repeat(64), valid: true };
+  // Act / Assert
+  assert.equal(target.claim({ ...artifact, valid: false }), false);
+  assert.equal(target.claim({ ...artifact, contentHash: "" }), false);
+  assert.equal(
+    target.claim({
+      ...artifact,
+      costEstimate: { ...estimate, status: "UNAVAILABLE" },
+    }),
+    false,
+  );
+  assert.equal(target.claim({ ...artifact, costEstimate: estimate }), false);
+  assert.equal(target.claim(artifact), true);
+  assert.equal(target.claim(artifact), false);
 });

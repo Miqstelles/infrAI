@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CostEstimate } from "../../lib/cost-estimate";
+import { AutomaticCostEstimates } from "../../lib/cost-estimate";
 import {
   ApiError,
   apiRequest,
@@ -72,6 +73,7 @@ export function useTerraformDelivery(projectId: string, enabled: boolean) {
   const inFlight = useRef(false);
   // Any write invalidates a slower initial read.
   const sequence = useRef(0);
+  const automaticCosts = useRef(new AutomaticCostEstimates());
   const rawGenerating = isGenerating(raw);
 
   useEffect(() => {
@@ -235,7 +237,7 @@ export function useTerraformDelivery(projectId: string, enabled: boolean) {
   }, [artifact, base]);
 
   const estimateCost = useCallback(
-    async (awsRegion: string) => {
+    async (awsRegion?: string) => {
       if (inFlight.current || !artifact?.valid) return;
       inFlight.current = true;
       sequence.current++;
@@ -265,6 +267,17 @@ export function useTerraformDelivery(projectId: string, enabled: boolean) {
     },
     [artifact, base],
   );
+
+  useEffect(() => {
+    if (
+      !enabled ||
+      busy ||
+      inFlight.current ||
+      !automaticCosts.current.claim(artifact)
+    )
+      return;
+    void estimateCost(artifact?.costEstimate?.awsRegion).catch(() => {});
+  }, [enabled, busy, artifact, estimateCost]);
 
   return {
     artifact,

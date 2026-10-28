@@ -7,6 +7,23 @@
   border-radius: 12px;
   min-width: 0;
 }
+.summary {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-soft);
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.summary strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
 .panel p,
 .panel h3,
 .panel ul {

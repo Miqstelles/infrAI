@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Check, Copy, FileCode } from "lucide-react";
 import { highlight } from "../../lib/terraform-preview";
 import styles from "./approval.module.css";
+import type { CostEstimate } from "../../lib/cost-estimate";
+import { CostEstimatePanel } from "./cost-estimate-panel";
 
 type File = { path: string; content: string };
 
@@ -11,10 +13,16 @@ export function TerraformView({
   files,
   previewLines,
   acceptedWithErrors = false,
+  costEstimate,
+  costEstimating = false,
+  onEstimateCost,
 }: {
   files: File[] | null;
   previewLines: string[];
   acceptedWithErrors?: boolean;
+  costEstimate?: CostEstimate | null;
+  costEstimating?: boolean;
+  onEstimateCost?: ((awsRegion: string) => Promise<void>) | undefined;
 }) {
   const [active, setActive] = useState(0);
   const [copied, setCopied] = useState(false);
@@ -39,6 +47,15 @@ export function TerraformView({
 
   return (
     <div className={styles.tabScroll}>
+      {generated ? (
+        <CostEstimatePanel
+          estimate={costEstimate}
+          valid={!acceptedWithErrors}
+          estimating={costEstimating}
+          disabled={costEstimating}
+          onEstimate={onEstimateCost}
+        />
+      ) : null}
       {acceptedWithErrors ? (
         <p className="notice" role="status">
           Terraform com erros pendentes. Você optou por continuar sem concluir a

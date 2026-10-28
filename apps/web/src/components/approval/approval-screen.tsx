@@ -70,6 +70,7 @@ import { ArchitectureDiagram } from "./architecture-diagram";
 import { ResourcesTable } from "./resources-table";
 import { RichText } from "./rich-text";
 import { TerraformView } from "./terraform-view";
+import { CostEstimateSummary } from "./cost-estimate-panel";
 import { useTerraformDelivery } from "./use-terraform-delivery";
 import styles from "./approval.module.css";
 
@@ -651,6 +652,13 @@ function Approval({
         ) : null}
       </div>
 
+      {files ? (
+        <CostEstimateSummary
+          estimate={delivery.artifact?.costEstimate}
+          estimating={delivery.busy === "cost"}
+          onDetails={() => setTab("tf")}
+        />
+      ) : null}
       <div className={styles.tabBody} role="tabpanel">
         {!proposal ? (
           <EmptyProposal
@@ -678,6 +686,9 @@ function Approval({
         ) : (
           <TerraformView
             files={files}
+            costEstimate={delivery.artifact?.costEstimate ?? null}
+            costEstimating={delivery.busy === "cost"}
+            onEstimateCost={delivery.estimateCost}
             acceptedWithErrors={!!delivery.artifact?.acceptedWithErrors}
             previewLines={terraformPreview(project.name, proposal)}
           />

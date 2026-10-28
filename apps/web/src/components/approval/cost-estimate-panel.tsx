@@ -24,11 +24,13 @@ export function CostEstimatePanel({
   estimate,
   valid,
   disabled = false,
+  estimating = false,
   onEstimate,
 }: {
   estimate: CostEstimate | null | undefined;
   valid: boolean;
   disabled?: boolean;
+  estimating?: boolean;
   onEstimate?: ((region: string) => Promise<void>) | undefined;
 }) {
   const [region, setRegion] = useState(estimate?.awsRegion ?? "us-east-1");
@@ -74,6 +76,10 @@ export function CostEstimatePanel({
       </div>
       {!valid ? (
         <p>Disponível após corrigir e validar os arquivos Terraform.</p>
+      ) : estimating ? (
+        <p role="status">
+          Consultando a estimativa de custo dos arquivos gerados…
+        </p>
       ) : !estimate ? (
         <p>Ainda não há uma estimativa para esta entrega.</p>
       ) : !available ? (
@@ -153,15 +159,15 @@ export function CostEstimatePanel({
                 maxLength={40}
                 pattern="[a-z]{2}(-[a-z]+)+-[0-9]"
                 placeholder="us-east-1"
-                disabled={busy || disabled}
+                disabled={busy || disabled || estimating}
               />
             </label>
             <button
               className="btn btn-secondary"
               type="submit"
-              disabled={busy || disabled}
+              disabled={busy || disabled || estimating}
             >
-              {busy
+              {busy || estimating
                 ? "Consultando preços…"
                 : available
                   ? "Atualizar estimativa"
@@ -180,5 +186,42 @@ export function CostEstimatePanel({
         </p>
       ) : null}
     </section>
+  );
+}
+
+export function CostEstimateSummary({
+  estimate,
+  estimating = false,
+  onDetails,
+}: {
+  estimate: CostEstimate | null | undefined;
+  estimating?: boolean;
+  onDetails: () => void;
+}) {
+  const priced =
+    !!estimate && ["ESTIMATED", "PARTIAL"].includes(estimate.status);
+  return (
+    <div className={styles.summary} role="status" aria-live="polite">
+      <span>
+        {estimating ? (
+          "Consultando custos da infraestrutura…"
+        ) : priced ? (
+          <>
+            {estimate.status === "PARTIAL"
+              ? "Subtotal mensal estimado"
+              : "Custo mensal estimado"}
+            :{" "}
+            <strong>{formatMonthlyCost(estimate.totalMonthlyCost)}/mês</strong>
+          </>
+        ) : estimate ? (
+          "Estimativa de custo indisponível"
+        ) : (
+          "Estimativa de custo pendente"
+        )}
+      </span>
+      <button type="button" className="text-link" onClick={onDetails}>
+        Ver custos
+      </button>
+    </div>
   );
 }

@@ -76,7 +76,7 @@ export const prepareCodebase = (
 export const estimateCodebaseCost = (
   projectId: string,
   artifact: CodebaseArtifact,
-  awsRegion: string,
+  awsRegion?: string,
 ) =>
   apiRequest<CodebaseArtifact>(
     `/projects/${projectId}/codebase/${artifact.id}/cost-estimate`,

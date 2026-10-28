@@ -41,6 +41,7 @@ import { createZip, downloadBlob } from "../../lib/zip";
 import styles from "./codebase.module.css";
 import { RepairChoice, ValidationIssues } from "../approval/repair-choice";
 import { CostEstimatePanel } from "../approval/cost-estimate-panel";
+import { AutomaticCostEstimates } from "../../lib/cost-estimate";
 import {
   CODEBASE_STACK_CHOICES as CHOICES,
   DEFAULT_CODEBASE_STACK as DEFAULT_STACK,
@@ -121,6 +122,7 @@ function Codebase({
   const [editing, setEditing] = useState(false);
   const autoGenerationStarted = useRef(false);
   const deliverySequence = useRef(0);
+  const automaticCosts = useRef(new AutomaticCostEstimates());
   const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!embedded || !loaded) return;
@@ -426,7 +428,7 @@ function Codebase({
     artifact?.files.find((file) => file.path === activePath) ??
     artifact?.files[0];
   const published = artifact?.status === "PUBLISHED";
-  async function estimateCost(awsRegion: string) {
+  async function estimateCost(awsRegion?: string) {
     if (busy || !artifact) return;
     setBusy("cost");
     deliverySequence.current++;
@@ -440,6 +442,19 @@ function Codebase({
       setBusy(null);
     }
   }
+  useEffect(() => {
+    if (
+      busy ||
+      !artifact ||
+      !["READY", "PUBLISHED"].includes(artifact.status) ||
+      !automaticCosts.current.claim({
+        ...artifact,
+        valid: artifact.terraformIncluded && !artifact.acceptedWithErrors,
+      })
+    )
+      return;
+    void estimateCost(artifact.costEstimate?.awsRegion).catch(() => {});
+  }, [artifact, busy]);
   async function continueWithErrors() {
     if (busy || !artifact?.repair?.canContinue) return;
     setBusy("continue");
@@ -810,6 +825,7 @@ function Codebase({
                 estimate={artifact.costEstimate}
                 valid={!artifact.acceptedWithErrors}
                 disabled={!!busy}
+                estimating={busy === "cost"}
                 onEstimate={estimateCost}
               />
             ) : null}
