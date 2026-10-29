@@ -1,0 +1,409 @@
+import {
+  ConflictException,
+  Injectable,
+  OnModuleDestroy,
+  OnModuleInit,
+  ServiceUnavailableException,
+} from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import { DeploymentsRepository } from "./deployments.repository.js";
+import {
+  DeploymentCloud,
+  ExecutionUncertainError,
+} from "./deployment-cloud.js";
+import { awsBootstrap } from "./aws-bootstrap.js";
+import {
+  connectionInput,
+  environmentInput,
+  planInput,
+  approvalInput,
+  snapshotSchema,
+  snapshotHash,
+  sealSnapshot,
+  openSnapshot,
+  changesSchema,
+  requiresDataLossApproval,
+} from "./deployment.contracts.js";
+import { digest } from "../terraform/aws-template.js";
+import { validArtifactFiles } from "../terraform/artifact-files.js";
+import { validDynamicFiles } from "../terraform/dynamic-files.js";
+import { checkedBundle } from "../codebase/terraform-bundle.js";
+import { ProjectsRepository } from "../projects/projects.repository.js";
+import { logEvent } from "../observability/logging.js";
+import type { z } from "zod";
+
+@Injectable()
+export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
+  private timer?: ReturnType<typeof setInterval>;
+  private reconciling = false;
+  private reconciliationCursor: string | undefined;
+  constructor(
+    private readonly repository: DeploymentsRepository,
+    private readonly cloud: DeploymentCloud,
+    private readonly projects: ProjectsRepository,
+  ) {}
+  onModuleInit() {
+    if (this.cloud.available()) {
+      this.timer = setInterval(() => {
+        void this.reconcile();
+      }, 15000);
+      this.timer.unref();
+    }
+  }
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
+  async status(ownerId: string, projectId: string) {
+    const project = await this.projects.assertOwned(ownerId, projectId);
+    if (!this.cloud.available())
+      return {
+        enabled: false,
+        project,
+        connections: [],
+        environments: [],
+        artifacts: [],
+      };
+    const [state, artifacts] = await Promise.all([
+      this.repository.list(ownerId, projectId),
+      this.artifactOptions(ownerId, projectId),
+    ]);
+    return { enabled: true, ...state, artifacts };
+  }
+  private async artifactOptions(ownerId: string, projectId: string) {
+    const candidates = await this.repository.artifacts(ownerId, projectId);
+    const result: Array<{
+      id: string;
+      sourceKind: "terraform" | "codebase";
+      createdAt: Date;
+    }> = [];
+    for (const candidate of candidates.terraform) {
+      const report = candidate.validationReport as {
+        valid?: boolean;
+        files?: Array<{ path: string; content: string }>;
+        contentHash?: string;
+      } | null;
+      if (
+        report?.valid &&
+        report.files &&
+        digest(report.files) === report.contentHash &&
+        (validArtifactFiles(report.files, true, true) ||
+          validDynamicFiles(report.files))
+      )
+        result.push({
+          id: candidate.id,
+          sourceKind: "terraform",
+          createdAt: candidate.createdAt,
+        });
+    }
+    const codebase = candidates.codebase;
+    if (codebase) {
+      try {
+        const report = checkedBundle(
+          codebase.files as Array<{ path: string; content: string }>,
+          codebase.terraformValidation,
+        );
+        if (report.valid)
+          result.push({
+            id: codebase.id,
+            sourceKind: "codebase",
+            createdAt: codebase.createdAt,
+          });
+      } catch {
+        /* Unvalidated bundles are not executable. */
+      }
+    }
+    return result;
+  }
+  async connect(
+    ownerId: string,
+    projectId: string,
+    input: z.infer<typeof connectionInput>,
+  ) {
+    const settings = this.cloud.settings();
+    const id = randomUUID();
+    const connection = await this.repository.createConnection(
+      ownerId,
+      projectId,
+      {
+        id,
+        accountId: input.accountId,
+        region: input.region,
+        executionPolicyArn: input.executionPolicyArn,
+        externalId: randomUUID(),
+        roleArn: `arn:aws:iam::${input.accountId}:role/infrai-${id}`,
+        bucket: `infrai-state-${input.accountId}-${id}`,
+      },
+    );
+    return {
+      connection,
+      template: awsBootstrap({
+        ...connection,
+        principalArn: settings.principalArn,
+        executionPolicyArn: input.executionPolicyArn,
+      }),
+    };
+  }
+  async template(ownerId: string, projectId: string, id: string) {
+    const connection = await this.repository.connection(ownerId, projectId, id);
+    return awsBootstrap({
+      ...connection,
+      principalArn: this.cloud.settings().principalArn,
+    });
+  }
+  async verify(ownerId: string, projectId: string, id: string) {
+    const connection = await this.repository.connection(ownerId, projectId, id);
+    try {
+      await this.cloud.verify(connection);
+    } catch (error) {
+      if (error instanceof ConflictException) throw error;
+      throw new ConflictException(
+        "Não foi possível verificar o acesso AWS. Confira a stack, a região, a policy de execução e a relação de confiança.",
+      );
+    }
+    await this.repository.verifyConnection(id);
+    return { verified: true };
+  }
+  createEnvironment(
+    ownerId: string,
+    projectId: string,
+    input: z.infer<typeof environmentInput>,
+  ) {
+    this.cloud.settings();
+    return this.repository.createEnvironment(ownerId, projectId, {
+      ...input,
+      id: randomUUID(),
+    });
+  }
+  async plan(
+    ownerId: string,
+    projectId: string,
+    environmentId: string,
+    input: z.infer<typeof planInput>,
+  ) {
+    const { key } = this.cloud.settings();
+    const env = await this.repository.environment(
+      ownerId,
+      projectId,
+      environmentId,
+    );
+    if (!env.connection.verifiedAt)
+      throw new ConflictException(
+        "Verifique a conexão AWS antes de continuar.",
+      );
+    let snapshot;
+    if (input.operation === "DESTROY") {
+      if (!env.lastSnapshot)
+        throw new ConflictException(
+          "Este ambiente ainda não tem uma implantação para destruir.",
+        );
+      snapshot = openSnapshot(env.lastSnapshot, key, environmentId);
+    } else {
+      if (!input.artifactId || !input.sourceKind)
+        throw new ConflictException("Selecione um pacote Terraform validado.");
+      const options = await this.artifactOptions(ownerId, projectId);
+      if (
+        !options.some(
+          (item) =>
+            item.id === input.artifactId &&
+            item.sourceKind === input.sourceKind,
+        )
+      )
+        throw new ConflictException(
+          "O pacote não está validado para execução. Corrija e valide o Terraform antes de implantar.",
+        );
+      const candidates = await this.repository.artifacts(ownerId, projectId);
+      let files: Array<{ path: string; content: string }>;
+      if (input.sourceKind === "terraform") {
+        const report = candidates.terraform.find(
+          (item) => item.id === input.artifactId,
+        )?.validationReport as
+          | {
+              valid?: boolean;
+              files?: Array<{ path: string; content: string }>;
+              contentHash?: string;
+            }
+          | undefined;
+        if (
+          !report?.valid ||
+          !report.files ||
+          digest(report.files) !== report.contentHash ||
+          !(
+            validArtifactFiles(report.files, true, true) ||
+            validDynamicFiles(report.files)
+          )
+        )
+          throw new ConflictException(
+            "O pacote mudou. Atualize a lista e gere um novo plano.",
+          );
+        files = report.files;
+      } else {
+        const candidate = candidates.codebase;
+        if (!candidate || candidate.id !== input.artifactId)
+          throw new ConflictException(
+            "A codebase mudou. Atualize a lista de pacotes.",
+          );
+        files = candidate.files as Array<{ path: string; content: string }>;
+        if (!checkedBundle(files, candidate.terraformValidation).valid)
+          throw new ConflictException("Valide a codebase antes de implantar.");
+      }
+      const tfFiles = (files as Array<{ path: string; content: string }>)
+        .filter(
+          (file) =>
+            file.path.endsWith(".tf") ||
+            file.path === "infra/terraform/.terraform.lock.hcl",
+        )
+        .filter((file) => file.path.startsWith("infra/terraform/"));
+      snapshot = snapshotSchema.parse({
+        files: tfFiles,
+        variables: { ...input.variables, aws_region: env.connection.region },
+        artifactId: input.artifactId,
+        sourceKind: input.sourceKind,
+      });
+    }
+    const run = await this.repository.createRun(
+      ownerId,
+      projectId,
+      environmentId,
+      {
+        id: randomUUID(),
+        operation: input.operation,
+        contentHash: snapshotHash(snapshot),
+        snapshot: sealSnapshot(snapshot, key, environmentId),
+      },
+    );
+    let dispatched = false;
+    try {
+      const taskArn = await this.cloud.launch(env.connection, run, snapshot);
+      dispatched = true;
+      await this.repository.attachTask(run.id, "plan", taskArn);
+    } catch (error) {
+      if (dispatched || error instanceof ExecutionUncertainError)
+        await this.repository.markRecovery(run.id, "plan");
+      else await this.repository.failDispatch(run.id, "plan");
+      // Keep the durable run and the environment lock. Never replay RunTask here.
+    }
+    return { id: run.id };
+  }
+  async approve(
+    ownerId: string,
+    projectId: string,
+    id: string,
+    input: z.infer<typeof approvalInput>,
+  ) {
+    const { key } = this.cloud.settings();
+    const run = await this.repository.run(ownerId, projectId, id);
+    if (
+      run.status !== "AWAITING_APPROVAL" ||
+      run.planHash !== input.planHash ||
+      !run.planExpiresAt ||
+      run.planExpiresAt.getTime() <= Date.now()
+    )
+      throw new ConflictException(
+        "O plano não está disponível para aprovação. Atualize o histórico e gere outro plano se necessário.",
+      );
+    const changes = changesSchema.parse(run.changes);
+    if (input.environmentName !== run.environment.name)
+      throw new ConflictException(
+        "Digite o nome exato do ambiente para confirmar.",
+      );
+    if (
+      requiresDataLossApproval(run.operation, changes) &&
+      !input.acknowledgeDataLoss
+    )
+      throw new ConflictException(
+        "Confirme que você revisou as exclusões e o impacto sobre os dados.",
+      );
+    const snapshot = openSnapshot(run.snapshot, key, run.environmentId);
+    if (snapshotHash(snapshot) !== run.contentHash)
+      throw new ConflictException("O pacote mudou. Gere um novo plano.");
+    const approved = await this.repository.approve(
+      ownerId,
+      projectId,
+      id,
+      input.planHash,
+    );
+    let dispatched = false;
+    try {
+      const taskArn = await this.cloud.launch(
+        run.environment.connection,
+        approved,
+        snapshot,
+      );
+      dispatched = true;
+      await this.repository.attachTask(id, "apply", taskArn);
+    } catch (error) {
+      if (dispatched || error instanceof ExecutionUncertainError)
+        await this.repository.markRecovery(id, "apply");
+      else await this.repository.failDispatch(id, "apply");
+    }
+    return { id };
+  }
+  async cancel(ownerId: string, projectId: string, id: string) {
+    await this.repository.cancel(ownerId, projectId, id);
+    return { cancelled: true };
+  }
+  async refresh(ownerId: string, projectId: string, id: string) {
+    this.cloud.settings();
+    const run = await this.repository.run(ownerId, projectId, id);
+    try {
+      await this.reconcileRun(run);
+    } catch {
+      await this.repository.markRecovery(run.id, run.phase);
+    }
+    return { refreshed: true };
+  }
+  private async reconcileRun(
+    run: Awaited<ReturnType<DeploymentsRepository["run"]>>,
+  ) {
+    if (run.status === "AWAITING_APPROVAL") {
+      await this.repository.expire(run.id);
+      return;
+    }
+    if (!["PLANNING", "APPLYING", "RECOVERY_REQUIRED"].includes(run.status))
+      return;
+    if (!run.taskArn) {
+      const taskArn = await this.cloud.recoverTask(run);
+      if (taskArn) {
+        await this.repository.attachTask(run.id, run.phase, taskArn);
+        run.taskArn = taskArn;
+      } else {
+        if (Date.now() - run.phaseStartedAt.getTime() > 5 * 60000)
+          await this.repository.markRecovery(run.id, run.phase);
+        return;
+      }
+    }
+    const result = await this.cloud.inspect(run.environment.connection, run);
+    if (result && "report" in result)
+      await this.repository.finish(run.id, run.phase, result.report);
+    else if (result && "progress" in result)
+      await this.repository.progress(run.id, run.phase, result.progress);
+  }
+  async reconcile() {
+    if (this.reconciling || !this.cloud.available()) return;
+    this.reconciling = true;
+    try {
+      const runs = await this.repository.pending(this.reconciliationCursor);
+      this.reconciliationCursor =
+        runs.length === 100 ? runs.at(-1)?.id : undefined;
+      for (let offset = 0; offset < runs.length; offset += 8)
+        await Promise.allSettled(
+          runs.slice(offset, offset + 8).map(async (run) => {
+            try {
+              await this.reconcileRun(run);
+            } catch {
+              await this.repository
+                .markRecovery(run.id, run.phase)
+                .catch(() => {});
+              logEvent("warn", "deployment.reconciliation_deferred", {
+                jobId: run.id,
+              });
+            }
+          }),
+        );
+    } catch {
+      logEvent("warn", "deployment.reconciliation_unavailable", {});
+    } finally {
+      this.reconciling = false;
+    }
+  }
+}

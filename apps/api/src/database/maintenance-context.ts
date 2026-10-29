@@ -9,6 +9,7 @@ import { GitHubRepository } from "../github/github.repository.js";
 import { AgentRepository } from "../agent/agent.repository.js";
 import { SourceRepository } from "../source/source.repository.js";
 import { TerraformRepository } from "../terraform/terraform.repository.js";
+import { DeploymentsRepository } from "../deployments/deployments.repository.js";
 
 // Explicit connection supplied by a guarded seed/test entrypoint; never loads .env.
 export function createMaintenanceContext(connectionString: string) {
@@ -31,6 +32,7 @@ export function createMaintenanceContext(connectionString: string) {
       agent: new AgentRepository(db, projects, catalog, recommendations),
       source: new SourceRepository(db),
       terraform: new TerraformRepository(db),
+      deployments: new DeploymentsRepository(db),
     },
     disconnect: () => db.$disconnect(),
   };

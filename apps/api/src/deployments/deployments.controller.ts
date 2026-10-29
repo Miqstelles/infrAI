@@ -1,0 +1,113 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  UseGuards,
+} from "@nestjs/common";
+import { z } from "zod";
+import { SupabaseJwtGuard } from "../auth/supabase-jwt.guard.js";
+import {
+  CurrentUser,
+  type AuthenticatedUser,
+} from "../auth/authenticated-user.js";
+import { parseInput } from "../agent/agent.contracts.js";
+import { DeploymentsService } from "./deployments.service.js";
+import {
+  approvalInput,
+  connectionInput,
+  environmentInput,
+  planInput,
+} from "./deployment.contracts.js";
+
+@Controller("projects/:projectId/deployments")
+@UseGuards(SupabaseJwtGuard)
+export class DeploymentsController {
+  constructor(private readonly deployments: DeploymentsService) {}
+  @Get() status(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+  ) {
+    return this.deployments.status(user.id, projectId);
+  }
+  @Post("connections") connect(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+    @Body() body: unknown,
+  ) {
+    return this.deployments.connect(
+      user.id,
+      projectId,
+      parseInput(connectionInput, body),
+    );
+  }
+  @Post("connections/:id/verify") verify(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return this.deployments.verify(user.id, projectId, id);
+  }
+  @Get("connections/:id/template") template(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return this.deployments.template(user.id, projectId, id);
+  }
+  @Post("environments") environment(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+    @Body() body: unknown,
+  ) {
+    return this.deployments.createEnvironment(
+      user.id,
+      projectId,
+      parseInput(environmentInput, body),
+    );
+  }
+  @Post("environments/:id/plan") plan(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    return this.deployments.plan(
+      user.id,
+      projectId,
+      id,
+      parseInput(planInput, body),
+    );
+  }
+  @Post("runs/:id/approve") approve(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    return this.deployments.approve(
+      user.id,
+      projectId,
+      id,
+      parseInput(approvalInput, body),
+    );
+  }
+  @Post("runs/:id/cancel") cancel(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    parseInput(z.strictObject({}), body);
+    return this.deployments.cancel(user.id, projectId, id);
+  }
+  @Post("runs/:id/refresh") refresh(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return this.deployments.refresh(user.id, projectId, id);
+  }
+}

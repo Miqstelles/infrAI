@@ -58,6 +58,7 @@ real. Ele não faz parte do build do frontend nem da API.
 - [ADR 0003: API NestJS separada do frontend](adr/0003-api-nestjs-separada-do-frontend.md)
 - [Configuração do GitHub App](github/configuracao-do-github-app.md)
 - [Deploy da API NestJS no Railway](deploy/railway-api.md)
+- [Implantação assistida na conta AWS do usuário](deploy/aws-assisted-deployments.md)
 - [Consultor GLM: configuração, limites e testes](ia/integracao-glm.md)
 - [Leitura do código, Terraform AWS e entrega por PR](ia/terraform-github.md)
 - [Arquitetura AWS e Terraform sem cotação](ia/terraform-sem-cotacao.md)

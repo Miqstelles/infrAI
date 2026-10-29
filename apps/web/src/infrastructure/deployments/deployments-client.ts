@@ -1,0 +1,78 @@
+import { apiRequest } from "../agent/api-client";
+
+export type AwsConnection = {
+  id: string;
+  accountId: string;
+  region: string;
+  verifiedAt: string | null;
+};
+export type DeploymentRun = {
+  id: string;
+  operation: "DEPLOY" | "DESTROY";
+  status: string;
+  planHash: string | null;
+  changes: Array<{ address: string; actions: string[] }> | null;
+  logs: string[];
+  errorCode: string | null;
+  createdAt: string;
+  approvedAt: string | null;
+  planExpiresAt: string | null;
+};
+export type DeploymentEnvironment = {
+  id: string;
+  name: string;
+  hasResources: boolean;
+  needsReview: boolean;
+  connection: AwsConnection;
+  runs: DeploymentRun[];
+};
+export type DeploymentState = {
+  enabled: boolean;
+  demo?: boolean;
+  project: { id: string; name?: string };
+  connections: AwsConnection[];
+  environments: DeploymentEnvironment[];
+  artifacts: Array<{
+    id: string;
+    sourceKind: "terraform" | "codebase";
+    createdAt: string;
+  }>;
+};
+export const activeDeployment = (run: DeploymentRun) =>
+  ["PLANNING", "APPLYING", "AWAITING_APPROVAL", "RECOVERY_REQUIRED"].includes(
+    run.status,
+  );
+export function deploymentStatus(status: string) {
+  return (
+    (
+      {
+        PLANNING: "Preparando plano",
+        AWAITING_APPROVAL: "Aguardando aprovação",
+        APPLYING: "Executando plano",
+        SUCCEEDED: "Concluído",
+        FAILED: "Falhou",
+        CANCELLED: "Cancelado",
+        EXPIRED: "Plano expirado",
+        RECOVERY_REQUIRED: "Verificação necessária",
+      } as Record<string, string>
+    )[status] ?? status
+  );
+}
+export const deploymentPath = (projectId: string) =>
+  `/projects/${encodeURIComponent(projectId)}/deployments`;
+export function getDeployments(projectId: string, signal?: AbortSignal) {
+  return apiRequest<DeploymentState>(
+    deploymentPath(projectId),
+    signal ? { signal } : {},
+  );
+}
+export function deploymentMutation<T = unknown>(
+  projectId: string,
+  path: string,
+  body: unknown = {},
+) {
+  return apiRequest<T>(`${deploymentPath(projectId)}${path}`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}

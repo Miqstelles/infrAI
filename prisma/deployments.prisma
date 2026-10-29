@@ -1,0 +1,66 @@
+/// Revocable AWS delegation; never contains long-lived AWS credentials.
+model AwsConnection {
+  id                 String                  @id @db.Uuid
+  projectId          String                  @map("project_id") @db.Uuid
+  accountId          String                  @map("account_id") @db.Char(12)
+  region             String                  @db.VarChar(30)
+  roleArn            String                  @map("role_arn") @db.VarChar(512)
+  externalId         String                  @map("external_id") @db.Uuid
+  executionPolicyArn String                  @map("execution_policy_arn") @db.VarChar(512)
+  bucket             String                  @unique @db.VarChar(63)
+  verifiedAt         DateTime?               @map("verified_at") @db.Timestamptz(6)
+  createdAt          DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  project            Project                 @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  environments       DeploymentEnvironment[]
+
+  @@index([projectId])
+  @@map("aws_connections")
+  @@schema("public")
+}
+
+model DeploymentEnvironment {
+  id           String          @id @db.Uuid
+  projectId    String          @map("project_id") @db.Uuid
+  connectionId String          @map("connection_id") @db.Uuid
+  name         String          @db.VarChar(80)
+  hasResources Boolean         @default(false) @map("has_resources")
+  needsReview  Boolean         @default(false) @map("needs_review")
+  lastSnapshot String?         @map("last_snapshot") @db.Text
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  project      Project         @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  connection   AwsConnection   @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  runs         DeploymentRun[]
+
+  @@unique([projectId, name])
+  @@map("deployment_environments")
+  @@schema("public")
+}
+
+/// A saved plan and its explicit approval. Snapshot is authenticated encryption.
+model DeploymentRun {
+  id             String                @id @db.Uuid
+  environmentId  String                @map("environment_id") @db.Uuid
+  operation      String                @db.VarChar(10)
+  status         String                @default("PLANNING") @db.VarChar(30)
+  snapshot       String                @db.Text
+  contentHash    String                @map("content_hash") @db.Char(64)
+  planHash       String?               @map("plan_hash") @db.Char(64)
+  changes        Json?                 @db.JsonB
+  taskArn        String?               @map("task_arn") @db.VarChar(512)
+  phase          String                @default("plan") @db.VarChar(10)
+  logs           Json                  @default("[]") @db.JsonB
+  errorCode      String?               @map("error_code") @db.VarChar(80)
+  approvedBy     String?               @map("approved_by") @db.Uuid
+  approvedAt     DateTime?             @map("approved_at") @db.Timestamptz(6)
+  planExpiresAt  DateTime?             @map("plan_expires_at") @db.Timestamptz(6)
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  phaseStartedAt DateTime              @default(now()) @map("phase_started_at") @db.Timestamptz(6)
+  completedAt    DateTime?             @map("completed_at") @db.Timestamptz(6)
+  environment    DeploymentEnvironment @relation(fields: [environmentId], references: [id], onDelete: Restrict)
+
+  @@unique([environmentId], map: "deployment_runs_active_environment_key", where: raw("(status IN ('PLANNING', 'AWAITING_APPROVAL', 'APPLYING', 'RECOVERY_REQUIRED'))"))
+  @@index([status, phaseStartedAt])
+  @@index([environmentId, createdAt])
+  @@map("deployment_runs")
+  @@schema("public")
+}

@@ -4,6 +4,7 @@
 // Never use it as a real backend.
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
+import { handleDemoDeployments } from "./deployments.mjs";
 
 const REGION = "sa-east-1";
 const PRICE_DATE = "2026-09-01";
@@ -919,6 +920,24 @@ async function handleApi(req, res, url, origin) {
   const path = url.pathname.replace(/^\/v1/, "");
   const method = req.method;
   let match;
+
+  if ((match = path.match(/^\/projects\/([^/]+)\/deployments(?:\/|$)/))) {
+    const project = projects.get(match[1]);
+    if (!project)
+      return send(res, 404, { message: "Projeto não encontrado." }, origin);
+    if (
+      await handleDemoDeployments({
+        req,
+        res,
+        path,
+        project,
+        origin,
+        send,
+        readBody,
+      })
+    )
+      return;
+  }
 
   if (path === "/projects" && method === "GET") {
     const list = [...projects.values()].sort((a, b) =>

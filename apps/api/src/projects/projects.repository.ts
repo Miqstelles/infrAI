@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../database/prisma.service.js";
 
@@ -47,6 +51,34 @@ export class ProjectsRepository {
       });
       if (result.count !== 1)
         throw new NotFoundException("Projeto não encontrado.");
+      const activeEnvironment = await tx.deploymentEnvironment.findFirst({
+        where: {
+          projectId: id,
+          OR: [
+            { hasResources: true },
+            { needsReview: true },
+            {
+              runs: {
+                some: {
+                  status: {
+                    in: [
+                      "PLANNING",
+                      "APPLYING",
+                      "RECOVERY_REQUIRED",
+                      "AWAITING_APPROVAL",
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+        select: { id: true },
+      });
+      if (activeEnvironment)
+        throw new ConflictException(
+          "Destrua os recursos e conclua as operações pendentes antes de excluir o projeto.",
+        );
       await tx.repositoryConnection.updateMany({
         where: { projectId: id, disconnectedAt: null },
         data: { disconnectedAt: new Date() },

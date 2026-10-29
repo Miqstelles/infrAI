@@ -1,6 +1,6 @@
 # Domínio infrAI
 
-O infrAI transforma a intenção de um produto ou uma base de código existente em uma arquitetura de nuvem explicada, estimada e acompanhada por código Terraform validado. O domínio termina na geração de artefatos revisáveis: o sistema não executa o provisionamento na conta de nuvem do Usuário.
+O infrAI transforma a intenção de um produto ou uma base de código existente em uma arquitetura de nuvem explicada, estimada e acompanhada por código Terraform validado. A Implantação Assistida permite ao Usuário revisar e autorizar a criação, atualização e destruição da infraestrutura em sua própria conta de nuvem.
 
 ## Linguagem
 
@@ -109,5 +109,25 @@ Inspeção de arquivos, manifests e dependências sem executar o código forneci
 _Evitar_: Build, teste do projeto, execução remota
 
 **Implantação Assistida**:
-Capacidade futura e separada da geração na qual o Usuário revisa e autoriza a aplicação do Pacote Terraform em sua conta de nuvem.
+Capacidade separada da geração na qual o Usuário revisa e autoriza a aplicação de um Pacote Terraform validado em um Ambiente de Implantação de sua própria conta de nuvem.
 _Evitar_: Geração Terraform, deploy automático
+
+**Conexão AWS**:
+Autorização revogável do Usuário que permite ao infrAI operar infraestrutura em uma conta AWS identificada e em uma região escolhida.
+_Evitar_: Login AWS, chave do usuário
+
+**Ambiente de Implantação**:
+Destino nomeado de um Projeto, vinculado a uma Conexão AWS, com estado e histórico próprios dos recursos gerenciados pelo infrAI.
+_Evitar_: Projeto, conta AWS, branch
+
+**Execução de Implantação**:
+Tentativa rastreável de planejar e, mediante aprovação explícita, executar mudanças de infraestrutura em um Ambiente de Implantação.
+_Evitar_: Geração de Artefato, mensagem do consultor
+
+**Plano de Alterações**:
+Previsão das mudanças em recursos reais de um Ambiente de Implantação, submetida à revisão do Usuário antes de sua execução.
+_Evitar_: Plano de Infraestrutura, recomendação
+
+**Destruição de Ambiente**:
+Operação explicitamente aprovada que remove os recursos gerenciados pelo estado de um Ambiente de Implantação, preservando sua conexão e seu histórico.
+_Evitar_: Excluir Projeto, desconectar AWS

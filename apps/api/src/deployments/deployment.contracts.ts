@@ -1,0 +1,135 @@
+import {
+  createHash,
+  createCipheriv,
+  createDecipheriv,
+  randomBytes,
+} from "node:crypto";
+import { z } from "zod";
+
+export const ACTIVE_RUNS = [
+  "PLANNING",
+  "AWAITING_APPROVAL",
+  "APPLYING",
+  "RECOVERY_REQUIRED",
+];
+export const connectionInput = z.strictObject({
+  accountId: z.string().regex(/^\d{12}$/),
+  region: z.string().regex(/^(us|eu|ap|sa|ca|me|af|il|mx)-(?:[a-z]+-)+\d$/),
+  executionPolicyArn: z
+    .string()
+    .regex(/^arn:aws:iam::(?:aws|\d{12}):policy\/[\w+=,.@/\-]+$/),
+});
+export const environmentInput = z.strictObject({
+  connectionId: z.uuid(),
+  name: z.string().trim().min(1).max(80),
+});
+export const planInput = z.strictObject({
+  operation: z.enum(["DEPLOY", "DESTROY"]),
+  artifactId: z.uuid().optional(),
+  sourceKind: z.enum(["terraform", "codebase"]).optional(),
+  variables: z
+    .record(z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/), z.json())
+    .default({}),
+});
+export const approvalInput = z.strictObject({
+  planHash: z.string().regex(/^[a-f0-9]{64}$/),
+  confirm: z.literal(true),
+  environmentName: z.string(),
+  acknowledgeDataLoss: z.boolean().default(false),
+});
+export const snapshotSchema = z.strictObject({
+  files: z
+    .array(
+      z.strictObject({
+        path: z
+          .string()
+          .regex(
+            /^infra\/terraform\/(?:[a-z][a-z0-9_-]*\.tf|\.terraform\.lock\.hcl)$/,
+          ),
+        content: z.string().max(100000),
+      }),
+    )
+    .min(2)
+    .max(28),
+  variables: z.record(z.string(), z.json()),
+  artifactId: z.uuid(),
+  sourceKind: z.enum(["terraform", "codebase"]),
+});
+export type DeploymentSnapshot = z.infer<typeof snapshotSchema>;
+export const changesSchema = z
+  .array(
+    z.strictObject({
+      address: z.string().max(300),
+      actions: z
+        .array(
+          z.enum(["no-op", "create", "read", "update", "delete", "forget"]),
+        )
+        .max(3),
+    }),
+  )
+  .max(1000);
+export const resultSchema = z.strictObject({
+  runId: z.uuid(),
+  phase: z.enum(["plan", "apply"]),
+  success: z.boolean(),
+  contentHash: z.string().regex(/^[a-f0-9]{64}$/),
+  planHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  changes: changesSchema.default([]),
+  logs: z.array(z.string().max(500)).max(1200),
+  errorCode: z
+    .enum(["TERRAFORM_FAILED", "RUNNER_FAILED", "PLAN_MISMATCH"])
+    .optional(),
+});
+export function sha256(value: string | Uint8Array) {
+  return createHash("sha256").update(value).digest("hex");
+}
+export function snapshotHash(snapshot: DeploymentSnapshot) {
+  return sha256(JSON.stringify(snapshot));
+}
+export function sealSnapshot(
+  snapshot: DeploymentSnapshot,
+  key: Buffer,
+  context: string,
+) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(context));
+  const data = Buffer.concat([
+    cipher.update(JSON.stringify(snapshot)),
+    cipher.final(),
+  ]);
+  return Buffer.concat([iv, cipher.getAuthTag(), data]).toString("base64");
+}
+export function openSnapshot(
+  value: string,
+  key: Buffer,
+  context: string,
+): DeploymentSnapshot {
+  const data = Buffer.from(value, "base64");
+  const decipher = createDecipheriv("aes-256-gcm", key, data.subarray(0, 12));
+  decipher.setAAD(Buffer.from(context));
+  decipher.setAuthTag(data.subarray(12, 28));
+  return snapshotSchema.parse(
+    JSON.parse(
+      Buffer.concat([
+        decipher.update(data.subarray(28)),
+        decipher.final(),
+      ]).toString(),
+    ),
+  );
+}
+export function requiresDataLossApproval(
+  operation: string,
+  changes: z.infer<typeof changesSchema>,
+) {
+  return (
+    operation === "DESTROY" ||
+    changes.some(
+      (change) =>
+        change.actions.includes("delete") || change.actions.includes("forget"),
+    )
+  );
+}

@@ -38,6 +38,19 @@ RUN pnpm exec prisma generate --generator apiClient \
   && pnpm --filter @infrai/api build
 RUN pnpm --filter @infrai/api deploy --prod --legacy /opt/infrai-api
 
+FROM node:22.23-alpine AS deployment-runner
+RUN apk add --no-cache ca-certificates
+ENV NODE_ENV=production
+ENV TERRAFORM_PROVIDER_MIRROR=/opt/terraform-mirror
+WORKDIR /runner
+COPY --chown=node:node --from=build /opt/infrai-api/node_modules ./node_modules
+COPY --chown=node:node --from=build /workspace/apps/api/dist ./dist
+COPY --chown=node:node --from=build /workspace/apps/api/package.json ./package.json
+COPY --from=terraform /bin/terraform /usr/local/bin/terraform
+COPY --from=terraform-provider /opt/terraform-mirror /opt/terraform-mirror
+USER node
+CMD ["node", "dist/deployment-runner-main.js"]
+
 FROM node:22.23-alpine AS runtime
 
 ENV NODE_ENV=production

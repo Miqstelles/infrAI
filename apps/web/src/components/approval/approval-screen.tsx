@@ -787,6 +787,12 @@ function Approval({
           <span className={styles.projectName} title={project.name}>
             {project.name}
           </span>
+          <Link
+            href={`/projetos/${project.id}/deploys`}
+            className="btn btn-secondary btn-sm"
+          >
+            Deploys
+          </Link>
           <ThemeToggle size="sm" />
         </header>
 

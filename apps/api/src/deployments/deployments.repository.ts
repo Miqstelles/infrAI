@@ -1,0 +1,388 @@
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import { PrismaService } from "../database/prisma.service.js";
+import type { Prisma } from "../generated/prisma/client.js";
+import { ACTIVE_RUNS, resultSchema } from "./deployment.contracts.js";
+import type { z } from "zod";
+
+@Injectable()
+export class DeploymentsRepository {
+  constructor(private readonly db: PrismaService) {}
+  private async lockProject(
+    tx: Prisma.TransactionClient,
+    ownerId: string,
+    projectId: string,
+  ) {
+    const rows = await tx.$queryRaw<
+      Array<{ id: string }>
+    >`SELECT id FROM public.projects WHERE id = ${projectId}::uuid AND owner_id = ${ownerId}::uuid AND archived_at IS NULL FOR UPDATE`;
+    if (!rows.length) throw new NotFoundException("Projeto não encontrado.");
+  }
+  async list(ownerId: string, projectId: string) {
+    const project = await this.db.project.findFirst({
+      where: { id: projectId, ownerId, archivedAt: null },
+      select: { id: true, name: true },
+    });
+    if (!project) throw new NotFoundException("Projeto não encontrado.");
+    const [connections, environments] = await Promise.all([
+      this.db.awsConnection.findMany({
+        where: { projectId },
+        orderBy: { createdAt: "desc" },
+      }),
+      this.db.deploymentEnvironment.findMany({
+        where: { projectId },
+        include: {
+          connection: true,
+          runs: {
+            orderBy: { createdAt: "desc" },
+            take: 20,
+            omit: { snapshot: true },
+          },
+        },
+        omit: { lastSnapshot: true },
+        orderBy: { createdAt: "asc" },
+      }),
+    ]);
+    return { project, connections, environments };
+  }
+  async createConnection(
+    ownerId: string,
+    projectId: string,
+    input: {
+      id: string;
+      accountId: string;
+      region: string;
+      roleArn: string;
+      externalId: string;
+      bucket: string;
+      executionPolicyArn: string;
+    },
+  ) {
+    return this.db.$transaction(async (tx) => {
+      await this.lockProject(tx, ownerId, projectId);
+      if ((await tx.awsConnection.count({ where: { projectId } })) >= 10)
+        throw new ConflictException("Limite de dez conexões por projeto.");
+      return tx.awsConnection.create({ data: { ...input, projectId } });
+    });
+  }
+  async connection(ownerId: string, projectId: string, id: string) {
+    const result = await this.db.awsConnection.findFirst({
+      where: { id, projectId, project: { ownerId, archivedAt: null } },
+    });
+    if (!result) throw new NotFoundException("Conexão AWS não encontrada.");
+    return result;
+  }
+  verifyConnection(id: string) {
+    return this.db.awsConnection.update({
+      where: { id },
+      data: { verifiedAt: new Date() },
+    });
+  }
+  async createEnvironment(
+    ownerId: string,
+    projectId: string,
+    input: { id: string; connectionId: string; name: string },
+  ) {
+    return this.db.$transaction(async (tx) => {
+      await this.lockProject(tx, ownerId, projectId);
+      const connection = await tx.awsConnection.findFirst({
+        where: { id: input.connectionId, projectId, verifiedAt: { not: null } },
+      });
+      if (!connection)
+        throw new ConflictException(
+          "Verifique a conexão AWS antes de criar um ambiente.",
+        );
+      if (
+        await tx.deploymentEnvironment.findFirst({
+          where: { projectId, name: input.name },
+        })
+      )
+        throw new ConflictException("Já existe um ambiente com esse nome.");
+      if (
+        (await tx.deploymentEnvironment.count({ where: { projectId } })) >= 20
+      )
+        throw new ConflictException("Limite de vinte ambientes por projeto.");
+      return tx.deploymentEnvironment.create({ data: { ...input, projectId } });
+    });
+  }
+  async environment(ownerId: string, projectId: string, id: string) {
+    const result = await this.db.deploymentEnvironment.findFirst({
+      where: { id, projectId, project: { ownerId, archivedAt: null } },
+      include: { connection: true },
+    });
+    if (!result) throw new NotFoundException("Ambiente não encontrado.");
+    return result;
+  }
+  async artifacts(ownerId: string, projectId: string) {
+    const scope = {
+      infrastructurePlan: {
+        alternative: {
+          recommendation: {
+            demandProfile: {
+              projectId,
+              project: { ownerId, archivedAt: null },
+            },
+          },
+        },
+      },
+    };
+    const [terraform, codebase] = await Promise.all([
+      this.db.artifactGeneration.findMany({
+        where: {
+          ...scope,
+          status: "CONCLUIDA",
+          validationReport: { path: ["valid"], equals: true },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+        select: { id: true, validationReport: true, createdAt: true },
+      }),
+      this.db.codebaseArtifact.findFirst({
+        where: {
+          projectId,
+          project: { ownerId, archivedAt: null },
+          status: { in: ["READY", "PUBLISHED"] },
+        },
+        select: {
+          id: true,
+          files: true,
+          terraformValidation: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+    return { terraform, codebase };
+  }
+  async createRun(
+    ownerId: string,
+    projectId: string,
+    environmentId: string,
+    input: {
+      id: string;
+      operation: string;
+      snapshot: string;
+      contentHash: string;
+    },
+  ) {
+    return this.db.$transaction(async (tx) => {
+      await this.lockProject(tx, ownerId, projectId);
+      const env = await tx.deploymentEnvironment.findFirst({
+        where: { id: environmentId, projectId },
+      });
+      if (!env) throw new NotFoundException("Ambiente não encontrado.");
+      await tx.deploymentRun.updateMany({
+        where: {
+          environmentId,
+          status: "AWAITING_APPROVAL",
+          planExpiresAt: { lte: new Date() },
+        },
+        data: { status: "EXPIRED", completedAt: new Date() },
+      });
+      if (
+        await tx.deploymentRun.count({
+          where: { environmentId, status: { in: ACTIVE_RUNS } },
+        })
+      )
+        throw new ConflictException(
+          "Este ambiente já tem uma operação em andamento. Revise ou cancele o plano pendente.",
+        );
+      return tx.deploymentRun.create({ data: { ...input, environmentId } });
+    });
+  }
+  async run(ownerId: string, projectId: string, id: string) {
+    const run = await this.db.deploymentRun.findFirst({
+      where: {
+        id,
+        environment: { projectId, project: { ownerId, archivedAt: null } },
+      },
+      include: { environment: { include: { connection: true } } },
+    });
+    if (!run) throw new NotFoundException("Execução não encontrada.");
+    return run;
+  }
+  async approve(
+    ownerId: string,
+    projectId: string,
+    id: string,
+    planHash: string,
+  ) {
+    return this.db.$transaction(async (tx) => {
+      await this.lockProject(tx, ownerId, projectId);
+      const result = await tx.deploymentRun.updateMany({
+        where: {
+          id,
+          status: "AWAITING_APPROVAL",
+          planHash,
+          planExpiresAt: { gt: new Date() },
+          environment: { projectId },
+        },
+        data: {
+          status: "APPLYING",
+          phase: "apply",
+          taskArn: null,
+          phaseStartedAt: new Date(),
+          approvedAt: new Date(),
+          approvedBy: ownerId,
+        },
+      });
+      if (result.count !== 1)
+        throw new ConflictException(
+          "O plano expirou ou já foi aprovado. Atualize o histórico e gere outro plano se necessário.",
+        );
+      // Even a partially applied operation must keep the project accessible.
+      const run = await tx.deploymentRun.findUniqueOrThrow({ where: { id } });
+      await tx.deploymentEnvironment.update({
+        where: { id: run.environmentId },
+        data: { needsReview: true, lastSnapshot: run.snapshot },
+      });
+      return run;
+    });
+  }
+  async cancel(ownerId: string, projectId: string, id: string) {
+    const result = await this.db.deploymentRun.updateMany({
+      where: {
+        id,
+        status: "AWAITING_APPROVAL",
+        environment: { projectId, project: { ownerId, archivedAt: null } },
+      },
+      data: { status: "CANCELLED", completedAt: new Date() },
+    });
+    if (result.count !== 1)
+      throw new ConflictException(
+        "Somente planos aguardando aprovação podem ser cancelados.",
+      );
+  }
+  attachTask(id: string, phase: string, taskArn: string) {
+    return this.db.deploymentRun.updateMany({
+      where: {
+        id,
+        phase,
+        taskArn: null,
+        status: { in: ["PLANNING", "APPLYING", "RECOVERY_REQUIRED"] },
+      },
+      data: {
+        taskArn,
+        status: phase === "plan" ? "PLANNING" : "APPLYING",
+        errorCode: null,
+      },
+    });
+  }
+  markRecovery(id: string, phase: string) {
+    return this.db.deploymentRun.updateMany({
+      where: { id, phase, status: { in: ["PLANNING", "APPLYING"] } },
+      data: { status: "RECOVERY_REQUIRED", errorCode: "EXECUTION_UNCERTAIN" },
+    });
+  }
+  failDispatch(id: string, phase: string) {
+    return this.db.deploymentRun.updateMany({
+      where: {
+        id,
+        phase,
+        taskArn: null,
+        status: { in: ["PLANNING", "APPLYING"] },
+      },
+      data: {
+        status: "FAILED",
+        completedAt: new Date(),
+        errorCode: "EXECUTOR_START_FAILED",
+        logs: [
+          "O executor não pôde ser iniciado. Confira a conexão AWS e a configuração do serviço antes de gerar outro plano.",
+        ],
+      },
+    });
+  }
+  progress(id: string, phase: string, logs: string[]) {
+    return this.db.deploymentRun.updateMany({
+      where: { id, phase, status: { in: ["PLANNING", "APPLYING"] } },
+      data: { logs },
+    });
+  }
+  pending(afterId?: string) {
+    return this.db.deploymentRun.findMany({
+      where: {
+        ...(afterId ? { id: { gt: afterId } } : {}),
+        status: {
+          in: [
+            "PLANNING",
+            "APPLYING",
+            "RECOVERY_REQUIRED",
+            "AWAITING_APPROVAL",
+          ],
+        },
+      },
+      include: { environment: { include: { connection: true } } },
+      orderBy: { id: "asc" },
+      take: 100,
+    });
+  }
+  async finish(
+    id: string,
+    phase: string,
+    report: z.infer<typeof resultSchema> | null,
+  ) {
+    return this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM public.deployment_runs WHERE id = ${id}::uuid FOR UPDATE`;
+      const run = await tx.deploymentRun.findUniqueOrThrow({ where: { id } });
+      if (
+        run.phase !== phase ||
+        !["PLANNING", "APPLYING", "RECOVERY_REQUIRED"].includes(run.status)
+      )
+        return;
+      if (
+        report &&
+        (report.contentHash !== run.contentHash ||
+          report.runId !== id ||
+          report.phase !== phase ||
+          (phase === "apply" && report.planHash !== run.planHash))
+      )
+        throw new Error("INVALID_RUN_REPORT");
+      const success = report?.success === true;
+      const awaiting = phase === "plan" && success && !!report?.planHash;
+      await tx.deploymentRun.update({
+        where: { id },
+        data: {
+          status: awaiting
+            ? "AWAITING_APPROVAL"
+            : success
+              ? "SUCCEEDED"
+              : "FAILED",
+          planHash:
+            phase === "plan" ? (report?.planHash ?? null) : run.planHash,
+          changes:
+            phase === "plan" ? (report?.changes ?? []) : (run.changes ?? []),
+          logs: report?.logs ?? [
+            "O executor encerrou sem relatório. Revise o estado antes de continuar.",
+          ],
+          errorCode: success
+            ? null
+            : (report?.errorCode ?? "REPORT_UNAVAILABLE"),
+          planExpiresAt: awaiting
+            ? new Date(Date.now() + 15 * 60000)
+            : run.planExpiresAt,
+          completedAt: awaiting ? null : new Date(),
+        },
+      });
+      if (phase === "apply")
+        await tx.deploymentEnvironment.update({
+          where: { id: run.environmentId },
+          data: {
+            needsReview: !success,
+            ...(success ? { hasResources: run.operation !== "DESTROY" } : {}),
+          },
+        });
+    });
+  }
+  expire(id: string) {
+    return this.db.deploymentRun.updateMany({
+      where: {
+        id,
+        status: "AWAITING_APPROVAL",
+        planExpiresAt: { lte: new Date() },
+      },
+      data: { status: "EXPIRED", completedAt: new Date() },
+    });
+  }
+}
