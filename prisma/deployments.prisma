@@ -6,6 +6,7 @@ model AwsConnection {
   region             String                  @db.VarChar(30)
   roleArn            String                  @map("role_arn") @db.VarChar(512)
   externalId         String                  @map("external_id") @db.Uuid
+  oidcIssuer         String?                 @map("oidc_issuer") @db.VarChar(512)
   executionPolicyArn String                  @map("execution_policy_arn") @db.VarChar(512)
   bucket             String                  @unique @db.VarChar(63)
   verifiedAt         DateTime?               @map("verified_at") @db.Timestamptz(6)
@@ -38,25 +39,31 @@ model DeploymentEnvironment {
 
 /// A saved plan and its explicit approval. Snapshot is authenticated encryption.
 model DeploymentRun {
-  id             String                @id @db.Uuid
-  environmentId  String                @map("environment_id") @db.Uuid
-  operation      String                @db.VarChar(10)
-  status         String                @default("PLANNING") @db.VarChar(30)
-  snapshot       String                @db.Text
-  contentHash    String                @map("content_hash") @db.Char(64)
-  planHash       String?               @map("plan_hash") @db.Char(64)
-  changes        Json?                 @db.JsonB
-  taskArn        String?               @map("task_arn") @db.VarChar(512)
-  phase          String                @default("plan") @db.VarChar(10)
-  logs           Json                  @default("[]") @db.JsonB
-  errorCode      String?               @map("error_code") @db.VarChar(80)
-  approvedBy     String?               @map("approved_by") @db.Uuid
-  approvedAt     DateTime?             @map("approved_at") @db.Timestamptz(6)
-  planExpiresAt  DateTime?             @map("plan_expires_at") @db.Timestamptz(6)
-  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
-  phaseStartedAt DateTime              @default(now()) @map("phase_started_at") @db.Timestamptz(6)
-  completedAt    DateTime?             @map("completed_at") @db.Timestamptz(6)
-  environment    DeploymentEnvironment @relation(fields: [environmentId], references: [id], onDelete: Restrict)
+  id                 String                @id @db.Uuid
+  environmentId      String                @map("environment_id") @db.Uuid
+  queueJobId         String?               @map("queue_job_id") @db.Uuid
+  executor           String                @default("LEGACY") @db.VarChar(20)
+  executionId        String?               @map("execution_id") @db.Uuid
+  executionStartedAt DateTime?             @map("execution_started_at") @db.Timestamptz(6)
+  heartbeatAt        DateTime?             @map("heartbeat_at") @db.Timestamptz(6)
+  executorStoppedAt  DateTime?             @map("executor_stopped_at") @db.Timestamptz(6)
+  operation          String                @db.VarChar(10)
+  status             String                @default("PLANNING") @db.VarChar(30)
+  snapshot           String                @db.Text
+  contentHash        String                @map("content_hash") @db.Char(64)
+  planHash           String?               @map("plan_hash") @db.Char(64)
+  changes            Json?                 @db.JsonB
+  taskArn            String?               @map("task_arn") @db.VarChar(512)
+  phase              String                @default("plan") @db.VarChar(10)
+  logs               Json                  @default("[]") @db.JsonB
+  errorCode          String?               @map("error_code") @db.VarChar(80)
+  approvedBy         String?               @map("approved_by") @db.Uuid
+  approvedAt         DateTime?             @map("approved_at") @db.Timestamptz(6)
+  planExpiresAt      DateTime?             @map("plan_expires_at") @db.Timestamptz(6)
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  phaseStartedAt     DateTime              @default(now()) @map("phase_started_at") @db.Timestamptz(6)
+  completedAt        DateTime?             @map("completed_at") @db.Timestamptz(6)
+  environment        DeploymentEnvironment @relation(fields: [environmentId], references: [id], onDelete: Restrict)
 
   @@unique([environmentId], map: "deployment_runs_active_environment_key", where: raw("(status IN ('PLANNING', 'AWAITING_APPROVAL', 'APPLYING', 'RECOVERY_REQUIRED'))"))
   @@index([status, phaseStartedAt])

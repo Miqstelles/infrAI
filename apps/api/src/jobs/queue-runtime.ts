@@ -5,6 +5,7 @@ import { z } from "zod";
 import { JobsService } from "./jobs.service.js";
 import {
   JOB_QUEUES,
+  GENERATION_QUEUES,
   type DeliveryJob,
   type JobQueue,
 } from "./job-contracts.js";
@@ -40,7 +41,7 @@ export class QueueRuntime {
       terraform: this.terraform,
       codebase: this.codebase,
     };
-    for (const name of JOB_QUEUES) {
+    for (const name of GENERATION_QUEUES) {
       const enabled =
         this.config.get(`${name.toUpperCase()}_WORKER_ENABLED`) !== "false" &&
         (name !== "terraform" || this.agent.enabled);

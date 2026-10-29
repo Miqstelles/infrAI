@@ -1,15 +1,46 @@
+import {
+  DEPLOYMENT_AUDIENCE,
+  deploymentSubject,
+} from "./deployment-identity.js";
+
 export function awsBootstrap(input: {
   id: string;
   bucket: string;
-  externalId: string;
-  principalArn: string;
+  projectId: string;
+  issuer: string;
   executionPolicyArn: string;
 }) {
+  const provider = new URL(input.issuer);
+  const providerName = `${provider.host}${provider.pathname}`;
+  const providerArn = {
+    "Fn::Sub": `arn:aws:iam::\${AWS::AccountId}:oidc-provider/${providerName}`,
+  };
   return {
     AWSTemplateFormatVersion: "2010-09-09",
     Description:
       "Delegacao revogavel e estado Terraform do infrAI. Revise a policy de execucao antes de criar.",
+    Parameters: {
+      OidcProviderAlreadyExists: {
+        Type: "String",
+        Default: "false",
+        AllowedValues: ["false", "true"],
+        Description:
+          "Use true se outra conexao ja criou o provedor OIDC do infrAI nesta conta.",
+      },
+    },
+    Conditions: {
+      CreateOidcProvider: {
+        "Fn::Equals": [{ Ref: "OidcProviderAlreadyExists" }, "false"],
+      },
+    },
     Resources: {
+      OidcProvider: {
+        Type: "AWS::IAM::OIDCProvider",
+        Condition: "CreateOidcProvider",
+        DeletionPolicy: "Retain",
+        UpdateReplacePolicy: "Retain",
+        Properties: { Url: input.issuer, ClientIdList: [DEPLOYMENT_AUDIENCE] },
+      },
       StateBucket: {
         Type: "AWS::S3::Bucket",
         DeletionPolicy: "Retain",
@@ -73,10 +104,21 @@ export function awsBootstrap(input: {
             Statement: [
               {
                 Effect: "Allow",
-                Principal: { AWS: input.principalArn },
-                Action: "sts:AssumeRole",
+                Principal: {
+                  Federated: {
+                    "Fn::If": [
+                      "CreateOidcProvider",
+                      { Ref: "OidcProvider" },
+                      providerArn,
+                    ],
+                  },
+                },
+                Action: "sts:AssumeRoleWithWebIdentity",
                 Condition: {
-                  StringEquals: { "sts:ExternalId": input.externalId },
+                  StringEquals: {
+                    [`${providerName}:aud`]: DEPLOYMENT_AUDIENCE,
+                    [`${providerName}:sub`]: deploymentSubject(input),
+                  },
                 },
               },
             ],
@@ -140,6 +182,7 @@ export function awsBootstrap(input: {
       },
     },
     Outputs: {
+      OidcProviderArn: { Value: providerArn },
       RoleArn: { Value: { "Fn::GetAtt": ["DeploymentRole", "Arn"] } },
       StateBucket: { Value: { Ref: "StateBucket" } },
     },

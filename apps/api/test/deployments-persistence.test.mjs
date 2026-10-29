@@ -38,9 +38,10 @@ async function fixture() {
     roleArn: `arn:aws:iam::123456789012:role/infrai-${id}`,
     executionPolicyArn: "arn:aws:iam::123456789012:policy/test",
     externalId: randomUUID(),
+    oidcIssuer: "https://infrai.example.test/v1/deployments/oidc",
     bucket: `infrai-state-123456789012-${id}`,
   });
-  await r.deployments.verifyConnection(id);
+  await r.deployments.verifyConnection(id, connection.oidcIssuer);
   const env = await r.deployments.createEnvironment(ownerId, project.id, {
     id: randomUUID(),
     name: "teste",
@@ -101,6 +102,44 @@ test("should atomically approve exactly once and preserve the snapshot", async (
   assert.equal(saved.approvedBy, f.ownerId);
   assert.equal(saved.environment.lastSnapshot, run.snapshot);
   assert.equal(saved.environment.needsReview, true);
+});
+
+test("should persist a deployment handoff in the same transaction as its run", async () => {
+  // GIVEN: A connection and environment in the disposable database.
+  const f = await fixture();
+  // WHEN: A plan is queued.
+  const run = await f.createRun();
+  // THEN: Redis can be down without losing the handoff; its payload has only IDs.
+  const row = (
+    await pool.query(
+      "SELECT queue, entity_id, dispatched_at FROM public.queue_outbox WHERE id = $1",
+      [run.queueJobId],
+    )
+  ).rows[0];
+  assert.deepEqual(row, {
+    queue: "deployment",
+    entity_id: run.id,
+    dispatched_at: null,
+  });
+  assert.equal(run.executor, "RAILWAY");
+});
+
+test("should claim an execution at most once even with concurrent Redis deliveries", async () => {
+  // GIVEN: A queued run.
+  const f = await fixture(),
+    run = await f.createRun();
+  // WHEN: Two deliveries race for its exact job ID.
+  const claims = await Promise.all([
+    r.deployments.claimExecution(run.id, run.queueJobId),
+    r.deployments.claimExecution(run.id, run.queueJobId),
+  ]);
+  // THEN: Only one worker can execute, and later redelivery cannot reclaim it.
+  assert.equal(claims.filter(Boolean).length, 1);
+  assert.equal(
+    await r.deployments.claimExecution(run.id, run.queueJobId),
+    null,
+  );
+  assert.equal(await r.deployments.claimExecution(run.id, randomUUID()), null);
 });
 
 test("should refuse expired approval and release it for a new plan", async () => {

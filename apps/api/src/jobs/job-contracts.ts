@@ -1,4 +1,5 @@
-export const JOB_QUEUES = ["source", "terraform", "codebase"] as const;
+export const GENERATION_QUEUES = ["source", "terraform", "codebase"] as const;
+export const JOB_QUEUES = [...GENERATION_QUEUES, "deployment"] as const;
 export type JobQueue = (typeof JOB_QUEUES)[number];
 export type DeliveryJob = {
   entityId: string;

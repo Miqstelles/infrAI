@@ -136,7 +136,7 @@ function Deployments({ projectId }: { projectId: string }) {
         "infrai-aws-connection.json",
       );
       setNotice(
-        "Template baixado. Crie a stack no CloudFormation da sua conta e depois clique em Verificar acesso.",
+        "Template baixado. Autorize a stack no CloudFormation da sua conta. Se já existe outra conexão nessa conta, selecione OidcProviderAlreadyExists=true. Depois clique em Verificar acesso.",
       );
     });
   }
@@ -226,8 +226,8 @@ function Deployments({ projectId }: { projectId: string }) {
           <section className={styles.empty}>
             <h2>Deploy AWS em preparação</h2>
             <p>
-              A configuração do executor precisa ser concluída pelo
-              administrador do infrAI para conectar contas e criar ambientes.
+              O deploy ainda precisa ser habilitado pelo administrador do infrAI
+              para conectar contas e criar ambientes.
             </p>
           </section>
         ) : state ? (
@@ -239,8 +239,8 @@ function Deployments({ projectId }: { projectId: string }) {
               <h2 id="aws-connections">Conexões AWS</h2>
               <p className={styles.help}>
                 Autorize o infrAI com uma role e credenciais temporárias. O
-                template cria um bucket privado para o estado e uma relação de
-                confiança que você pode revogar na AWS.
+                template configura a autorização da sua conta e cria um bucket
+                privado para o estado. O acesso pode ser revogado na AWS.
               </p>
               {state.connections.map((connection) => (
                 <div className={styles.connection} key={connection.id}>
@@ -248,7 +248,7 @@ function Deployments({ projectId }: { projectId: string }) {
                     <strong>Conta {connection.accountId}</strong>
                     <span>
                       {connection.region} ·{" "}
-                      {connection.verifiedAt
+                      {connection.verifiedAt && connection.oidcIssuer
                         ? "Acesso verificado"
                         : "Aguardando configuração na AWS"}
                     </span>
@@ -282,6 +282,12 @@ function Deployments({ projectId }: { projectId: string }) {
               ))}
               <details open={!state.connections.length}>
                 <summary>Conectar uma conta AWS</summary>
+                <p className={styles.help}>
+                  Baixe o template, crie a stack no CloudFormation da sua conta
+                  e depois verifique o acesso aqui. Se outra conexão já
+                  configurou o provedor OIDC do infrAI nessa conta, marque
+                  OidcProviderAlreadyExists como true nos parâmetros da stack.
+                </p>
                 <form
                   className={styles.form}
                   onSubmit={(event) => void connect(event)}
@@ -348,7 +354,10 @@ function Deployments({ projectId }: { projectId: string }) {
               <details
                 open={
                   !state.environments.length &&
-                  state.connections.some((connection) => connection.verifiedAt)
+                  state.connections.some(
+                    (connection) =>
+                      connection.verifiedAt && connection.oidcIssuer,
+                  )
                 }
               >
                 <summary>Criar ambiente</summary>
@@ -372,7 +381,10 @@ function Deployments({ projectId }: { projectId: string }) {
                         Selecione uma conexão verificada
                       </option>
                       {state.connections
-                        .filter((connection) => connection.verifiedAt)
+                        .filter(
+                          (connection) =>
+                            connection.verifiedAt && connection.oidcIssuer,
+                        )
                         .map((connection) => (
                           <option key={connection.id} value={connection.id}>
                             {connection.accountId} · {connection.region}

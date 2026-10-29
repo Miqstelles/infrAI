@@ -1,86 +1,59 @@
 # Implantação assistida na AWS
 
-Para ativar uma instalação com API no Railway, siga o [passo a passo de AWS, identidade da API e ativação](aws-setup-step-by-step.md).
+O painel **Deploys** permite planejar, aprovar, aplicar e destruir a infraestrutura na conta AWS conectada pelo usuário. A API e um worker dedicado continuam no Railway. O infrAI não precisa de conta AWS, IAM user, access key, ECS, ECR ou Fargate próprios.
 
-O painel **Deploys** de cada projeto gerencia conexões AWS, ambientes, planos de alterações, aprovação, execução e histórico de infraestrutura. O recurso fica desabilitado até o operador configurar o executor e aplicar a migration `20261028120000_aws_deployments`.
+Siga o [passo a passo de configuração](aws-setup-step-by-step.md).
 
-Esta entrega executa infraestrutura Terraform. Build/test da aplicação, publicação de imagens, promoção automática por commit, migrações de banco e health checks da aplicação ainda não fazem parte do pipeline. Para ECS, por exemplo, o pacote precisa receber uma imagem já publicada. O runner nunca instala nem executa scripts do repositório do usuário.
+## Fluxo
 
-## Fluxo do usuário
+1. O usuário informa conta AWS, região e ARN de uma policy de execução compatível com o pacote Terraform.
+2. O infrAI gera um template CloudFormation para essa conexão. O template configura um provedor OIDC, uma IAM role e um bucket privado de estado. Não cria computação, rede ou executor na AWS do usuário.
+3. A role confia no emissor público do infrAI e restringe `aud` e `sub` ao projeto e à conexão exatos. A API testa também que outra conexão é recusada. Um provedor OIDC já criado na mesma conta pode ser reutilizado pelo parâmetro `OidcProviderAlreadyExists=true`.
+4. O usuário cria um ambiente nomeado, escolhe um pacote validado e informa as variáveis. A região é fixada pela conexão. Arquivos e variáveis são cifrados com AES-256-GCM, vinculados ao ambiente.
+5. A API salva a execução e a mensagem de outbox na mesma transação. Redis recebe somente IDs. O worker separado recebe o trabalho, faz uma claim atômica e obtém credenciais temporárias pela API AWS `AssumeRoleWithWebIdentity`, sem credenciais AWS prévias do infrAI.
+6. Cada fase roda em um subprocesso Node/Terraform com diretório temporário e ambiente explícito. O subprocesso não recebe as variáveis de banco, Redis, GitHub, LLM ou a chave de assinatura OIDC do worker. O serviço de implantação processa uma fase por vez; capacidade adicional usa réplicas separadas.
+7. `plan -out=tfplan` gera um plano salvo com SHA-256. O painel exibe endereços e ações, sem valores sensíveis. A aprovação vale por 15 minutos e exige o nome exato do ambiente. Exclusões e substituições exigem reconhecimento do impacto nos dados.
+8. A aprovação cria outra mensagem de outbox com novo ID. O worker aplica somente o plano salvo e confere seu hash. Gerar Terraform ou aprovar um PR não autoriza `apply`.
+9. A destruição reutiliza o snapshot do ambiente, gera `plan -destroy -out=tfplan` e exige nova aprovação. Apenas os recursos gerenciados pelo estado são alcançados. Estado, conexão e histórico são preservados.
 
-1. Abra **Deploys** na conversa do projeto. Informe o ID da conta AWS, região e ARN de uma policy de execução criada/revisada pelo administrador dessa conta. A policy deve permitir apenas os serviços, recursos e `iam:PassRole` necessários ao pacote. O infrAI não escolhe `AdministratorAccess`.
-2. Baixe e revise o template CloudFormation. Na própria conta/região, crie a stack com a capacidade de criar IAM roles nomeadas. Ela cria uma role com `ExternalId` exclusivo da conexão e um bucket privado, criptografado, versionado e com bloqueio de acesso público. Nenhuma chave permanente do usuário é recebida pelo infrAI.
-3. Clique **Verificar acesso**. A API testa a delegação, a conta retornada e as proteções/região do bucket. Também exige que assumir a role sem `ExternalId` seja recusado.
-4. Crie o ambiente com o nome exato desejado. Nome, conta e região não são alterados em um ambiente existente; outro destino exige outro ambiente. Cada ambiente usa `environments/<environmentId>/terraform.tfstate`.
-5. Escolha um pacote validado e informe suas variáveis como JSON. A região é fixada pela conexão. O servidor cifra o snapshot dos arquivos e variáveis com AES-256-GCM, vinculado ao ambiente. Artefatos aceitos com erros não podem executar.
-6. **Planejar implantação** executa `init` com backend remoto e `plan -out=tfplan`. O painel exibe endereços e ações, sem valores sensíveis. O plano salvo recebe SHA-256 e aprovação com validade de 15 minutos.
-7. Para executar, digite o nome exato do ambiente. Exclusões e substituições também exigem reconhecimento do impacto nos dados. A API registra aprovador, horário e hash antes de iniciar a execução do plano salvo. Aprovar arquivos ou abrir PR não autoriza implantação.
-8. **Planejar destruição** reutiliza o snapshot persistido no ambiente e usa `plan -destroy -out=tfplan`. Após revisão, aplica esse plano. A operação alcança os recursos gerenciados pelo estado, incluindo eventual exclusão de bancos/arquivos conforme as configurações e proteções dos recursos. O bucket de estado, a conexão e o histórico ficam preservados.
+A interface segue o padrão de configuração por ambiente, Plan, revisão, Apply/Destroy e logs documentado pelo StackGen. A hospedagem do worker no Railway é uma decisão do infrAI; a documentação do StackGen não foi usada como evidência de seu backend interno.
 
-As políticas da AWS e proteções como `deletion_protection` podem impedir a operação; o infrAI não as desabilita automaticamente. Não existe promessa de destruição sem perda de dados nem rollback automático de infraestrutura.
+## Identidade e estado
 
-## Executor do operador
+A API publica, sem autenticação, somente:
 
-Cada fase usa uma task Fargate efêmera na conta do operador do infrAI. A API apenas coordena; não executa Terraform conectado à AWS dentro do processo HTTP ou dos workers de geração.
+- `/v1/deployments/oidc/.well-known/openid-configuration`;
+- `/v1/deployments/oidc/jwks.json`.
 
-Build da imagem, a partir da raiz:
+Não existe endpoint público de emissão de tokens. A chave privada RSA permanece em segredo na API e no worker. Tokens são RS256, duram dois minutos e usam um subject sem dados pessoais, específico do projeto/conexão. AWS valida assinatura, issuer, audience e subject antes de devolver a sessão temporária. O emissor HTTPS precisa ser estável e acessível pela AWS.
 
-```sh
-docker build --target deployment-runner -t infrai-deployment-runner .
-docker run --rm --network none \
-  --mount "type=bind,source=$PWD/apps/api/test/deployment-runtime-validation.mjs,target=/runner/test/deployment-runtime-validation.mjs,readonly" \
-  --entrypoint node infrai-deployment-runner /runner/test/deployment-runtime-validation.mjs
-```
+O bucket da conexão usa criptografia, versionamento, bloqueio público e recusa transporte sem TLS. Cada ambiente usa `environments/<environmentId>/terraform.tfstate` com `use_lockfile=true`. Planos e manifests são dados sensíveis: ficam no bucket privado em `runs/<runId>/<phase>/`, não no Git ou nos logs. O manifesto usado pelo subprocesso contém somente o snapshot daquela execução e credenciais STS temporárias; a URL de leitura dura 15 minutos e não entra no Redis. Os artefatos de execução e versões antigas expiram após sete dias; o estado não recebe essa expiração.
 
-Publique a imagem no registry do operador e registre uma task definition ECS com **revisão explícita** e a imagem por **digest**. Use um único container chamado `runner`, usuário `node`, Linux, Fargate/`awsvpc`, pelo menos 1 vCPU/2 GiB e armazenamento efêmero. Não configure `taskRoleArn`, variáveis de ambiente, secrets, mounts nem modo privilegiado. O comando é `node /runner/dist/deployment-runner-main.js`. A execution role permite somente pull da imagem e escrita no log group; não é uma task role e suas credenciais não são expostas ao container.
+O template protege a própria role, o bucket e o objeto de estado contra exclusão durante o Terraform. O provedor OIDC é retido ao excluir a stack, pois outras conexões da conta podem compartilhá-lo. A remoção desse provedor deve ser feita pelo dono da conta após verificar os vínculos restantes.
 
-O runner recebe apenas uma URL S3 assinada por 15 minutos, para buscar um manifesto exclusivo da execução. Esse manifesto contém arquivos, variáveis e credenciais STS temporárias da conta de destino, válidas por uma hora. O manifesto e os planos ficam cifrados em repouso no bucket privado do usuário. São dados sensíveis: não publicar URLs, manifests ou planos binários em logs ou Git. O objeto de entrada recebe delete marker ao final; suas versões antigas e os demais artefatos de execução expiram após sete dias. O estado não tem essa expiração.
+## Isolamento e limites
 
-A imagem contém Terraform 1.14.5 e o mirror do provider AWS 6.0.0. O subprocesso recebe ambiente explícito com apenas suas credenciais temporárias e as configurações necessárias ao Terraform. O provider é fixado, usa `allowed_account_ids`, o lockfile é somente leitura e a instalação usa o mirror. Nenhum serviço Nest, banco, Redis ou LLM é inicializado pelo runner.
+O worker é um serviço separado da API e dos workers de geração, com um subprocesso por fase, ambiente reduzido e arquivos temporários removidos ao fim. Isso não é uma VM por usuário. Apenas pacotes gerados e validados pelo infrAI são aceitos: arquivos arbitrários do repositório, módulos externos, provisioners, data sources e funções de leitura de arquivo não são permitidos. O provider AWS e o Terraform são fixados e instalados por mirror, com lockfile somente leitura.
 
-## Configuração da API
+O código da aplicação não é executado pelo runner. Build, publicação de imagem, promoção automática por commit, migração de dados e health check da aplicação continuam fora desta entrega. O pacote precisa receber uma imagem já publicada quando sua arquitetura a exigir.
 
-Configure a identidade AWS do operador pela cadeia de credenciais do SDK, preferencialmente por workload identity/role. Uma hospedagem fora da AWS precisa de uma fonte de credenciais do operador compatível com essa cadeia; fornecer apenas o ARN da role não autentica a API. Não use credenciais de clientes como identidade da plataforma.
+## Concorrência, recuperação e encerramento
 
-```dotenv
-DEPLOYMENTS_ENABLED=true
-DEPLOYMENT_PRINCIPAL_ARN=arn:aws:iam::111111111111:role/infrai-control-plane
-DEPLOYMENT_RUNNER_REGION=sa-east-1
-DEPLOYMENT_ECS_CLUSTER=infrai-executors
-DEPLOYMENT_TASK_DEFINITION=arn:aws:ecs:sa-east-1:111111111111:task-definition/infrai-runner:1
-DEPLOYMENT_SUBNETS=subnet-example1,subnet-example2
-DEPLOYMENT_SECURITY_GROUPS=sg-example
-DEPLOYMENT_ASSIGN_PUBLIC_IP=false
-DEPLOYMENT_ENCRYPTION_KEY=<32 bytes aleatorios em base64>
-```
+- Uma execução ativa por ambiente, com índice único parcial e transações protegidas por projeto.
+- Redis pode reenviar mensagens. A claim persiste o início antes de qualquer processo Terraform, e a mesma fase nunca é executada novamente por uma redelivery, mesmo após expirar o heartbeat.
+- Cada aprovação cria novo `queueJobId`, invalidando entregas antigas do plano. Falha de fila nunca converte uma execução iniciada em uma autorização para repeti-la.
+- Heartbeat a cada dez segundos; o worker interrompe o grupo do subprocesso se não conseguir renovar sua posse por mais de trinta segundos. A API detecta heartbeat antigo e mantém `RECOVERY_REQUIRED` até confirmar o relatório ou o encerramento.
+- Um relatório S3 válido pode concluir a execução após reinício da API. Sem relatório e sem confirmação de encerramento, o ambiente permanece bloqueado para evitar dois applies.
+- SIGTERM/SIGINT e o limite de cinquenta minutos encerram o grupo de processos do job, inclusive processos filhos. Interrupção pode deixar alterações parciais ou lock remoto. Não há `force-unlock`, retry cego ou rollback automático.
+- As mensagens do painel são logs de etapa; stdout/stderr bruto do provider pode conter segredos e não é enviado ao painel.
+- O plano salvo recusa estado Terraform incompatível; drift feito diretamente na AWS e ainda não refletido no estado requer novo planejamento.
+- Projetos com recursos, revisão pendente ou operação ativa não podem ser arquivados. Excluir projeto não destrói infraestrutura.
 
-Gere a chave com `openssl rand -base64 32`, mantenha-a no secret manager do operador e faça backup protegido. Perder ou trocar essa chave sem migrar os snapshots impede recuperar variáveis para novas operações e destruição. Ela deve ser idêntica em todas as réplicas da API. O recurso não possui rotação automática de chave.
+## Banco e compatibilidade
 
-A identidade da API precisa de:
+A migration inicial `20261028120000_aws_deployments` já foi aplicada em produção. A complementar `20261028230000_deployment_oidc_worker`, também aplicada em produção nesta alteração, acrescenta issuer, IDs de fila/execução, heartbeat e encerramento, além da fila `deployment` na outbox. Não remove histórico nem altera o estado AWS. Conexões antigas precisam autorizar o novo template OIDC e verificar novamente; execuções legadas não são retomadas automaticamente.
 
-- `sts:AssumeRole` para as roles de implantação conectadas;
-- `ecs:DescribeTaskDefinition` com `Resource: "*"`, conforme o modelo IAM dessa ação, e `ecs:RunTask` na task definition fixada com condição de cluster;
-- `ecs:DescribeTasks`, `ecs:ListTasks` e `ecs:StopTask` no cluster dedicado;
-- `iam:PassRole` somente para a execution role ECS, condicionada a `ecs-tasks.amazonaws.com`;
-- leitura/escrita do banco de controle via mecanismo já existente do infrAI.
-
-O acesso S3 ocorre com a role assumida do cliente. As subnets precisam de saída para APIs AWS/registry da imagem. Com IP público desabilitado, configure NAT/endpoints apropriados; não há provisionamento automático dessa rede. A API precisa permanecer em execução para reconciliar progresso; o Fargate continua executando se a API reiniciar.
-
-Antes de habilitar, aplique as migrations pelo procedimento habitual do ambiente e publique API/frontend. O backend de geração continua operando com o recurso desligado; a migration também é necessária para a proteção de exclusão de projetos.
-
-## Integridade e recuperação
-
-- Uma operação ativa por ambiente, protegida por transação e índice único parcial. Expiração/cancelamento de plano pendente libera o ambiente.
-- A aprovação troca atomicamente o estado de `AWAITING_APPROVAL` para `APPLYING`; duas requisições não criam duas execuções.
-- O backend S3 usa `use_lockfile=true`. Não há `-lock=false`, `-target`, `force-unlock`, `-auto-approve` nem regeneração implícita do plano aprovado.
-- Um plano salvo aplica as mudanças planejadas e recusa um estado Terraform que se tornou incompatível. Alterações feitas diretamente na AWS e ainda não refletidas no estado exigem um novo planejamento; a validade curta não elimina drift externo.
-- A coordenação reconcilia a cada 15 segundos, em lotes de até cem execuções com oito verificações simultâneas e cursor para percorrer toda a fila ativa. Os logs são mensagens de etapa; stdout/stderr bruto e atributos dos recursos não são enviados ao painel, pois podem conter segredos. Recursos alterados ficam no resumo do plano. Diagnósticos detalhados de provider ainda exigem investigação operacional segura.
-- Se a resposta de `RunTask` se perder, o infrAI procura a task pelo identificador determinístico. Nunca repete `apply` automaticamente. `RECOVERY_REQUIRED` mantém o ambiente bloqueado; a API pode retomar a observação de uma task localizada.
-- O ECS retém tasks encerradas por tempo limitado. Se a task não puder mais ser encontrada, o operador precisa investigar o ECS/CloudTrail, o relatório S3 e o estado remoto antes de resolver o registro de controle. Não há botão de desbloqueio forçado.
-- Terraform tem prazo por comando e a coordenação solicita encerramento da task após 50 minutos. Interrupção pode deixar alterações parciais ou lock remoto: não remover o lock sem confirmar que o executor terminou.
-- Um erro de `apply` marca o ambiente para revisão e mantém o snapshot usado, permitindo novo plano ou plano de destruição. Não há retry cego nem rollback de banco.
-- Projetos com recursos, revisão pendente ou execução ativa não podem ser arquivados. Excluir projeto não destrói infraestrutura.
-- As tabelas novas têm RLS e não permitem acesso direto por `anon`/`authenticated`; operações HTTP verificam o proprietário do projeto.
+As tabelas têm RLS e negam acesso direto a `anon` e `authenticated`. A API verifica propriedade do projeto em cada operação. API, worker de implantação e worker de geração precisam ser atualizados para reconhecer a nova fila antes da ativação.
 
 ## Verificação
 
@@ -88,16 +61,12 @@ Antes de habilitar, aplique as migrations pelo procedimento habitual do ambiente
 pnpm db:validate
 pnpm check:repositories
 pnpm --filter @infrai/api test:deployments
-# Somente com o PostgreSQL descartável e sua URL explícita em AGENT_TEST_DATABASE_URL:
+# PostgreSQL e Redis descartáveis, com URLs explícitas e protegidas nos testes:
 pnpm --filter @infrai/api test:deployments:db
 pnpm typecheck
 pnpm build
 ```
 
-Os testes unitários simulam AWS/CLI e cobrem snapshots cifrados, autorização de execução, confirmação destrutiva, hash do plano, falhas antes/depois do despacho e isolamento do runner. Não equivalem a um ciclo real na AWS. `pnpm demo` permite revisar o painel com operações explicitamente simuladas e sem acesso à nuvem.
+A suíte inclui descoberta/JWKS, assinatura RS256, isolamento do subject, confirmação destrutiva, hash/snapshot, ambiente do subprocesso, encerramento do processo e claims concorrentes. A integração com PostgreSQL/Redis cobre o ciclo plan/apply/destroy e redeliveries com a fronteira AWS simulada. Um ciclo em conta AWS real precisa de autorização/configuração de uma sandbox do usuário.
 
-Verificação local desta entrega: migrations aplicadas em PostgreSQL 18 descartável; seis testes novos de persistência e sete de exclusão de projetos passaram; vinte testes novos do fluxo e quarenta e um de regressão passaram. Builds da API e do frontend, typecheck e verificação de repositories passaram. O navegador confirmou implantação/destruição simuladas, bloqueio por nome do ambiente e reconhecimento obrigatório das exclusões. A imagem Linux do executor foi construída; os vinte testes do fluxo também passaram dentro dela, sem rede. O teste `deployment-runtime-validation.mjs` confirmou com Terraform 1.14.5 e provider AWS 6.0.0 reais que o backend, o override de conta e a configuração do mirror são válidos, com zero erros/avisos. O ciclo em uma conta AWS real continua pendente.
-
-Antes de disponibilizar o recurso para clientes, valide a migration em PostgreSQL descartável, a imagem Linux e um ciclo real `plan → approve → apply → plan destroy → approve → apply` em uma conta sandbox autorizada, incluindo falha parcial e revogação da role. Esses passos não devem usar contas de clientes como ambiente de teste.
-
-Fontes: [delegação AWS e ExternalId](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_common-scenarios_third-party.html), [backend S3](https://developer.hashicorp.com/terraform/language/backend/s3), [planos salvos](https://developer.hashicorp.com/terraform/cli/commands/plan), [ECS RunTask](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_RunTask.html).
+Fontes: [StackGen Plan & Deploy](https://docs.stackgen.com/docs/concepts/iac/plan-and-deploy-saas), [AWS OIDC](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_create_oidc.html), [AssumeRoleWithWebIdentity](https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRoleWithWebIdentity.html), [backend S3](https://developer.hashicorp.com/terraform/language/backend/s3).

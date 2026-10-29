@@ -29,12 +29,13 @@
     "start:worker": "node dist/worker-main.js",
     "dev:worker": "node --env-file ../../.env --watch dist/worker-main.js",
     "test:jobs": "pnpm build && node --test test/jobs.test.mjs",
-    "test:deployments": "pnpm build && node --test test/deployments.test.mjs",
+    "test:deployments": "pnpm build && node --test test/deployments.test.mjs test/deployment-worker.test.mjs",
     "test:deployments:db": "pnpm build && node --test test/deployments-persistence.test.mjs",
-    "test:jobs:integration": "pnpm build && node --test test/jobs.integration.test.mjs"
+    "test:jobs:integration": "pnpm build && node --test test/jobs.integration.test.mjs",
+    "start:deployment-worker": "node dist/deployment-worker-main.js",
+    "test:deployments:integration": "pnpm build && node --test --test-concurrency=1 test/deployments-persistence.test.mjs test/deployment-runtime.test.mjs"
   },
   "dependencies": {
-    "@aws-sdk/client-ecs": "3.1159.0",
     "@aws-sdk/client-s3": "3.1159.0",
     "@aws-sdk/client-sts": "3.1159.0",
     "@aws-sdk/s3-request-presigner": "3.1159.0",

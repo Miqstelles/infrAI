@@ -50,6 +50,27 @@ export class OutboxRepository {
           sanitizedError: { code: "QUEUE_RETRY_EXHAUSTED" },
         },
       });
+    } else if (queue === "deployment") {
+      await this.db.deploymentRun.updateMany({
+        where: {
+          ...where,
+          executionStartedAt: null,
+          status: { in: ["PLANNING", "APPLYING"] },
+        },
+        data: {
+          status: "FAILED",
+          completedAt: new Date(),
+          errorCode: "QUEUE_RETRY_EXHAUSTED",
+        },
+      });
+      await this.db.deploymentRun.updateMany({
+        where: {
+          ...where,
+          executionStartedAt: { not: null },
+          status: { in: ["PLANNING", "APPLYING"] },
+        },
+        data: { status: "RECOVERY_REQUIRED", errorCode: "EXECUTION_UNCERTAIN" },
+      });
     } else {
       await this.db.codebaseArtifact.updateMany({
         where: { ...where, status: "GENERATING" },

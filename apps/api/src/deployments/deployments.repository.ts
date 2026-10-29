@@ -7,6 +7,8 @@ import { PrismaService } from "../database/prisma.service.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import { ACTIVE_RUNS, resultSchema } from "./deployment.contracts.js";
 import type { z } from "zod";
+import { randomUUID } from "node:crypto";
+import { recordJob } from "../jobs/outbox.repository.js";
 
 @Injectable()
 export class DeploymentsRepository {
@@ -57,6 +59,7 @@ export class DeploymentsRepository {
       region: string;
       roleArn: string;
       externalId: string;
+      oidcIssuer?: string;
       bucket: string;
       executionPolicyArn: string;
     },
@@ -75,10 +78,10 @@ export class DeploymentsRepository {
     if (!result) throw new NotFoundException("Conexão AWS não encontrada.");
     return result;
   }
-  verifyConnection(id: string) {
+  verifyConnection(id: string, oidcIssuer: string) {
     return this.db.awsConnection.update({
       where: { id },
-      data: { verifiedAt: new Date() },
+      data: { verifiedAt: new Date(), oidcIssuer },
     });
   }
   async createEnvironment(
@@ -89,7 +92,12 @@ export class DeploymentsRepository {
     return this.db.$transaction(async (tx) => {
       await this.lockProject(tx, ownerId, projectId);
       const connection = await tx.awsConnection.findFirst({
-        where: { id: input.connectionId, projectId, verifiedAt: { not: null } },
+        where: {
+          id: input.connectionId,
+          projectId,
+          verifiedAt: { not: null },
+          oidcIssuer: { not: null },
+        },
       });
       if (!connection)
         throw new ConflictException(
@@ -189,7 +197,16 @@ export class DeploymentsRepository {
         throw new ConflictException(
           "Este ambiente já tem uma operação em andamento. Revise ou cancele o plano pendente.",
         );
-      return tx.deploymentRun.create({ data: { ...input, environmentId } });
+      const queueJobId = await recordJob(tx, "deployment", input.id);
+      return tx.deploymentRun.create({
+        data: {
+          ...input,
+          environmentId,
+          executor: "RAILWAY",
+          queueJobId,
+          logs: ["Aguardando o worker de implantação."],
+        },
+      });
     });
   }
   async run(ownerId: string, projectId: string, id: string) {
@@ -211,9 +228,11 @@ export class DeploymentsRepository {
   ) {
     return this.db.$transaction(async (tx) => {
       await this.lockProject(tx, ownerId, projectId);
+      const queueJobId = randomUUID();
       const result = await tx.deploymentRun.updateMany({
         where: {
           id,
+          executor: "RAILWAY",
           status: "AWAITING_APPROVAL",
           planHash,
           planExpiresAt: { gt: new Date() },
@@ -223,6 +242,13 @@ export class DeploymentsRepository {
           status: "APPLYING",
           phase: "apply",
           taskArn: null,
+          queueJobId,
+          executor: "RAILWAY",
+          executionId: null,
+          executionStartedAt: null,
+          heartbeatAt: null,
+          executorStoppedAt: null,
+          logs: ["Plano aprovado. Aguardando o worker de implantação."],
           phaseStartedAt: new Date(),
           approvedAt: new Date(),
           approvedBy: ownerId,
@@ -232,6 +258,7 @@ export class DeploymentsRepository {
         throw new ConflictException(
           "O plano expirou ou já foi aprovado. Atualize o histórico e gere outro plano se necessário.",
         );
+      await recordJob(tx, "deployment", id, queueJobId);
       // Even a partially applied operation must keep the project accessible.
       const run = await tx.deploymentRun.findUniqueOrThrow({ where: { id } });
       await tx.deploymentEnvironment.update({
@@ -255,43 +282,44 @@ export class DeploymentsRepository {
         "Somente planos aguardando aprovação podem ser cancelados.",
       );
   }
-  attachTask(id: string, phase: string, taskArn: string) {
-    return this.db.deploymentRun.updateMany({
+  async claimExecution(id: string, queueJobId: string) {
+    const executionId = randomUUID();
+    const claimed = await this.db.deploymentRun.updateMany({
       where: {
         id,
-        phase,
-        taskArn: null,
-        status: { in: ["PLANNING", "APPLYING", "RECOVERY_REQUIRED"] },
+        queueJobId,
+        executor: "RAILWAY",
+        executionStartedAt: null,
+        status: { in: ["PLANNING", "APPLYING"] },
       },
       data: {
-        taskArn,
-        status: phase === "plan" ? "PLANNING" : "APPLYING",
-        errorCode: null,
+        executionId,
+        executionStartedAt: new Date(),
+        heartbeatAt: new Date(),
       },
+    });
+    if (claimed.count !== 1) return null;
+    return this.db.deploymentRun.findUniqueOrThrow({
+      where: { id },
+      include: { environment: { include: { connection: true } } },
+    });
+  }
+  heartbeat(id: string, executionId: string) {
+    return this.db.deploymentRun.updateMany({
+      where: { id, executionId, executorStoppedAt: null },
+      data: { heartbeatAt: new Date() },
+    });
+  }
+  stopped(id: string, executionId: string) {
+    return this.db.deploymentRun.updateMany({
+      where: { id, executionId },
+      data: { executorStoppedAt: new Date() },
     });
   }
   markRecovery(id: string, phase: string) {
     return this.db.deploymentRun.updateMany({
       where: { id, phase, status: { in: ["PLANNING", "APPLYING"] } },
       data: { status: "RECOVERY_REQUIRED", errorCode: "EXECUTION_UNCERTAIN" },
-    });
-  }
-  failDispatch(id: string, phase: string) {
-    return this.db.deploymentRun.updateMany({
-      where: {
-        id,
-        phase,
-        taskArn: null,
-        status: { in: ["PLANNING", "APPLYING"] },
-      },
-      data: {
-        status: "FAILED",
-        completedAt: new Date(),
-        errorCode: "EXECUTOR_START_FAILED",
-        logs: [
-          "O executor não pôde ser iniciado. Confira a conexão AWS e a configuração do serviço antes de gerar outro plano.",
-        ],
-      },
     });
   }
   progress(id: string, phase: string, logs: string[]) {

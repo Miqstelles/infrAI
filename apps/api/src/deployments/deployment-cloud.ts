@@ -6,7 +6,7 @@ import {
 import { ConfigService } from "@nestjs/config";
 import {
   STSClient,
-  AssumeRoleCommand,
+  AssumeRoleWithWebIdentityCommand,
   GetCallerIdentityCommand,
 } from "@aws-sdk/client-sts";
 import {
@@ -18,28 +18,22 @@ import {
   GetBucketEncryptionCommand,
   GetBucketLocationCommand,
 } from "@aws-sdk/client-s3";
-import {
-  ECSClient,
-  RunTaskCommand,
-  DescribeTasksCommand,
-  DescribeTaskDefinitionCommand,
-  ListTasksCommand,
-  StopTaskCommand,
-} from "@aws-sdk/client-ecs";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   resultSchema,
-  sha256,
   type DeploymentSnapshot,
 } from "./deployment.contracts.js";
+import { DeploymentIdentity } from "./deployment-identity.js";
 
 export type CloudConnection = {
+  id: string;
+  projectId: string;
   accountId: string;
   region: string;
   roleArn: string;
-  externalId: string;
+  oidcIssuer: string | null;
   bucket: string;
 };
 export type CloudRun = {
@@ -49,50 +43,24 @@ export type CloudRun = {
   phase: string;
   contentHash: string;
   planHash: string | null;
-  taskArn: string | null;
-  phaseStartedAt: Date;
 };
-export class ExecutionUncertainError extends Error {}
 
 @Injectable()
 export class DeploymentCloud {
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly identity: DeploymentIdentity,
+  ) {}
   settings() {
-    const get = (name: string) => this.config.get<string>(name) ?? "";
-    const principalArn = get("DEPLOYMENT_PRINCIPAL_ARN");
-    const region = get("DEPLOYMENT_RUNNER_REGION");
-    const cluster = get("DEPLOYMENT_ECS_CLUSTER");
-    const taskDefinition = get("DEPLOYMENT_TASK_DEFINITION");
-    const subnets = get("DEPLOYMENT_SUBNETS").split(",").filter(Boolean);
-    const securityGroups = get("DEPLOYMENT_SECURITY_GROUPS")
-      .split(",")
-      .filter(Boolean);
-    const key = Buffer.from(get("DEPLOYMENT_ENCRYPTION_KEY"), "base64");
-    if (
-      get("DEPLOYMENTS_ENABLED") !== "true" ||
-      !/^arn:aws:iam::\d{12}:role\/.+$/.test(principalArn) ||
-      !region ||
-      !cluster ||
-      !/^arn:aws:ecs:[\w-]+:\d{12}:task-definition\/[\w-]+:\d+$/.test(
-        taskDefinition,
-      ) ||
-      !subnets.length ||
-      !securityGroups.length ||
-      key.length !== 32
-    )
+    const key = Buffer.from(
+      this.config.get<string>("DEPLOYMENT_ENCRYPTION_KEY") ?? "",
+      "base64",
+    );
+    if (this.config.get("DEPLOYMENTS_ENABLED") !== "true" || key.length !== 32)
       throw new ServiceUnavailableException(
-        "O deploy AWS ainda não foi habilitado neste servidor. A configuração do executor precisa ser concluída.",
+        "O deploy AWS ainda não foi habilitado neste servidor. Configure a identidade OIDC e o worker de implantação.",
       );
-    return {
-      principalArn,
-      region,
-      cluster,
-      taskDefinition,
-      subnets,
-      securityGroups,
-      key,
-      assignPublicIp: get("DEPLOYMENT_ASSIGN_PUBLIC_IP") === "true",
-    };
+    return { key, issuer: this.identity.settings().issuer };
   }
   available() {
     try {
@@ -102,20 +70,31 @@ export class DeploymentCloud {
       return false;
     }
   }
-  async assume(
-    connection: CloudConnection,
-    externalId: string | null = connection.externalId,
-  ) {
-    const client = new STSClient({ region: connection.region, maxAttempts: 2 });
-    const result = await client.send(
-      new AssumeRoleCommand({
+  assertConnection(connection: CloudConnection) {
+    if (
+      connection.oidcIssuer !== this.settings().issuer ||
+      connection.roleArn !==
+        `arn:aws:iam::${connection.accountId}:role/infrai-${connection.id}`
+    )
+      throw new ConflictException(
+        "Atualize a autorização OIDC desta conexão AWS e verifique o acesso novamente.",
+      );
+  }
+  private async exchange(connection: CloudConnection, token: string) {
+    // Web identity federation is unsigned: no operator AWS account, access key,
+    // profile, or ambient AWS credentials are needed by this STS operation.
+    const response = await new STSClient({
+      region: connection.region,
+      maxAttempts: 2,
+    }).send(
+      new AssumeRoleWithWebIdentityCommand({
         RoleArn: connection.roleArn,
         RoleSessionName: `infrai-${randomUUID()}`,
-        ...(externalId === null ? {} : { ExternalId: externalId }),
+        WebIdentityToken: token,
         DurationSeconds: 3600,
       }),
     );
-    const credentials = result.Credentials;
+    const credentials = response.Credentials;
     if (
       !credentials?.AccessKeyId ||
       !credentials.SecretAccessKey ||
@@ -128,13 +107,21 @@ export class DeploymentCloud {
       sessionToken: credentials.SessionToken,
     };
   }
+  async assume(connection: CloudConnection) {
+    this.assertConnection(connection);
+    return this.exchange(connection, await this.identity.token(connection));
+  }
   async verify(connection: CloudConnection) {
-    this.settings();
-    // A third-party role must actually enforce this connection's ExternalId.
-    let acceptsMissingExternalId = false;
+    this.assertConnection(connection);
+    let acceptsAnotherConnection = false;
     try {
-      await this.assume(connection, null);
-      acceptsMissingExternalId = true;
+      const token = await this.identity.token({
+        ...connection,
+        id: randomUUID(),
+        projectId: randomUUID(),
+      });
+      await this.exchange(connection, token);
+      acceptsAnotherConnection = true;
     } catch (error) {
       if (
         !(error instanceof Error) ||
@@ -142,27 +129,27 @@ export class DeploymentCloud {
       )
         throw error;
     }
-    if (acceptsMissingExternalId)
+    if (acceptsAnotherConnection)
       throw new ConflictException(
-        "A role aceita acesso sem ExternalId. Recrie a relação de confiança com o template fornecido.",
+        "A role aceita outra conexão do infrAI. A confiança OIDC precisa restringir audience e subject conforme o template.",
       );
     const credentials = await this.assume(connection);
-    const identity = await new STSClient({
+    const caller = await new STSClient({
       region: connection.region,
       credentials,
     }).send(new GetCallerIdentityCommand({}));
-    if (identity.Account !== connection.accountId)
+    if (caller.Account !== connection.accountId)
       throw new ConflictException("A role pertence a outra conta AWS.");
-    const client = this.s3(connection, credentials);
+    const s3 = this.s3(connection, credentials);
     const input = {
       Bucket: connection.bucket,
       ExpectedBucketOwner: connection.accountId,
     };
     const [versioning, access, encryption, location] = await Promise.all([
-      client.send(new GetBucketVersioningCommand(input)),
-      client.send(new GetPublicAccessBlockCommand(input)),
-      client.send(new GetBucketEncryptionCommand(input)),
-      client.send(new GetBucketLocationCommand(input)),
+      s3.send(new GetBucketVersioningCommand(input)),
+      s3.send(new GetPublicAccessBlockCommand(input)),
+      s3.send(new GetBucketEncryptionCommand(input)),
+      s3.send(new GetBucketLocationCommand(input)),
     ]);
     const block = access.PublicAccessBlockConfiguration;
     if (
@@ -184,40 +171,11 @@ export class DeploymentCloud {
   ) {
     return new S3Client({ region: connection.region, credentials });
   }
-  private ecs() {
-    const settings = this.settings();
-    return new ECSClient({ region: settings.region, maxAttempts: 1 });
-  }
-  private startedBy(run: CloudRun) {
-    return sha256(`${run.id}:${run.phase}`).slice(0, 36);
-  }
-  async launch(
+  async prepare(
     connection: CloudConnection,
     run: CloudRun,
     snapshot: DeploymentSnapshot,
   ) {
-    const settings = this.settings();
-    const ecs = this.ecs();
-    const definition = (
-      await ecs.send(
-        new DescribeTaskDefinitionCommand({
-          taskDefinition: settings.taskDefinition,
-        }),
-      )
-    ).taskDefinition;
-    const container = definition?.containerDefinitions?.[0];
-    if (
-      definition?.taskRoleArn ||
-      definition?.containerDefinitions?.length !== 1 ||
-      container?.name !== "runner" ||
-      !container.image?.includes("@sha256:") ||
-      container.privileged ||
-      container.environment?.length ||
-      container.secrets?.length ||
-      container.mountPoints?.length ||
-      !definition.requiresCompatibilities?.includes("FARGATE")
-    )
-      throw new Error("UNSAFE_RUNNER_DEFINITION");
     const credentials = await this.assume(connection);
     const s3 = this.s3(connection, credentials);
     const prefix = `runs/${run.id}/${run.phase}`;
@@ -245,7 +203,7 @@ export class DeploymentCloud {
         ContentType: "application/json",
       }),
     );
-    const url = await getSignedUrl(
+    return getSignedUrl(
       s3,
       new GetObjectCommand({
         Bucket: connection.bucket,
@@ -254,151 +212,57 @@ export class DeploymentCloud {
       }),
       { expiresIn: 900 },
     );
-    // The task receives only a short-lived URL for this run. No platform task role,
-    // API/database secrets or permanent customer credentials reach the container.
-    const result = await ecs
-      .send(
-        new RunTaskCommand({
-          cluster: settings.cluster,
-          taskDefinition: settings.taskDefinition,
-          launchType: "FARGATE",
-          count: 1,
-          clientToken: this.startedBy(run),
-          startedBy: this.startedBy(run),
-          enableExecuteCommand: false,
-          networkConfiguration: {
-            awsvpcConfiguration: {
-              subnets: settings.subnets,
-              securityGroups: settings.securityGroups,
-              assignPublicIp: settings.assignPublicIp ? "ENABLED" : "DISABLED",
-            },
-          },
-          overrides: {
-            containerOverrides: [
-              {
-                name: "runner",
-                command: ["node", "/runner/dist/deployment-runner-main.js"],
-                environment: [{ name: "INFRAI_INPUT_URL", value: url }],
-              },
-            ],
-          },
-        }),
-      )
-      .catch((error: unknown) => {
-        const response = error as {
-          name?: string;
-          $metadata?: { httpStatusCode?: number };
-        };
-        const status = response.$metadata?.httpStatusCode;
-        if (
-          status &&
-          status >= 400 &&
-          status < 500 &&
-          response.name !== "ConflictException"
-        )
-          throw new Error("EXECUTOR_START_FAILED");
-        throw new ExecutionUncertainError("TASK_DISPATCH_UNCERTAIN");
-      });
-    const taskArn = result.tasks?.[0]?.taskArn;
-    if (!taskArn && result.failures?.length)
-      throw new Error("EXECUTOR_START_FAILED");
-    if (!taskArn) throw new ExecutionUncertainError("TASK_DISPATCH_UNCERTAIN");
-    return taskArn;
-  }
-  async recoverTask(run: CloudRun) {
-    const settings = this.settings();
-    const ecs = this.ecs();
-    // Never relaunch an operation whose RunTask response may have been lost.
-    const matches = await ecs.send(
-      new ListTasksCommand({
-        cluster: settings.cluster,
-        startedBy: this.startedBy(run),
-      }),
-    );
-    if (matches.taskArns?.length === 1) return matches.taskArns[0]!;
-    const stopped = await ecs.send(
-      new ListTasksCommand({
-        cluster: settings.cluster,
-        desiredStatus: "STOPPED",
-        maxResults: 100,
-      }),
-    );
-    if (!stopped.taskArns?.length) return null;
-    const tasks = await ecs.send(
-      new DescribeTasksCommand({
-        cluster: settings.cluster,
-        tasks: stopped.taskArns,
-      }),
-    );
-    const matching = tasks.tasks?.filter(
-      (task) => task.startedBy === this.startedBy(run),
-    );
-    return matching?.length === 1 ? (matching[0]!.taskArn ?? null) : null;
   }
   async inspect(connection: CloudConnection, run: CloudRun) {
-    if (!run.taskArn) return null;
-    const settings = this.settings();
-    const ecs = this.ecs();
-    const result = await ecs.send(
-      new DescribeTasksCommand({
-        cluster: settings.cluster,
-        tasks: [run.taskArn],
-      }),
-    );
-    const task = result.tasks?.find((task) => task.taskArn === run.taskArn);
-    if (!task || task.lastStatus !== "STOPPED") {
-      if (task && Date.now() - run.phaseStartedAt.getTime() > 50 * 60000)
-        await ecs.send(
-          new StopTaskCommand({
-            cluster: settings.cluster,
-            task: run.taskArn,
-            reason: "infrAI execution deadline",
-          }),
-        );
-      if (task) {
-        const credentials = await this.assume(connection);
-        try {
-          const progress = await this.s3(connection, credentials).send(
-            new GetObjectCommand({
-              Bucket: connection.bucket,
-              ExpectedBucketOwner: connection.accountId,
-              Key: `runs/${run.id}/${run.phase}/progress.json`,
-            }),
-          );
-          if ((progress.ContentLength ?? 0) > 100_000) return null;
-          return {
-            progress: z
-              .object({ logs: z.array(z.string().max(500)).max(100) })
-              .parse(JSON.parse(await progress.Body!.transformToString())).logs,
-          };
-        } catch {
-          return null;
-        }
-      }
-      return null;
-    }
-    const credentials = await this.assume(connection);
+    const s3 = this.s3(connection, await this.assume(connection));
+    const base = {
+      Bucket: connection.bucket,
+      ExpectedBucketOwner: connection.accountId,
+    };
     try {
-      const object = await this.s3(connection, credentials).send(
+      const object = await s3.send(
         new GetObjectCommand({
-          Bucket: connection.bucket,
-          ExpectedBucketOwner: connection.accountId,
+          ...base,
           Key: `runs/${run.id}/${run.phase}/result.json`,
         }),
       );
       if ((object.ContentLength ?? 0) > 1_000_000)
         throw new Error("REPORT_TOO_LARGE");
-      const report = resultSchema.parse(
-        JSON.parse(await object.Body!.transformToString()),
-      );
-      return { report };
+      return {
+        report: resultSchema.parse(
+          JSON.parse(await object.Body!.transformToString()),
+        ),
+        progress: null,
+      };
     } catch (error) {
       if (
-        error instanceof Error &&
-        (error.name === "NoSuchKey" || error.name === "NotFound")
+        !(error instanceof Error) ||
+        !["NoSuchKey", "NotFound"].includes(error.name)
       )
-        return { report: null };
-      throw error;
+        throw error;
+    }
+    try {
+      const object = await s3.send(
+        new GetObjectCommand({
+          ...base,
+          Key: `runs/${run.id}/${run.phase}/progress.json`,
+        }),
+      );
+      if ((object.ContentLength ?? 0) > 100_000)
+        throw new Error("PROGRESS_TOO_LARGE");
+      return {
+        report: null,
+        progress: z
+          .object({ logs: z.array(z.string().max(500)).max(100) })
+          .parse(JSON.parse(await object.Body!.transformToString())).logs,
+      };
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !["NoSuchKey", "NotFound"].includes(error.name)
+      )
+        throw error;
+      return { report: null, progress: null };
     }
   }
 }

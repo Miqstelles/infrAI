@@ -1,17 +1,19 @@
 import "reflect-metadata";
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomUUID, generateKeyPairSync } from "node:crypto";
+import { decodeJwt, jwtVerify, createLocalJWKSet } from "jose";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { S3Client } from "@aws-sdk/client-s3";
 import { DeploymentsService } from "../dist/deployments/deployments.service.js";
+import { DeploymentCloud } from "../dist/deployments/deployment-cloud.js";
 import {
-  DeploymentCloud,
-  ExecutionUncertainError,
-} from "../dist/deployments/deployment-cloud.js";
+  DeploymentIdentity,
+  DEPLOYMENT_AUDIENCE,
+  deploymentSubject,
+} from "../dist/deployments/deployment-identity.js";
 import { STSClient } from "@aws-sdk/client-sts";
-import { ECSClient } from "@aws-sdk/client-ecs";
 import {
   openSnapshot,
   sealSnapshot,
@@ -29,6 +31,10 @@ import { PROVIDER_HCL } from "../dist/terraform/dynamic-files.js";
 import { digest } from "../dist/terraform/aws-template.js";
 
 const key = Buffer.alloc(32, 7);
+const issuer = "https://infrai.example.test/v1/deployments/oidc";
+const signingKey = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+}).privateKey.export({ format: "pem", type: "pkcs8" });
 function fixture() {
   const ownerId = randomUUID(),
     projectId = randomUUID(),
@@ -50,7 +56,13 @@ function fixture() {
     artifactId,
     sourceKind: "terraform",
   };
+  const connectionId = randomUUID();
+  const queueJobId = randomUUID();
   const connection = {
+    id: connectionId,
+    projectId,
+    oidcIssuer: issuer,
+    roleArn: `arn:aws:iam::123456789012:role/infrai-${connectionId}`,
     accountId: "123456789012",
     region: "sa-east-1",
     verifiedAt: new Date(),
@@ -65,6 +77,11 @@ function fixture() {
   const run = {
     id: randomUUID(),
     environmentId,
+    queueJobId,
+    executor: "RAILWAY",
+    executionStartedAt: null,
+    heartbeatAt: null,
+    executorStoppedAt: null,
     operation: "DEPLOY",
     status: "AWAITING_APPROVAL",
     snapshot: env.lastSnapshot,
@@ -104,7 +121,9 @@ function fixture() {
     markRecovery: mock.fn(async () => {}),
     failDispatch: mock.fn(async () => {}),
   };
+  const mockJobs = { dispatchAfterCommit: mock.fn(async () => {}) };
   const mockCloud = {
+    assertConnection: mock.fn(),
     settings: () => ({ key }),
     available: () => true,
     launch: mock.fn(async () => "arn:aws:ecs:test:task/1"),
@@ -123,7 +142,13 @@ function fixture() {
     run,
     mockRepository,
     mockCloud,
-    target: new DeploymentsService(mockRepository, mockCloud, mockProjects),
+    mockJobs,
+    target: new DeploymentsService(
+      mockRepository,
+      mockCloud,
+      mockProjects,
+      mockJobs,
+    ),
   };
 }
 
@@ -156,7 +181,7 @@ test("should plan a validated artifact with pinned inputs and the connection reg
   const decoded = openSnapshot(saved.snapshot, key, f.environmentId);
   assert.equal(decoded.variables.aws_region, "sa-east-1");
   assert.equal(saved.contentHash, snapshotHash(decoded));
-  assert.equal(f.mockCloud.launch.mock.callCount(), 1);
+  assert.equal(f.mockJobs.dispatchAfterCommit.mock.callCount(), 1);
   assert.deepEqual(result, { id: saved.id });
   assert.equal(JSON.stringify(saved).includes("secret-do-not-log"), false);
 });
@@ -175,7 +200,7 @@ test("should refuse unvalidated artifacts before starting any cloud operation", 
     }),
     /validado/,
   );
-  assert.equal(f.mockCloud.launch.mock.callCount(), 0);
+  assert.equal(f.mockJobs.dispatchAfterCommit.mock.callCount(), 0);
   assert.equal(f.mockRepository.createRun.mock.callCount(), 0);
 });
 
@@ -220,7 +245,7 @@ test("should require the environment name and acknowledgement for replacements",
     /exclusões/,
   );
   assert.equal(f.mockRepository.approve.mock.callCount(), 0);
-  assert.equal(f.mockCloud.launch.mock.callCount(), 0);
+  assert.equal(f.mockJobs.dispatchAfterCommit.mock.callCount(), 0);
 });
 
 test("should execute once only after persisting the approval for the reviewed hash", async () => {
@@ -240,49 +265,41 @@ test("should execute once only after persisting the approval for the reviewed ha
     f.run.id,
     f.run.planHash,
   ]);
-  assert.equal(f.mockCloud.launch.mock.callCount(), 1);
-  assert.equal(f.mockCloud.launch.mock.calls[0].arguments[1].phase, "apply");
-});
-
-test("should keep an ambiguous dispatch locked without automatically replaying apply", async () => {
-  // Arrange
-  const f = fixture();
-  f.mockCloud.launch = mock.fn(async () => {
-    throw new ExecutionUncertainError();
-  });
-  // Act
-  await f.target.approve(f.ownerId, f.projectId, f.run.id, {
-    planHash: f.run.planHash,
-    confirm: true,
-    environmentName: f.env.name,
-    acknowledgeDataLoss: false,
-  });
-  // Assert
-  assert.equal(f.mockCloud.launch.mock.callCount(), 1);
-  assert.deepEqual(f.mockRepository.markRecovery.mock.calls[0].arguments, [
-    f.run.id,
-    "apply",
+  assert.equal(f.mockJobs.dispatchAfterCommit.mock.callCount(), 1);
+  assert.deepEqual(f.mockJobs.dispatchAfterCommit.mock.calls[0].arguments, [
+    f.run.queueJobId,
   ]);
-  assert.equal(f.mockRepository.failDispatch.mock.callCount(), 0);
 });
 
-test("should release a run if dispatch failed before any task could start", async () => {
+test("should leave a queued request durable without performing AWS work in the API", async () => {
   // Arrange
   const f = fixture();
-  f.mockCloud.launch = mock.fn(async () => {
-    throw new Error("invalid task definition");
-  });
   // Act
   await f.target.plan(f.ownerId, f.projectId, f.environmentId, {
     operation: "DESTROY",
     variables: {},
   });
   // Assert
-  assert.deepEqual(f.mockRepository.failDispatch.mock.calls[0].arguments, [
-    f.mockRepository.createRun.mock.calls[0].arguments[3].id,
-    "plan",
-  ]);
+  assert.equal(f.mockCloud.launch.mock.callCount(), 0);
+  assert.equal(f.mockJobs.dispatchAfterCommit.mock.callCount(), 1);
   assert.equal(f.mockRepository.markRecovery.mock.callCount(), 0);
+});
+
+test("should not try to execute a legacy connection with operator credentials", async () => {
+  // Arrange
+  const f = fixture();
+  f.mockCloud.assertConnection = () => {
+    throw new Error("Atualize a conexão OIDC");
+  };
+  // Act / Assert
+  await assert.rejects(
+    f.target.plan(f.ownerId, f.projectId, f.environmentId, {
+      operation: "DESTROY",
+      variables: {},
+    }),
+    /OIDC/,
+  );
+  assert.equal(f.mockRepository.createRun.mock.callCount(), 0);
 });
 
 test("should not execute an expired or concurrently approved plan", async () => {
@@ -301,7 +318,7 @@ test("should not execute an expired or concurrently approved plan", async () => 
     }),
     /expirou/,
   );
-  assert.equal(f.mockCloud.launch.mock.callCount(), 0);
+  assert.equal(f.mockJobs.dispatchAfterCommit.mock.callCount(), 0);
 });
 
 test("should summarize resource changes without exposing plan values", () => {
@@ -331,23 +348,45 @@ test("should summarize resource changes without exposing plan values", () => {
   assert.equal(JSON.stringify(changes).includes("secret"), false);
 });
 
-test("should generate a private versioned backend and an ExternalId trust condition", () => {
+test("should generate a private versioned backend and a scoped OIDC trust condition", () => {
   // Arrange
   const f = fixture();
   // Act
   const template = awsBootstrap({
     id: f.environmentId,
     bucket: f.env.connection.bucket,
-    externalId: "connection-id",
-    principalArn: "arn:aws:iam::111111111111:role/infrai",
+    projectId: f.projectId,
+    issuer,
     executionPolicyArn: "arn:aws:iam::123456789012:policy/Deployment",
   });
   // Assert
   const role = template.Resources.DeploymentRole.Properties;
   assert.deepEqual(role.AssumeRolePolicyDocument.Statement[0].Condition, {
-    StringEquals: { "sts:ExternalId": "connection-id" },
+    StringEquals: {
+      "infrai.example.test/v1/deployments/oidc:aud": DEPLOYMENT_AUDIENCE,
+      "infrai.example.test/v1/deployments/oidc:sub": deploymentSubject({
+        id: f.environmentId,
+        projectId: f.projectId,
+      }),
+    },
   });
   assert.equal(template.Resources.StateBucket.DeletionPolicy, "Retain");
+  assert.equal(
+    role.AssumeRolePolicyDocument.Statement[0].Action,
+    "sts:AssumeRoleWithWebIdentity",
+  );
+  assert.deepEqual(
+    Object.values(template.Resources)
+      .map((r) => r.Type)
+      .sort(),
+    [
+      "AWS::IAM::OIDCProvider",
+      "AWS::IAM::Role",
+      "AWS::S3::Bucket",
+      "AWS::S3::BucketPolicy",
+    ],
+  );
+  assert.equal(template.Resources.OidcProvider.DeletionPolicy, "Retain");
   assert.equal(
     template.Resources.StateBucket.Properties.VersioningConfiguration.Status,
     "Enabled",
@@ -518,20 +557,96 @@ function cloudFixture() {
   const f = fixture();
   const values = {
     DEPLOYMENTS_ENABLED: "true",
-    DEPLOYMENT_PRINCIPAL_ARN: "arn:aws:iam::111111111111:role/infrai",
-    DEPLOYMENT_RUNNER_REGION: "sa-east-1",
-    DEPLOYMENT_ECS_CLUSTER: "infrai",
-    DEPLOYMENT_TASK_DEFINITION:
-      "arn:aws:ecs:sa-east-1:111111111111:task-definition/runner:1",
-    DEPLOYMENT_SUBNETS: "subnet-test",
-    DEPLOYMENT_SECURITY_GROUPS: "sg-test",
     DEPLOYMENT_ENCRYPTION_KEY: key.toString("base64"),
+    DEPLOYMENT_OIDC_ISSUER: issuer,
+    DEPLOYMENT_OIDC_PRIVATE_KEY_BASE64:
+      Buffer.from(signingKey).toString("base64"),
   };
-  const target = new DeploymentCloud({ get: (name) => values[name] });
-  return { ...f, target, values };
+  const config = { get: (name) => values[name] };
+  const identity = new DeploymentIdentity(config);
+  const target = new DeploymentCloud(config, identity);
+  return { ...f, target, identity, values };
 }
 
-test("should reject a role that does not enforce ExternalId", async (t) => {
+test("should exchange a signed workload identity without operator AWS credentials", async (t) => {
+  // Arrange
+  const f = cloudFixture();
+  let request;
+  t.mock.method(STSClient.prototype, "send", async (command) => {
+    request = command;
+    return {
+      Credentials: {
+        AccessKeyId: "temporary",
+        SecretAccessKey: "secret",
+        SessionToken: "session",
+      },
+    };
+  });
+  // Act
+  const result = await f.target.assume(f.env.connection);
+  // Assert
+  assert.equal(request.constructor.name, "AssumeRoleWithWebIdentityCommand");
+  assert.equal(request.input.RoleArn, f.env.connection.roleArn);
+  const { payload } = await jwtVerify(
+    request.input.WebIdentityToken,
+    createLocalJWKSet(f.identity.jwks()),
+    { issuer, audience: DEPLOYMENT_AUDIENCE },
+  );
+  assert.equal(payload.sub, deploymentSubject(f.env.connection));
+  assert.equal(payload.exp - payload.iat, 120);
+  assert.deepEqual(result, {
+    accessKeyId: "temporary",
+    secretAccessKey: "secret",
+    sessionToken: "session",
+  });
+});
+
+test("should publish only public RSA verification keys and discovery metadata", () => {
+  // Arrange
+  const f = cloudFixture();
+  // Act
+  const keys = f.identity.jwks();
+  const discovery = f.identity.discovery();
+  // Assert
+  assert.deepEqual(Object.keys(keys.keys[0]).sort(), [
+    "alg",
+    "e",
+    "kid",
+    "kty",
+    "n",
+    "use",
+  ]);
+  assert.equal(discovery.issuer, issuer);
+  assert.equal(discovery.jwks_uri, issuer + "/jwks.json");
+  assert.deepEqual(discovery.claims_supported, [
+    "iss",
+    "sub",
+    "aud",
+    "iat",
+    "exp",
+  ]);
+});
+
+test("should refuse issuer changes and unrelated role ARNs before reaching AWS", async (t) => {
+  // Arrange
+  const f = cloudFixture();
+  const send = t.mock.method(STSClient.prototype, "send");
+  // Act / Assert
+  await assert.rejects(
+    f.target.assume({ ...f.env.connection, oidcIssuer: null }),
+    /OIDC/,
+  );
+  await assert.rejects(
+    f.target.assume({
+      ...f.env.connection,
+      roleArn: "arn:aws:iam::123456789012:role/other",
+    }),
+    /OIDC/,
+  );
+  assert.equal(send.mock.callCount(), 0);
+});
+
+test("should reject an OIDC trust that accepts another project or connection", async (t) => {
   // Arrange
   const f = cloudFixture();
   t.mock.method(STSClient.prototype, "send", async () => ({
@@ -542,34 +657,28 @@ test("should reject a role that does not enforce ExternalId", async (t) => {
     },
   }));
   // Act / Assert
-  await assert.rejects(
-    f.target.verify({
-      ...f.env.connection,
-      roleArn: "arn:aws:iam::123456789012:role/test",
-      externalId: "external-test",
-    }),
-    /sem ExternalId/,
-  );
+  await assert.rejects(f.target.verify(f.env.connection), /outra conexão/);
 });
 
-test("should verify delegated account, bucket protections and missing ExternalId denial", async (t) => {
+test("should verify subject isolation, delegated account and backend protections", async (t) => {
   // Arrange
   const f = cloudFixture();
   const requests = [];
   t.mock.method(STSClient.prototype, "send", async (command) => {
-    requests.push(command.input);
     if (command.constructor.name === "GetCallerIdentityCommand")
-      return { Account: "123456789012" };
-    if (command.input.ExternalId === undefined) {
-      const error = new Error("AccessDenied");
+      return { Account: f.env.connection.accountId };
+    const payload = decodeJwt(command.input.WebIdentityToken);
+    requests.push(payload);
+    if (payload.sub !== deploymentSubject(f.env.connection)) {
+      const error = new Error("denied");
       error.name = "AccessDenied";
       throw error;
     }
     return {
       Credentials: {
-        AccessKeyId: "test",
+        AccessKeyId: "temporary",
         SecretAccessKey: "secret",
-        SessionToken: "token",
+        SessionToken: "session",
       },
     };
   });
@@ -585,84 +694,34 @@ test("should verify delegated account, bucket protections and missing ExternalId
     LocationConstraint: "sa-east-1",
   }));
   // Act
-  await f.target.verify({
-    ...f.env.connection,
-    roleArn: "arn:aws:iam::123456789012:role/test",
-    externalId: "external-test",
-  });
+  await f.target.verify(f.env.connection);
   // Assert
-  assert.equal(Object.hasOwn(requests[0], "ExternalId"), false);
-  assert.equal(requests[1].ExternalId, "external-test");
+  assert.notEqual(requests[0].sub, deploymentSubject(f.env.connection));
+  assert.equal(requests[1].sub, deploymentSubject(f.env.connection));
 });
 
-test("should refuse an executor that exposes a platform task role", async (t) => {
+test("should prepare a per-run S3 manifest for the Railway worker", async (t) => {
   // Arrange
   const f = cloudFixture();
-  const requests = [];
-  t.mock.method(ECSClient.prototype, "send", async (command) => {
-    requests.push(command.constructor.name);
-    return {
-      taskDefinition: { taskRoleArn: "arn:aws:iam::111111111111:role/unsafe" },
-    };
-  });
-  // Act / Assert
-  await assert.rejects(
-    f.target.launch(f.env.connection, f.run, f.snapshot),
-    /UNSAFE_RUNNER/,
-  );
-  assert.deepEqual(requests, ["DescribeTaskDefinitionCommand"]);
-});
-
-test("should launch one pinned isolated task with a per-run manifest URL", async (t) => {
-  // Arrange
-  const f = cloudFixture();
-  let request, manifest;
-  t.mock.method(ECSClient.prototype, "send", async (command) => {
-    if (command.constructor.name === "DescribeTaskDefinitionCommand")
-      return {
-        taskDefinition: {
-          containerDefinitions: [
-            {
-              name: "runner",
-              image: `registry/runner@sha256:${"a".repeat(64)}`,
-            },
-          ],
-          requiresCompatibilities: ["FARGATE"],
-        },
-      };
-    request = command.input;
-    return { tasks: [{ taskArn: "arn:task:1" }] };
-  });
+  let manifest;
   t.mock.method(S3Client.prototype, "send", async (command) => {
     manifest = JSON.parse(command.input.Body);
     return {};
   });
   f.target.assume = async () => ({
-    accessKeyId: "test",
+    accessKeyId: "temporary",
     secretAccessKey: "secret",
-    sessionToken: "token",
+    sessionToken: "session",
   });
   // Act
-  const result = await f.target.launch(f.env.connection, f.run, f.snapshot);
+  const url = await f.target.prepare(f.env.connection, f.run, f.snapshot);
   // Assert
-  assert.equal(result, "arn:task:1");
-  assert.equal(request.count, 1);
-  assert.equal(request.enableExecuteCommand, false);
-  assert.equal(request.overrides.containerOverrides[0].environment.length, 1);
-  assert.equal(
-    request.overrides.containerOverrides[0].environment[0].name,
-    "INFRAI_INPUT_URL",
-  );
-  assert.deepEqual(request.overrides.containerOverrides[0].command, [
-    "node",
-    "/runner/dist/deployment-runner-main.js",
-  ]);
+  assert.equal(new URL(url).protocol, "https:");
   assert.equal(
     manifest.stateKey,
     `environments/${f.environmentId}/terraform.tfstate`,
   );
-  assert.equal(JSON.stringify(request).includes("secret-do-not-log"), false);
-  assert.equal(request.taskDefinition, f.values.DEPLOYMENT_TASK_DEFINITION);
+  assert.equal(manifest.credentials.accessKeyId, "temporary");
 });
 
 test("should expose the disabled feature without requiring deployment tables", async () => {

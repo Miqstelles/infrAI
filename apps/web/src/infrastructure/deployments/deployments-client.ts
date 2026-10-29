@@ -5,6 +5,7 @@ export type AwsConnection = {
   accountId: string;
   region: string;
   verifiedAt: string | null;
+  oidcIssuer: string | null;
 };
 export type DeploymentRun = {
   id: string;

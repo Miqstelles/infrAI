@@ -7,10 +7,8 @@ import {
 } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { DeploymentsRepository } from "./deployments.repository.js";
-import {
-  DeploymentCloud,
-  ExecutionUncertainError,
-} from "./deployment-cloud.js";
+import { DeploymentCloud } from "./deployment-cloud.js";
+import { JobsService } from "../jobs/jobs.service.js";
 import { awsBootstrap } from "./aws-bootstrap.js";
 import {
   connectionInput,
@@ -41,6 +39,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
     private readonly repository: DeploymentsRepository,
     private readonly cloud: DeploymentCloud,
     private readonly projects: ProjectsRepository,
+    private readonly jobs: JobsService,
   ) {}
   onModuleInit() {
     if (this.cloud.available()) {
@@ -130,6 +129,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         region: input.region,
         executionPolicyArn: input.executionPolicyArn,
         externalId: randomUUID(),
+        oidcIssuer: settings.issuer,
         roleArn: `arn:aws:iam::${input.accountId}:role/infrai-${id}`,
         bucket: `infrai-state-${input.accountId}-${id}`,
       },
@@ -138,7 +138,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
       connection,
       template: awsBootstrap({
         ...connection,
-        principalArn: settings.principalArn,
+        issuer: settings.issuer,
         executionPolicyArn: input.executionPolicyArn,
       }),
     };
@@ -147,20 +147,26 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
     const connection = await this.repository.connection(ownerId, projectId, id);
     return awsBootstrap({
       ...connection,
-      principalArn: this.cloud.settings().principalArn,
+      issuer: connection.oidcIssuer ?? this.cloud.settings().issuer,
     });
   }
   async verify(ownerId: string, projectId: string, id: string) {
     const connection = await this.repository.connection(ownerId, projectId, id);
     try {
-      await this.cloud.verify(connection);
+      await this.cloud.verify({
+        ...connection,
+        oidcIssuer: connection.oidcIssuer ?? this.cloud.settings().issuer,
+      });
     } catch (error) {
       if (error instanceof ConflictException) throw error;
       throw new ConflictException(
         "Não foi possível verificar o acesso AWS. Confira a stack, a região, a policy de execução e a relação de confiança.",
       );
     }
-    await this.repository.verifyConnection(id);
+    await this.repository.verifyConnection(
+      id,
+      connection.oidcIssuer ?? this.cloud.settings().issuer,
+    );
     return { verified: true };
   }
   createEnvironment(
@@ -190,13 +196,14 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
       throw new ConflictException(
         "Verifique a conexão AWS antes de continuar.",
       );
+    this.cloud.assertConnection(env.connection);
     let snapshot;
     if (input.operation === "DESTROY") {
       if (!env.lastSnapshot)
         throw new ConflictException(
           "Este ambiente ainda não tem uma implantação para destruir.",
         );
-      snapshot = openSnapshot(env.lastSnapshot, key, environmentId);
+      snapshot = openSnapshot(env.lastSnapshot, key, env.id);
     } else {
       if (!input.artifactId || !input.sourceKind)
         throw new ConflictException("Selecione um pacote Terraform validado.");
@@ -268,20 +275,10 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         id: randomUUID(),
         operation: input.operation,
         contentHash: snapshotHash(snapshot),
-        snapshot: sealSnapshot(snapshot, key, environmentId),
+        snapshot: sealSnapshot(snapshot, key, env.id),
       },
     );
-    let dispatched = false;
-    try {
-      const taskArn = await this.cloud.launch(env.connection, run, snapshot);
-      dispatched = true;
-      await this.repository.attachTask(run.id, "plan", taskArn);
-    } catch (error) {
-      if (dispatched || error instanceof ExecutionUncertainError)
-        await this.repository.markRecovery(run.id, "plan");
-      else await this.repository.failDispatch(run.id, "plan");
-      // Keep the durable run and the environment lock. Never replay RunTask here.
-    }
+    await this.jobs.dispatchAfterCommit(run.queueJobId);
     return { id: run.id };
   }
   async approve(
@@ -301,6 +298,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
       throw new ConflictException(
         "O plano não está disponível para aprovação. Atualize o histórico e gere outro plano se necessário.",
       );
+    this.cloud.assertConnection(run.environment.connection);
     const changes = changesSchema.parse(run.changes);
     if (input.environmentName !== run.environment.name)
       throw new ConflictException(
@@ -322,20 +320,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
       id,
       input.planHash,
     );
-    let dispatched = false;
-    try {
-      const taskArn = await this.cloud.launch(
-        run.environment.connection,
-        approved,
-        snapshot,
-      );
-      dispatched = true;
-      await this.repository.attachTask(id, "apply", taskArn);
-    } catch (error) {
-      if (dispatched || error instanceof ExecutionUncertainError)
-        await this.repository.markRecovery(id, "apply");
-      else await this.repository.failDispatch(id, "apply");
-    }
+    await this.jobs.dispatchAfterCommit(approved.queueJobId);
     return { id };
   }
   async cancel(ownerId: string, projectId: string, id: string) {
@@ -361,22 +346,22 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
     }
     if (!["PLANNING", "APPLYING", "RECOVERY_REQUIRED"].includes(run.status))
       return;
-    if (!run.taskArn) {
-      const taskArn = await this.cloud.recoverTask(run);
-      if (taskArn) {
-        await this.repository.attachTask(run.id, run.phase, taskArn);
-        run.taskArn = taskArn;
-      } else {
-        if (Date.now() - run.phaseStartedAt.getTime() > 5 * 60000)
-          await this.repository.markRecovery(run.id, run.phase);
-        return;
-      }
+    if (run.executor !== "RAILWAY") {
+      await this.repository.markRecovery(run.id, run.phase);
+      return;
     }
+    if (!run.executionStartedAt) return; // A durable queued job is not a lost execution.
     const result = await this.cloud.inspect(run.environment.connection, run);
-    if (result && "report" in result)
+    if (result.report)
       await this.repository.finish(run.id, run.phase, result.report);
-    else if (result && "progress" in result)
-      await this.repository.progress(run.id, run.phase, result.progress);
+    else if (run.executorStoppedAt)
+      await this.repository.finish(run.id, run.phase, null);
+    else {
+      if (result.progress)
+        await this.repository.progress(run.id, run.phase, result.progress);
+      if (!run.heartbeatAt || Date.now() - run.heartbeatAt.getTime() > 90_000)
+        await this.repository.markRecovery(run.id, run.phase);
+    }
   }
   async reconcile() {
     if (this.reconciling || !this.cloud.available()) return;

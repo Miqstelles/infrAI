@@ -113,7 +113,7 @@ Capacidade separada da geração na qual o Usuário revisa e autoriza a aplicaç
 _Evitar_: Geração Terraform, deploy automático
 
 **Conexão AWS**:
-Autorização revogável do Usuário que permite ao infrAI operar infraestrutura em uma conta AWS identificada e em uma região escolhida.
+Autorização revogável do Usuário que permite ao infrAI operar infraestrutura em sua conta AWS identificada e em uma região escolhida, sem compartilhar chaves permanentes.
 _Evitar_: Login AWS, chave do usuário
 
 **Ambiente de Implantação**:

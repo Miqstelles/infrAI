@@ -16,6 +16,7 @@ export async function handleDemoDeployments({
   if (!states.has(project.id)) {
     const connection = {
       id: randomUUID(),
+      oidcIssuer: "https://demo.example.test/v1/deployments/oidc",
       accountId: "123456789012",
       region: "sa-east-1",
       verifiedAt: new Date().toISOString(),
@@ -55,6 +56,7 @@ export async function handleDemoDeployments({
   if (action === "/connections") {
     const connection = {
       id: randomUUID(),
+      oidcIssuer: "https://demo.example.test/v1/deployments/oidc",
       accountId: body.accountId,
       region: body.region,
       verifiedAt: null,
