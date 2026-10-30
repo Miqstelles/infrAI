@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 // Only called by the localhost demo server; never imports AWS clients.
 const states = new Map();
 const ssoAuthorizations = new Map();
+const consoleAuthorizations = new Map();
 export async function handleDemoDeployments({
   req,
   res,
@@ -54,6 +55,83 @@ export async function handleDemoDeployments({
     return true;
   };
   if (!action) return respond(200, state);
+  if (action === "/console/start") {
+    const id = randomUUID();
+    consoleAuthorizations.set(id, {
+      projectId: project.id,
+      status: "PENDING",
+      connectionId: body.connectionId,
+    });
+    return respond(200, {
+      id,
+      authorizationUrl:
+        "https://us-east-1.signin.aws.amazon.com/v1/authorize?demo=true",
+      expiresAt: new Date(Date.now() + 600000).toISOString(),
+      demoCode: "DEMO-CONSOLE",
+    });
+  }
+  if (action.startsWith("/console/")) {
+    const id = action.split("/")[2],
+      auth = consoleAuthorizations.get(id);
+    if (!auth || auth.projectId !== project.id)
+      return respond(404, { message: "Login não encontrado." });
+    if (action.endsWith("/cancel")) {
+      auth.status = "CANCELLED";
+      return respond(200, { cancelled: true });
+    }
+    if (action.endsWith("/exchange")) {
+      if (body.code !== "DEMO-CONSOLE")
+        return respond(400, {
+          message: "Use o código DEMO-CONSOLE na demonstração.",
+        });
+      auth.status = "GRANTED";
+      return respond(200, {
+        accountId: "123456789012",
+        identityArn: "arn:aws:iam::123456789012:user/Demo",
+        expiresAt: new Date(Date.now() + 900000).toISOString(),
+      });
+    }
+    if (auth.status !== "GRANTED")
+      return respond(409, { message: "Conclua o login primeiro." });
+    if (action.endsWith("/policies"))
+      return respond(200, {
+        policies:
+          body.scope === "AWS"
+            ? [
+                {
+                  arn: "arn:aws:iam::aws:policy/PowerUserAccess",
+                  name: "PowerUserAccess",
+                },
+              ]
+            : [
+                {
+                  arn: "arn:aws:iam::123456789012:policy/InfraIDeployment",
+                  name: "InfraIDeployment",
+                },
+              ],
+        marker: null,
+      });
+    if (action.endsWith("/connect")) {
+      if (!body.confirmDelegation)
+        return respond(400, { message: "Confirme a delegação." });
+      let connection = state.connections.find(
+        (c) => c.id === auth.connectionId,
+      );
+      if (!connection) {
+        connection = { id, accountId: "123456789012", region: body.region };
+        state.connections.push(connection);
+      }
+      Object.assign(connection, {
+        authMode: "OIDC",
+        onboardingMethod: "CONSOLE",
+        oidcIssuer: "https://demo.example.test/v1/deployments/oidc",
+        executionPolicyArn: body.executionPolicyArn,
+        verifiedAt: new Date().toISOString(),
+      });
+      auth.status = "CONNECTED";
+      return respond(200, { id: connection.id, verified: true });
+    }
+  }
   if (action === "/sso/start") {
     const id = randomUUID();
     ssoAuthorizations.set(id, {

@@ -6,6 +6,8 @@ export type AwsConnection = {
   region: string;
   verifiedAt: string | null;
   oidcIssuer: string | null;
+  onboardingMethod?: "MANUAL" | "CONSOLE";
+  executionPolicyArn?: string | null;
   authMode?: "OIDC" | "SSO";
   ssoRoleName?: string | null;
   ssoSession?: { status: string; startUrl: string; region: string } | null;

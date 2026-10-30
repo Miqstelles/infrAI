@@ -2,7 +2,7 @@
 
 O painel **Deploys** permite planejar, aprovar, aplicar e destruir a infraestrutura na conta AWS conectada pelo usuário. A API e um worker dedicado continuam no Railway. O infrAI não precisa de conta AWS, IAM user, access key, ECS, ECR ou Fargate próprios.
 
-Siga o [passo a passo de configuração](aws-setup-step-by-step.md). Para organizações com IAM Identity Center, há a opção de [conectar por AWS SSO](aws-sso.md), escolhendo conta/perfil após login no site da AWS. A conexão manual com role/OIDC continua disponível.
+Siga o [passo a passo de configuração](aws-setup-step-by-step.md). Para login comum no console, use [a autorização por código temporário](aws-console-login.md), que descobre a conta e prepara a delegação OIDC sem entrada manual de ID ou senha no infrAI. Para organizações com IAM Identity Center, há a opção de [conectar por AWS SSO](aws-sso.md), escolhendo conta/perfil após login no site da AWS. A conexão manual com role/OIDC continua disponível.
 
 ## Fluxo
 

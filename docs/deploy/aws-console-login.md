@@ -1,0 +1,39 @@
+# Conectar pelo console AWS com código temporário
+
+Este é o caminho principal para quem entra no console AWS com e-mail/senha, usuário IAM ou federação. O IAM Identity Center permanece uma opção para organizações com portal SSO. O infrAI não precisa de uma conta AWS própria.
+
+## Experiência
+
+1. No projeto, abra **Deploys → Conectar sua conta AWS → Preparar login na AWS**.
+2. Clique **Entrar na AWS**. O navegador abre o fluxo remoto oficial de AWS Sign-In, equivalente ao protocolo de `aws login --remote`. A senha e o MFA são informados somente no domínio AWS.
+3. Copie o código temporário completo que a AWS mostrar e cole no campo do infrAI. O código contém `state` e um authorization code de uso único, codificados em base64. Não cole senha, access key nem secret key.
+4. O backend valida `state` e PKCE e troca o código com uma prova DPoP ES256 vinculada à sessão. AWS devolve credenciais temporárias. `GetCallerIdentity` descobre a conta e a identidade; o usuário confere esses dados sem digitar ID da conta.
+5. Escolha uma policy existente da conta ou uma policy gerenciada pela AWS. Não há policy administrativa selecionada por padrão. Escolha também a região dos recursos.
+6. Revise e confirme a preparação do provedor OIDC, de uma role vinculada ao projeto/conexão e de um bucket privado de estado. A identidade autenticada precisa permitir as ações IAM e S3 necessárias. O infrAI não aumenta as permissões dessa identidade nem pede sua senha.
+7. Depois de verificar o acesso OIDC, o backend descarta as credenciais do login do console. Os próximos Plan/Apply/Destroy usam a role OIDC e continuam exigindo revisão e aprovação no painel.
+
+O fluxo é transparente sobre usar a autorização remota das ferramentas AWS. Não se apresenta como um aplicativo OAuth web registrado com callback próprio. Login IAM pode exigir a policy `SignInLocalDevelopmentAccess`, conforme a configuração AWS; login bem-sucedido, sozinho, também não concede permissões IAM/S3 para preparar a delegação.
+
+## Preparação e limites
+
+A autorização inicial consulta policies, configura um provedor OIDC (ou reutiliza o da instalação), cria a role nomeada `infrai-<connectionId>`, anexa somente a policy escolhida e acrescenta as proteções do estado. A role restringe audience e subject ao projeto e à conexão. O bucket usa criptografia, versionamento, bloqueio público e policy de proteção. Nenhum ECS, ECR, VPC ou executor é criado na AWS do usuário.
+
+Uma role existente com o mesmo nome e sem a tag de propriedade da conexão é recusada, sem sobrescrita. Erros de preparação preservam os identificadores; **Retomar autorização** permite obter outro código para concluir o mesmo destino. Conta, região e policy não mudam silenciosamente durante a retomada.
+
+As credenciais do console ficam cifradas com AES-256-GCM, vinculadas ao owner/projeto/autorização. O login pendente expira em dez minutos e a concessão em até quinze minutos. PKCE, chave privada DPoP, ID token e refresh token são descartados na troca bem-sucedida; a sessão do console nunca é entregue ao worker ou ao Terraform. Depois da configuração, a concessão cifrada é removida. O acesso durável é a delegação OIDC revogável pelo dono da conta.
+
+## Instalação
+
+A migration `20261030180000_aws_console_login` acrescenta `aws_console_authorizations`, com RLS e sem acesso direto de `anon`/`authenticated`, e registra o método de onboarding da conexão. As configurações já existentes `DEPLOYMENTS_ENABLED`, `DEPLOYMENT_ENCRYPTION_KEY`, `DEPLOYMENT_OIDC_ISSUER` e `DEPLOYMENT_OIDC_PRIVATE_KEY_BASE64` continuam sendo usadas, compartilhadas entre API e worker conforme o guia existente.
+
+Aplique migrations antes de publicar a release. O incidente de GET deployments em 30/10 foi causado por `20261030140000_aws_sso` não aplicada, produzindo Prisma `P2022`. A migration foi aplicada e a leitura de produção foi revalidada. O serviço passa a responder manutenção (`503`, `DEPLOYMENT_SCHEMA_NOT_READY`) em vez de um erro interno opaco quando detecta schema de deploy incompleto.
+
+Em 30/10/2026, a migration complementar `20261030180000_aws_console_login` também foi aplicada em produção. A releitura confirmou a consulta de conexões, ambientes e artefatos, RLS habilitado e ausência de acesso direto à nova tabela pelos papéis `anon` e `authenticated`. O código da nova interface e dos endpoints precisa acompanhar a publicação da release; aplicar a migration, isoladamente, não publica essa funcionalidade.
+
+## Verificação
+
+Os testes usam o SDK real para serializar a troca, verificar a prova DPoP e confirmar a ausência de SigV4 com credenciais operadoras. AWS Sign-In, IAM e STS são simulados nos testes do fluxo. Testes com PostgreSQL descartável cobrem claims concorrentes, owner/projeto, retomada idempotente e limpeza dos segredos após concluir. A demonstração local usa códigos fictícios e não abre a AWS nem cria recursos.
+
+Um ciclo real de autorização e criação da delegação ainda precisa ser testado pela interface com a conta sandbox do usuário. As validações locais não comprovam que a identidade da conta tem as policies IAM/S3 exigidas.
+
+Fontes: [AWS: login remoto do console](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html), [AuthorizeOAuth2Access](https://docs.aws.amazon.com/signin/latest/APIReference/API_dataplane-signin_AuthorizeOAuth2Access.html), [CreateOAuth2Token](https://docs.aws.amazon.com/signin/latest/APIReference/API_dataplane-signin_CreateOAuth2Token.html), [implementação oficial do AWS CLI](https://github.com/aws/aws-cli/blob/v2/awscli/customizations/login/utils.py).

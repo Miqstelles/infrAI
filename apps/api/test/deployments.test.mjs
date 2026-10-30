@@ -740,3 +740,16 @@ test("should expose the disabled feature without requiring deployment tables", a
   });
   assert.equal(f.mockRepository.artifacts.mock.callCount(), 0);
 });
+
+test("should report a pending deployment schema as maintenance instead of HTTP 500", async () => {
+  const f = fixture();
+  f.mockRepository.list = async () => {
+    throw Object.assign(new Error("missing column"), { code: "P2022" });
+  };
+  await assert.rejects(
+    f.target.status(f.ownerId, f.projectId),
+    (error) =>
+      error.getStatus() === 503 &&
+      error.getResponse().code === "DEPLOYMENT_SCHEMA_NOT_READY",
+  );
+});

@@ -92,6 +92,8 @@ Abra um projeto e clique em **Deploys**. A tela deve permitir preparar uma conex
 
 ## 7. O usuário autoriza sua própria AWS
 
+Para quem entra pelo console AWS comum, o fluxo principal é **Conectar sua conta AWS**, com um [código temporário de autorização](aws-console-login.md). O ID é descoberto, e a delegação é preparada após confirmação. Aplique antes a migration `20261030180000_aws_console_login`.
+
 Para organizações com IAM Identity Center, use **Conectar com AWS SSO**, conforme o [guia de SSO](aws-sso.md). O login descobre contas e perfis e não exige ID digitado, senha no infrAI ou template CloudFormation. Esse modo usa a mesma chave de cifragem e precisa da migration `20261030140000_aws_sso`.
 
 O procedimento manual abaixo continua disponível em **Conexão manual com role (avançado)**.

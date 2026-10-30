@@ -208,6 +208,12 @@ export class DeploymentCloud {
     if (connection.authMode !== "SSO")
       throw new ConflictException("Conexão SSO necessária.");
     const credentials = await this.assume(connection);
+    await this.prepareState(connection, credentials);
+  }
+  async prepareState(
+    connection: CloudConnection,
+    credentials: Awaited<ReturnType<DeploymentCloud["assume"]>>,
+  ) {
     const caller = await new STSClient({
       region: connection.region,
       credentials,

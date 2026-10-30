@@ -59,6 +59,7 @@ real. Ele não faz parte do build do frontend nem da API.
 - [Configuração do GitHub App](github/configuracao-do-github-app.md)
 - [Deploy da API NestJS no Railway](deploy/railway-api.md)
 - [Implantação assistida na conta AWS do usuário](deploy/aws-assisted-deployments.md)
+- [Conexão pelo console AWS com código temporário](deploy/aws-console-login.md)
 - [Conexão por AWS IAM Identity Center (SSO)](deploy/aws-sso.md)
 - [Consultor GLM: configuração, limites e testes](ia/integracao-glm.md)
 - [Leitura do código, Terraform AWS e entrega por PR](ia/terraform-github.md)

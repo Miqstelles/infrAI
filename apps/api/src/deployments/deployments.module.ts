@@ -10,6 +10,9 @@ import { DeploymentIdentityController } from "./deployment-identity.controller.j
 import { SsoRepository } from "./sso.repository.js";
 import { SsoService } from "./sso.service.js";
 import { SsoController } from "./sso.controller.js";
+import { ConsoleRepository } from "./console.repository.js";
+import { ConsoleService } from "./console.service.js";
+import { ConsoleController } from "./console.controller.js";
 
 @Module({
   imports: [AuthModule, RepositoriesModule],
@@ -17,6 +20,7 @@ import { SsoController } from "./sso.controller.js";
     DeploymentsController,
     DeploymentIdentityController,
     SsoController,
+    ConsoleController,
   ],
   providers: [
     DeploymentsRepository,
@@ -25,6 +29,8 @@ import { SsoController } from "./sso.controller.js";
     DeploymentIdentity,
     SsoRepository,
     SsoService,
+    ConsoleRepository,
+    ConsoleService,
   ],
   exports: [
     DeploymentsRepository,

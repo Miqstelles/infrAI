@@ -62,11 +62,26 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         environments: [],
         artifacts: [],
       };
-    const [state, artifacts] = await Promise.all([
-      this.repository.list(ownerId, projectId),
-      this.artifactOptions(ownerId, projectId),
-    ]);
-    return { enabled: true, ...state, artifacts };
+    try {
+      const [state, artifacts] = await Promise.all([
+        this.repository.list(ownerId, projectId),
+        this.artifactOptions(ownerId, projectId),
+      ]);
+      return { enabled: true, ...state, artifacts };
+    } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        ["P2021", "P2022"].includes(String(error.code))
+      )
+        throw new ServiceUnavailableException({
+          code: "DEPLOYMENT_SCHEMA_NOT_READY",
+          message:
+            "O servidor precisa atualizar a estrutura de deploy. Tente novamente após a atualização.",
+        });
+      throw error;
+    }
   }
   private async artifactOptions(ownerId: string, projectId: string) {
     const candidates = await this.repository.artifacts(ownerId, projectId);

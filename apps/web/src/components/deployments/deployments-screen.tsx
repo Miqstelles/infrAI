@@ -28,6 +28,7 @@ import {
   type AwsConnection,
   usableConnection,
 } from "../../infrastructure/deployments/deployments-client";
+import { ConsoleConnection } from "./console-connection";
 import { SsoConnection } from "./sso-connection";
 import { downloadBlob } from "../../lib/zip";
 import styles from "./deployments.module.css";
@@ -43,6 +44,9 @@ export function DeploymentsScreen({ projectId }: { projectId: string }) {
 
 function Deployments({ projectId }: { projectId: string }) {
   const router = useRouter();
+  const [consoleResume, setConsoleResume] = useState<AwsConnection | null>(
+    null,
+  );
   const [reconnect, setReconnect] = useState<AwsConnection | null>(null);
   const [state, setState] = useState<DeploymentState | null>(null);
   const [error, setError] = useState("");
@@ -246,6 +250,14 @@ function Deployments({ projectId }: { projectId: string }) {
                 acesso utiliza credenciais temporárias e as permissões que você
                 conceder.
               </p>
+              <ConsoleConnection
+                key={consoleResume?.id ?? "console-new"}
+                projectId={projectId}
+                resume={consoleResume}
+                demo={state.demo ?? false}
+                onChanged={() => reload()}
+                onDone={() => setConsoleResume(null)}
+              />
               <details open={reconnect ? true : undefined}>
                 <summary>Entrar pelo SSO da empresa (opcional)</summary>
                 <SsoConnection
@@ -272,7 +284,17 @@ function Deployments({ projectId }: { projectId: string }) {
                     </span>
                   </div>
                   <div className={styles.actions}>
-                    {connection.authMode === "SSO" ? (
+                    {connection.onboardingMethod === "CONSOLE" ? (
+                      !connection.verifiedAt ? (
+                        <button
+                          className="btn btn-secondary"
+                          disabled={busy}
+                          onClick={() => setConsoleResume(connection)}
+                        >
+                          Retomar autorização
+                        </button>
+                      ) : null
+                    ) : connection.authMode === "SSO" ? (
                       <button
                         className="btn btn-secondary"
                         disabled={busy}

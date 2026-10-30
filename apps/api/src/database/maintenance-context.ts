@@ -12,6 +12,7 @@ import { TerraformRepository } from "../terraform/terraform.repository.js";
 import { DeploymentsRepository } from "../deployments/deployments.repository.js";
 import { OutboxRepository } from "../jobs/outbox.repository.js";
 import { SsoRepository } from "../deployments/sso.repository.js";
+import { ConsoleRepository } from "../deployments/console.repository.js";
 
 // Explicit connection supplied by a guarded seed/test entrypoint; never loads .env.
 export function createMaintenanceContext(connectionString: string) {
@@ -37,6 +38,7 @@ export function createMaintenanceContext(connectionString: string) {
       deployments: new DeploymentsRepository(db),
       outbox: new OutboxRepository(db),
       sso: new SsoRepository(db),
+      consoleLogin: new ConsoleRepository(db),
     },
     disconnect: () => db.$disconnect(),
   };
