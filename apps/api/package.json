@@ -33,10 +33,14 @@
     "test:deployments:db": "pnpm build && node --test test/deployments-persistence.test.mjs",
     "test:jobs:integration": "pnpm build && node --test test/jobs.integration.test.mjs",
     "start:deployment-worker": "node dist/deployment-worker-main.js",
-    "test:deployments:integration": "pnpm build && node --test --test-concurrency=1 test/deployments-persistence.test.mjs test/deployment-runtime.test.mjs"
+    "test:deployments:integration": "pnpm build && node --test --test-concurrency=1 test/deployments-persistence.test.mjs test/deployment-runtime.test.mjs",
+    "test:aws-sso": "pnpm build && node --test test/aws-sso.test.mjs",
+    "test:aws-sso:db": "pnpm build && node --test test/aws-sso-persistence.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1159.0",
+    "@aws-sdk/client-sso": "3.1159.0",
+    "@aws-sdk/client-sso-oidc": "3.1159.0",
     "@aws-sdk/client-sts": "3.1159.0",
     "@aws-sdk/s3-request-presigner": "3.1159.0",
     "@nestjs/common": "12.1.0",

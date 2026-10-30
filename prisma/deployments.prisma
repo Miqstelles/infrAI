@@ -4,18 +4,48 @@ model AwsConnection {
   projectId          String                  @map("project_id") @db.Uuid
   accountId          String                  @map("account_id") @db.Char(12)
   region             String                  @db.VarChar(30)
-  roleArn            String                  @map("role_arn") @db.VarChar(512)
+  roleArn            String?                 @map("role_arn") @db.VarChar(512)
   externalId         String                  @map("external_id") @db.Uuid
   oidcIssuer         String?                 @map("oidc_issuer") @db.VarChar(512)
-  executionPolicyArn String                  @map("execution_policy_arn") @db.VarChar(512)
+  executionPolicyArn String?                 @map("execution_policy_arn") @db.VarChar(512)
+  authMode           String                  @default("OIDC") @map("auth_mode") @db.VarChar(10)
+  ssoRoleName        String?                 @map("sso_role_name") @db.VarChar(256)
+  ssoSessionId       String?                 @unique @map("sso_session_id") @db.Uuid
   bucket             String                  @unique @db.VarChar(63)
   verifiedAt         DateTime?               @map("verified_at") @db.Timestamptz(6)
   createdAt          DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
   project            Project                 @relation(fields: [projectId], references: [id], onDelete: Restrict)
   environments       DeploymentEnvironment[]
+  ssoSession         AwsSsoSession?          @relation(fields: [ssoSessionId], references: [id], onDelete: Restrict)
 
   @@index([projectId])
   @@map("aws_connections")
+  @@schema("public")
+}
+
+/// Opaque device and refresh tokens are encrypted; never exposed through HTTP.
+model AwsSsoSession {
+  id              String         @id @db.Uuid
+  projectId       String         @map("project_id") @db.Uuid
+  ownerId         String         @map("owner_id") @db.Uuid
+  reconnectId     String?        @map("reconnect_id") @db.Uuid
+  startUrl        String         @map("start_url") @db.VarChar(512)
+  region          String         @db.VarChar(30)
+  status          String         @default("PENDING") @db.VarChar(20)
+  encryptedData   String?        @map("encrypted_data") @db.Text
+  intervalSeconds Int            @map("interval_seconds")
+  nextPollAt      DateTime       @map("next_poll_at") @db.Timestamptz(6)
+  expiresAt       DateTime       @map("expires_at") @db.Timestamptz(6)
+  revision        Int            @default(0)
+  leaseId         String?        @map("lease_id") @db.Uuid
+  lockedUntil     DateTime?      @map("locked_until") @db.Timestamptz(6)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  project         Project        @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  connection      AwsConnection?
+
+  @@index([ownerId, projectId, status])
+  @@index([expiresAt])
+  @@map("aws_sso_sessions")
   @@schema("public")
 }
 

@@ -42,6 +42,7 @@ model Project {
   sourceInspections      SourceInspection[]
   codebaseArtifact       CodebaseArtifact?
   awsConnections         AwsConnection[]
+  awsSsoSessions         AwsSsoSession[]
   deploymentEnvironments DeploymentEnvironment[]
 
   @@index([ownerId, archivedAt])

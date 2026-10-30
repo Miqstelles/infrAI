@@ -32,12 +32,25 @@ export class DeploymentsRepository {
     const [connections, environments] = await Promise.all([
       this.db.awsConnection.findMany({
         where: { projectId },
+        omit: { ssoSessionId: true },
+        include: {
+          ssoSession: {
+            select: { status: true, startUrl: true, region: true },
+          },
+        },
         orderBy: { createdAt: "desc" },
       }),
       this.db.deploymentEnvironment.findMany({
         where: { projectId },
         include: {
-          connection: true,
+          connection: {
+            omit: { ssoSessionId: true },
+            include: {
+              ssoSession: {
+                select: { status: true, startUrl: true, region: true },
+              },
+            },
+          },
           runs: {
             orderBy: { createdAt: "desc" },
             take: 20,
@@ -78,7 +91,7 @@ export class DeploymentsRepository {
     if (!result) throw new NotFoundException("Conexão AWS não encontrada.");
     return result;
   }
-  verifyConnection(id: string, oidcIssuer: string) {
+  verifyConnection(id: string, oidcIssuer: string | null) {
     return this.db.awsConnection.update({
       where: { id },
       data: { verifiedAt: new Date(), oidcIssuer },
@@ -96,7 +109,14 @@ export class DeploymentsRepository {
           id: input.connectionId,
           projectId,
           verifiedAt: { not: null },
-          oidcIssuer: { not: null },
+          OR: [
+            {
+              authMode: "SSO",
+              ssoSessionId: { not: null },
+              ssoSession: { status: "CONNECTED" },
+            },
+            { authMode: "OIDC", oidcIssuer: { not: null } },
+          ],
         },
       });
       if (!connection)
@@ -119,7 +139,9 @@ export class DeploymentsRepository {
   async environment(ownerId: string, projectId: string, id: string) {
     const result = await this.db.deploymentEnvironment.findFirst({
       where: { id, projectId, project: { ownerId, archivedAt: null } },
-      include: { connection: true },
+      include: {
+        connection: { include: { ssoSession: { select: { status: true } } } },
+      },
     });
     if (!result) throw new NotFoundException("Ambiente não encontrado.");
     return result;
@@ -215,7 +237,15 @@ export class DeploymentsRepository {
         id,
         environment: { projectId, project: { ownerId, archivedAt: null } },
       },
-      include: { environment: { include: { connection: true } } },
+      include: {
+        environment: {
+          include: {
+            connection: {
+              include: { ssoSession: { select: { status: true } } },
+            },
+          },
+        },
+      },
     });
     if (!run) throw new NotFoundException("Execução não encontrada.");
     return run;

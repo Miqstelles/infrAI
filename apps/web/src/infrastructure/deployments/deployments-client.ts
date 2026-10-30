@@ -6,7 +6,15 @@ export type AwsConnection = {
   region: string;
   verifiedAt: string | null;
   oidcIssuer: string | null;
+  authMode?: "OIDC" | "SSO";
+  ssoRoleName?: string | null;
+  ssoSession?: { status: string; startUrl: string; region: string } | null;
 };
+export const usableConnection = (connection: AwsConnection) =>
+  !!connection.verifiedAt &&
+  (connection.authMode === "SSO"
+    ? connection.ssoSession?.status === "CONNECTED"
+    : !!connection.oidcIssuer);
 export type DeploymentRun = {
   id: string;
   operation: "DEPLOY" | "DESTROY";

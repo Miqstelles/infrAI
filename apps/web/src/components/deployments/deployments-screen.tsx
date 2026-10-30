@@ -25,7 +25,10 @@ import {
   deploymentStatus,
   type DeploymentState,
   type DeploymentRun,
+  type AwsConnection,
+  usableConnection,
 } from "../../infrastructure/deployments/deployments-client";
+import { SsoConnection } from "./sso-connection";
 import { downloadBlob } from "../../lib/zip";
 import styles from "./deployments.module.css";
 
@@ -40,6 +43,7 @@ export function DeploymentsScreen({ projectId }: { projectId: string }) {
 
 function Deployments({ projectId }: { projectId: string }) {
   const router = useRouter();
+  const [reconnect, setReconnect] = useState<AwsConnection | null>(null);
   const [state, setState] = useState<DeploymentState | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -238,31 +242,55 @@ function Deployments({ projectId }: { projectId: string }) {
             >
               <h2 id="aws-connections">Conexões AWS</h2>
               <p className={styles.help}>
-                Autorize o infrAI com uma role e credenciais temporárias. O
-                template configura a autorização da sua conta e cria um bucket
-                privado para o estado. O acesso pode ser revogado na AWS.
+                Autorize o infrAI a gerenciar os recursos da sua conta AWS. O
+                acesso utiliza credenciais temporárias e as permissões que você
+                conceder.
               </p>
+              <details open={reconnect ? true : undefined}>
+                <summary>Entrar pelo SSO da empresa (opcional)</summary>
+                <SsoConnection
+                  key={reconnect?.id ?? "new"}
+                  projectId={projectId}
+                  reconnect={reconnect}
+                  demo={state.demo ?? false}
+                  onChanged={() => reload()}
+                  onDone={() => setReconnect(null)}
+                />
+              </details>
               {state.connections.map((connection) => (
                 <div className={styles.connection} key={connection.id}>
                   <div>
                     <strong>Conta {connection.accountId}</strong>
                     <span>
                       {connection.region} ·{" "}
-                      {connection.verifiedAt && connection.oidcIssuer
+                      {connection.authMode === "SSO"
+                        ? `AWS SSO · ${connection.ssoRoleName} · `
+                        : ""}
+                      {usableConnection(connection)
                         ? "Acesso verificado"
                         : "Aguardando configuração na AWS"}
                     </span>
                   </div>
                   <div className={styles.actions}>
-                    <button
-                      className="btn btn-secondary"
-                      disabled={busy}
-                      onClick={() =>
-                        void act(() => downloadTemplate(connection.id))
-                      }
-                    >
-                      <Download size={15} /> Template
-                    </button>
+                    {connection.authMode === "SSO" ? (
+                      <button
+                        className="btn btn-secondary"
+                        disabled={busy}
+                        onClick={() => setReconnect(connection)}
+                      >
+                        Reconectar SSO
+                      </button>
+                    ) : (
+                      <button
+                        className="btn btn-secondary"
+                        disabled={busy}
+                        onClick={() =>
+                          void act(() => downloadTemplate(connection.id))
+                        }
+                      >
+                        <Download size={15} /> Template
+                      </button>
+                    )}
                     <button
                       className="btn btn-secondary"
                       disabled={busy}
@@ -280,8 +308,8 @@ function Deployments({ projectId }: { projectId: string }) {
                   </div>
                 </div>
               ))}
-              <details open={!state.connections.length}>
-                <summary>Conectar uma conta AWS</summary>
+              <details>
+                <summary>Conexão manual com role (avançado)</summary>
                 <p className={styles.help}>
                   Baixe o template, crie a stack no CloudFormation da sua conta
                   e depois verifique o acesso aqui. Se outra conexão já
@@ -354,10 +382,7 @@ function Deployments({ projectId }: { projectId: string }) {
               <details
                 open={
                   !state.environments.length &&
-                  state.connections.some(
-                    (connection) =>
-                      connection.verifiedAt && connection.oidcIssuer,
-                  )
+                  state.connections.some(usableConnection)
                 }
               >
                 <summary>Criar ambiente</summary>
@@ -381,10 +406,7 @@ function Deployments({ projectId }: { projectId: string }) {
                         Selecione uma conexão verificada
                       </option>
                       {state.connections
-                        .filter(
-                          (connection) =>
-                            connection.verifiedAt && connection.oidcIssuer,
-                        )
+                        .filter(usableConnection)
                         .map((connection) => (
                           <option key={connection.id} value={connection.id}>
                             {connection.accountId} · {connection.region}
@@ -394,12 +416,7 @@ function Deployments({ projectId }: { projectId: string }) {
                   </label>
                   <button
                     className="btn btn-primary"
-                    disabled={
-                      busy ||
-                      !state.connections.some(
-                        (connection) => connection.verifiedAt,
-                      )
-                    }
+                    disabled={busy || !state.connections.some(usableConnection)}
                   >
                     Criar ambiente
                   </button>

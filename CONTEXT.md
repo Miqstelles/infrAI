@@ -131,3 +131,7 @@ _Evitar_: Plano de Infraestrutura, recomendação
 **Destruição de Ambiente**:
 Operação explicitamente aprovada que remove os recursos gerenciados pelo estado de um Ambiente de Implantação, preservando sua conexão e seu histórico.
 _Evitar_: Excluir Projeto, desconectar AWS
+
+**Conexão AWS por SSO**:
+Autorização obtida pelo portal IAM Identity Center da organização, com uma conta e um perfil escolhidos entre os acessos já atribuídos ao Usuário. A reconexão renova essa autorização sem alterar o destino dos ambientes.
+_Evitar_: Senha AWS no infrAI, criação de conta AWS

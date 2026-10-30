@@ -17,6 +17,14 @@ import {
   GetPublicAccessBlockCommand,
   GetBucketEncryptionCommand,
   GetBucketLocationCommand,
+  HeadBucketCommand,
+  CreateBucketCommand,
+  PutPublicAccessBlockCommand,
+  PutBucketEncryptionCommand,
+  PutBucketVersioningCommand,
+  PutBucketPolicyCommand,
+  PutBucketLifecycleConfigurationCommand,
+  type BucketLocationConstraint,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "node:crypto";
@@ -25,6 +33,7 @@ import {
   resultSchema,
   type DeploymentSnapshot,
 } from "./deployment.contracts.js";
+import { SsoService, reauthenticate } from "./sso.service.js";
 import { DeploymentIdentity } from "./deployment-identity.js";
 
 export type CloudConnection = {
@@ -32,7 +41,11 @@ export type CloudConnection = {
   projectId: string;
   accountId: string;
   region: string;
-  roleArn: string;
+  roleArn: string | null;
+  authMode?: string;
+  ssoSessionId?: string | null;
+  ssoRoleName?: string | null;
+  ssoSession?: { status: string } | null;
   oidcIssuer: string | null;
   bucket: string;
 };
@@ -50,6 +63,7 @@ export class DeploymentCloud {
   constructor(
     private readonly config: ConfigService,
     private readonly identity: DeploymentIdentity,
+    private readonly sso?: SsoService,
   ) {}
   settings() {
     const key = Buffer.from(
@@ -58,9 +72,15 @@ export class DeploymentCloud {
     );
     if (this.config.get("DEPLOYMENTS_ENABLED") !== "true" || key.length !== 32)
       throw new ServiceUnavailableException(
-        "O deploy AWS ainda não foi habilitado neste servidor. Configure a identidade OIDC e o worker de implantação.",
+        "O deploy AWS ainda não foi habilitado neste servidor. Configure a chave de cifragem e o worker de implantação.",
       );
-    return { key, issuer: this.identity.settings().issuer };
+    return {
+      key,
+      issuer: (this.config.get<string>("DEPLOYMENT_OIDC_ISSUER") ?? "").replace(
+        /\/+$/,
+        "",
+      ),
+    };
   }
   available() {
     try {
@@ -70,9 +90,21 @@ export class DeploymentCloud {
       return false;
     }
   }
+  oidcIssuer() {
+    return this.identity.settings().issuer;
+  }
   assertConnection(connection: CloudConnection) {
+    if (connection.authMode === "SSO") {
+      if (
+        !connection.ssoSessionId ||
+        !connection.ssoRoleName ||
+        (connection.ssoSession && connection.ssoSession.status !== "CONNECTED")
+      )
+        throw reauthenticate();
+      return;
+    }
     if (
-      connection.oidcIssuer !== this.settings().issuer ||
+      connection.oidcIssuer !== this.oidcIssuer() ||
       connection.roleArn !==
         `arn:aws:iam::${connection.accountId}:role/infrai-${connection.id}`
     )
@@ -88,7 +120,7 @@ export class DeploymentCloud {
       maxAttempts: 2,
     }).send(
       new AssumeRoleWithWebIdentityCommand({
-        RoleArn: connection.roleArn,
+        RoleArn: connection.roleArn!,
         RoleSessionName: `infrai-${randomUUID()}`,
         WebIdentityToken: token,
         DurationSeconds: 3600,
@@ -109,30 +141,37 @@ export class DeploymentCloud {
   }
   async assume(connection: CloudConnection) {
     this.assertConnection(connection);
+    if (connection.authMode === "SSO") {
+      if (!this.sso)
+        throw new ServiceUnavailableException("AWS SSO indisponível.");
+      return this.sso.credentials(connection);
+    }
     return this.exchange(connection, await this.identity.token(connection));
   }
   async verify(connection: CloudConnection) {
     this.assertConnection(connection);
-    let acceptsAnotherConnection = false;
-    try {
-      const token = await this.identity.token({
-        ...connection,
-        id: randomUUID(),
-        projectId: randomUUID(),
-      });
-      await this.exchange(connection, token);
-      acceptsAnotherConnection = true;
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !["AccessDenied", "AccessDeniedException"].includes(error.name)
-      )
-        throw error;
+    if (connection.authMode !== "SSO") {
+      let acceptsAnotherConnection = false;
+      try {
+        const token = await this.identity.token({
+          ...connection,
+          id: randomUUID(),
+          projectId: randomUUID(),
+        });
+        await this.exchange(connection, token);
+        acceptsAnotherConnection = true;
+      } catch (error) {
+        if (
+          !(error instanceof Error) ||
+          !["AccessDenied", "AccessDeniedException"].includes(error.name)
+        )
+          throw error;
+      }
+      if (acceptsAnotherConnection)
+        throw new ConflictException(
+          "A role aceita outra conexão do infrAI. A confiança OIDC precisa restringir audience e subject conforme o template.",
+        );
     }
-    if (acceptsAnotherConnection)
-      throw new ConflictException(
-        "A role aceita outra conexão do infrAI. A confiança OIDC precisa restringir audience e subject conforme o template.",
-      );
     const credentials = await this.assume(connection);
     const caller = await new STSClient({
       region: connection.region,
@@ -164,6 +203,125 @@ export class DeploymentCloud {
       throw new ConflictException(
         "O bucket de estado precisa estar na região selecionada, privado, criptografado e com versionamento habilitado.",
       );
+  }
+  async ensureSsoState(connection: CloudConnection) {
+    if (connection.authMode !== "SSO")
+      throw new ConflictException("Conexão SSO necessária.");
+    const credentials = await this.assume(connection);
+    const caller = await new STSClient({
+      region: connection.region,
+      credentials,
+    }).send(new GetCallerIdentityCommand({}));
+    if (caller.Account !== connection.accountId)
+      throw new ConflictException(
+        "A identidade AWS não corresponde à conta selecionada.",
+      );
+    const s3 = this.s3(connection, credentials);
+    const base = {
+      Bucket: connection.bucket,
+      ExpectedBucketOwner: connection.accountId,
+    };
+    try {
+      await s3.send(new HeadBucketCommand(base));
+    } catch (error) {
+      const failure = error as {
+        name?: string;
+        $metadata?: { httpStatusCode?: number };
+      };
+      if (
+        failure.$metadata?.httpStatusCode !== 404 &&
+        !["NotFound", "NoSuchBucket"].includes(failure.name ?? "")
+      )
+        throw error;
+      await s3.send(
+        new CreateBucketCommand({
+          Bucket: connection.bucket,
+          ...(connection.region === "us-east-1"
+            ? {}
+            : {
+                CreateBucketConfiguration: {
+                  LocationConstraint:
+                    connection.region as BucketLocationConstraint,
+                },
+              }),
+        }),
+      );
+    }
+    await s3.send(
+      new PutPublicAccessBlockCommand({
+        ...base,
+        PublicAccessBlockConfiguration: {
+          BlockPublicAcls: true,
+          BlockPublicPolicy: true,
+          IgnorePublicAcls: true,
+          RestrictPublicBuckets: true,
+        },
+      }),
+    );
+    await s3.send(
+      new PutBucketEncryptionCommand({
+        ...base,
+        ServerSideEncryptionConfiguration: {
+          Rules: [
+            { ApplyServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } },
+          ],
+        },
+      }),
+    );
+    await s3.send(
+      new PutBucketVersioningCommand({
+        ...base,
+        VersioningConfiguration: { Status: "Enabled" },
+      }),
+    );
+    await s3.send(
+      new PutBucketPolicyCommand({
+        ...base,
+        Policy: JSON.stringify({
+          Version: "2012-10-17",
+          Statement: [
+            {
+              Effect: "Deny",
+              Principal: "*",
+              Action: "s3:*",
+              Resource: [
+                `arn:aws:s3:::${connection.bucket}`,
+                `arn:aws:s3:::${connection.bucket}/*`,
+              ],
+              Condition: { Bool: { "aws:SecureTransport": "false" } },
+            },
+            {
+              Effect: "Deny",
+              Principal: "*",
+              Action: "s3:DeleteBucket",
+              Resource: `arn:aws:s3:::${connection.bucket}`,
+            },
+            {
+              Effect: "Deny",
+              Principal: "*",
+              Action: ["s3:DeleteObject", "s3:DeleteObjectVersion"],
+              Resource: `arn:aws:s3:::${connection.bucket}/environments/*/terraform.tfstate`,
+            },
+          ],
+        }),
+      }),
+    );
+    await s3.send(
+      new PutBucketLifecycleConfigurationCommand({
+        ...base,
+        LifecycleConfiguration: {
+          Rules: [
+            {
+              ID: "ExpireRunArtifacts",
+              Status: "Enabled",
+              Filter: { Prefix: "runs/" },
+              Expiration: { Days: 7 },
+              NoncurrentVersionExpiration: { NoncurrentDays: 7 },
+            },
+          ],
+        },
+      }),
+    );
   }
   private s3(
     connection: CloudConnection,

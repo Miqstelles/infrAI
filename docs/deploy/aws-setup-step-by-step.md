@@ -92,6 +92,10 @@ Abra um projeto e clique em **Deploys**. A tela deve permitir preparar uma conex
 
 ## 7. O usuário autoriza sua própria AWS
 
+Para organizações com IAM Identity Center, use **Conectar com AWS SSO**, conforme o [guia de SSO](aws-sso.md). O login descobre contas e perfis e não exige ID digitado, senha no infrAI ou template CloudFormation. Esse modo usa a mesma chave de cifragem e precisa da migration `20261030140000_aws_sso`.
+
+O procedimento manual abaixo continua disponível em **Conexão manual com role (avançado)**.
+
 1. Na conta AWS sandbox, prepare uma policy com as permissões dos recursos que o pacote pretende gerenciar. Para o primeiro teste, use um pacote pequeno de S3 com nomes de bucket específicos.
 2. No painel do infrAI, abra **Conectar uma conta AWS** e informe ID da conta, região e ARN dessa policy.
 3. Baixe o template.

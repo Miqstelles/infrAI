@@ -118,7 +118,10 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
     projectId: string,
     input: z.infer<typeof connectionInput>,
   ) {
-    const settings = this.cloud.settings();
+    const settings = {
+      ...this.cloud.settings(),
+      issuer: this.cloud.oidcIssuer(),
+    };
     const id = randomUUID();
     const connection = await this.repository.createConnection(
       ownerId,
@@ -145,27 +148,41 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
   }
   async template(ownerId: string, projectId: string, id: string) {
     const connection = await this.repository.connection(ownerId, projectId, id);
+    if (connection.authMode === "SSO" || !connection.executionPolicyArn)
+      throw new ConflictException(
+        "Conexões SSO não precisam de template CloudFormation.",
+      );
     return awsBootstrap({
       ...connection,
-      issuer: connection.oidcIssuer ?? this.cloud.settings().issuer,
+      executionPolicyArn: connection.executionPolicyArn,
+      issuer: connection.oidcIssuer ?? this.cloud.oidcIssuer(),
     });
   }
   async verify(ownerId: string, projectId: string, id: string) {
     const connection = await this.repository.connection(ownerId, projectId, id);
     try {
+      if (connection.authMode === "SSO" && !connection.verifiedAt)
+        await this.cloud.ensureSsoState(connection);
       await this.cloud.verify({
         ...connection,
-        oidcIssuer: connection.oidcIssuer ?? this.cloud.settings().issuer,
+        oidcIssuer:
+          connection.authMode === "SSO"
+            ? null
+            : (connection.oidcIssuer ?? this.cloud.oidcIssuer()),
       });
     } catch (error) {
       if (error instanceof ConflictException) throw error;
       throw new ConflictException(
-        "Não foi possível verificar o acesso AWS. Confira a stack, a região, a policy de execução e a relação de confiança.",
+        connection.authMode === "SSO"
+          ? "Não foi possível preparar o estado AWS. O perfil SSO precisa permitir criar e configurar o bucket de estado. Verifique as permissões e tente novamente."
+          : "Não foi possível verificar o acesso AWS. Confira a stack, a região, a policy de execução e a relação de confiança.",
       );
     }
     await this.repository.verifyConnection(
       id,
-      connection.oidcIssuer ?? this.cloud.settings().issuer,
+      connection.authMode === "SSO"
+        ? null
+        : (connection.oidcIssuer ?? this.cloud.oidcIssuer()),
     );
     return { verified: true };
   }
@@ -338,7 +355,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
     return { refreshed: true };
   }
   private async reconcileRun(
-    run: Awaited<ReturnType<DeploymentsRepository["run"]>>,
+    run: Awaited<ReturnType<DeploymentsRepository["pending"]>>[number],
   ) {
     if (run.status === "AWAITING_APPROVAL") {
       await this.repository.expire(run.id);

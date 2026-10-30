@@ -3,6 +3,20 @@
   background: var(--bg);
   color: var(--ink);
 }
+.sso {
+  margin: 24px 0;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.ssoSteps {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 20px 0;
+}
 .main {
   width: min(100% - 48px, 1040px);
   margin: 32px auto 80px;
@@ -283,4 +297,20 @@
   .actions > button {
     flex: 1 1 auto;
   }
+}
+
+.deployForm input:not([type="checkbox"]) {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  color: var(--ink);
+  background: var(--surface, var(--bg));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+}
+.deployForm label.checkbox,
+.approval label.checkbox {
+  flex-direction: row;
+  align-items: flex-start;
 }
