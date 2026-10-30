@@ -90,12 +90,44 @@ export function consoleAuthorizationUrl(verifier: string, state: string) {
   });
   return `${CONSOLE_BASE}/v1/authorize?${params}`;
 }
+export class ConsoleCodeError extends Error {
+  constructor(
+    readonly code: "INVALID_CONSOLE_CODE_FORMAT" | "CONSOLE_STATE_MISMATCH",
+  ) {
+    super(code);
+    this.name = "ConsoleCodeError";
+  }
+}
 export function parseConsoleCode(value: string, expectedState: string) {
-  if (!/^[A-Za-z0-9+/=_-]+$/.test(value))
-    throw new Error("INVALID_CONSOLE_CODE");
-  const params = new URLSearchParams(
-    Buffer.from(value, "base64").toString("utf8"),
-  );
+  if (!value || value.length > 4096)
+    throw new ConsoleCodeError("INVALID_CONSOLE_CODE_FORMAT");
+  let params: URLSearchParams;
+  if (value.trim().startsWith("https://")) {
+    let url: URL;
+    try {
+      url = new URL(value.trim());
+    } catch {
+      throw new ConsoleCodeError("INVALID_CONSOLE_CODE_FORMAT");
+    }
+    if (
+      url.origin !== CONSOLE_BASE ||
+      url.pathname !== "/v1/sessions/confirmation" ||
+      url.username ||
+      url.password ||
+      url.hash
+    )
+      throw new ConsoleCodeError("INVALID_CONSOLE_CODE_FORMAT");
+    params = url.searchParams;
+  } else {
+    // Copying a wrapped code can introduce spaces/newlines. Like aws login,
+    // decode the complete base64 envelope before checking its state.
+    const encoded = value.replace(/[\t\n\r ]/g, "");
+    if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded))
+      throw new ConsoleCodeError("INVALID_CONSOLE_CODE_FORMAT");
+    params = new URLSearchParams(
+      Buffer.from(encoded, "base64").toString("utf8"),
+    );
+  }
   const state = params.get("state") ?? "",
     code = params.get("code") ?? "";
   const a = Buffer.from(state),
@@ -103,11 +135,12 @@ export function parseConsoleCode(value: string, expectedState: string) {
   if (
     params.getAll("state").length !== 1 ||
     params.getAll("code").length !== 1 ||
-    a.length !== b.length ||
-    !timingSafeEqual(a, b) ||
+    !state ||
     !code ||
     code.length > 512
   )
-    throw new Error("INVALID_CONSOLE_CODE");
+    throw new ConsoleCodeError("INVALID_CONSOLE_CODE_FORMAT");
+  if (a.length !== b.length || !timingSafeEqual(a, b))
+    throw new ConsoleCodeError("CONSOLE_STATE_MISMATCH");
   return code;
 }

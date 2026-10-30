@@ -37,10 +37,12 @@ import {
   deploymentSubject,
 } from "./deployment-identity.js";
 import { awsBootstrap } from "./aws-bootstrap.js";
+import { logEvent } from "../observability/logging.js";
 import {
   CONSOLE_BASE,
   CONSOLE_AUTH_REGION,
   CONSOLE_CLIENT_ID,
+  ConsoleCodeError,
   consoleAuthorizationUrl,
   parseConsoleCode,
   sealConsole,
@@ -210,10 +212,22 @@ export class ConsoleService implements OnModuleInit, OnModuleDestroy {
     let code: string;
     try {
       code = parseConsoleCode(value, data.state);
-    } catch {
-      throw new BadRequestException(
-        "Código inválido ou de outro login. Copie o código completo da página AWS aberta por este fluxo.",
-      );
+    } catch (error) {
+      const causeCode =
+        error instanceof ConsoleCodeError
+          ? error.code
+          : "INVALID_CONSOLE_CODE_FORMAT";
+      logEvent("warn", "deployment.console_code_rejected", {
+        projectId,
+        code: causeCode,
+      });
+      throw new BadRequestException({
+        code: causeCode,
+        message:
+          causeCode === "CONSOLE_STATE_MISMATCH"
+            ? "Este código pertence a outro login AWS. Cancele este login, prepare um novo e use a página AWS aberta por ele."
+            : "Não foi possível ler o código AWS. Use o botão Copiar da página de confirmação e cole o código completo, ou cole o endereço completo dessa página.",
+      });
     }
     const leaseId = await this.repository.claim(id, "PENDING");
     if (!leaseId)

@@ -6,7 +6,7 @@ Este é o caminho principal para quem entra no console AWS com e-mail/senha, usu
 
 1. No projeto, abra **Deploys → Conectar sua conta AWS → Preparar login na AWS**.
 2. Clique **Entrar na AWS**. O navegador abre o fluxo remoto oficial de AWS Sign-In, equivalente ao protocolo de `aws login --remote`. A senha e o MFA são informados somente no domínio AWS.
-3. Copie o código temporário completo que a AWS mostrar e cole no campo do infrAI. O código contém `state` e um authorization code de uso único, codificados em base64. Não cole senha, access key nem secret key.
+3. Use o botão **Copiar** da página de confirmação AWS e cole o código temporário completo no campo do infrAI. O código contém `state` e um authorization code de uso único, codificados em base64; espaços e quebras de linha de cópia são aceitos. Como alternativa, cole o endereço completo da página `https://us-east-1.signin.aws.amazon.com/v1/sessions/confirmation`, incluindo os parâmetros de código e sessão. Não cole senha, access key nem secret key.
 4. O backend valida `state` e PKCE e troca o código com uma prova DPoP ES256 vinculada à sessão. AWS devolve credenciais temporárias. `GetCallerIdentity` descobre a conta e a identidade; o usuário confere esses dados sem digitar ID da conta.
 5. Escolha uma policy existente da conta ou uma policy gerenciada pela AWS. Não há policy administrativa selecionada por padrão. Escolha também a região dos recursos.
 6. Revise e confirme a preparação do provedor OIDC, de uma role vinculada ao projeto/conexão e de um bucket privado de estado. A identidade autenticada precisa permitir as ações IAM e S3 necessárias. O infrAI não aumenta as permissões dessa identidade nem pede sua senha.
@@ -35,5 +35,7 @@ Em 30/10/2026, a migration complementar `20261030180000_aws_console_login` tamb�
 Os testes usam o SDK real para serializar a troca, verificar a prova DPoP e confirmar a ausência de SigV4 com credenciais operadoras. AWS Sign-In, IAM e STS são simulados nos testes do fluxo. Testes com PostgreSQL descartável cobrem claims concorrentes, owner/projeto, retomada idempotente e limpeza dos segredos após concluir. A demonstração local usa códigos fictícios e não abre a AWS nem cria recursos.
 
 Um ciclo real de autorização e criação da delegação ainda precisa ser testado pela interface com a conta sandbox do usuário. As validações locais não comprovam que a identidade da conta tem as policies IAM/S3 exigidas.
+
+Se a leitura do código falhar, `INVALID_CONSOLE_CODE_FORMAT` orienta copiar o conteúdo completo. `CONSOLE_STATE_MISMATCH` indica código de outro login: cancele a tentativa e abra uma nova página AWS a partir do infrAI. A normalização de cópia e a alternativa por URL sempre mantêm a validação de `state` antes de qualquer chamada AWS. O diagnóstico registra apenas a categoria da falha e o projeto, sem código, URL de autorização ou valores de sessão.
 
 Fontes: [AWS: login remoto do console](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html), [AuthorizeOAuth2Access](https://docs.aws.amazon.com/signin/latest/APIReference/API_dataplane-signin_AuthorizeOAuth2Access.html), [CreateOAuth2Token](https://docs.aws.amazon.com/signin/latest/APIReference/API_dataplane-signin_CreateOAuth2Token.html), [implementação oficial do AWS CLI](https://github.com/aws/aws-cli/blob/v2/awscli/customizations/login/utils.py).

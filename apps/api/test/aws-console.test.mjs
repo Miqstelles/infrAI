@@ -23,6 +23,8 @@ import {
   consoleAuthorizationUrl,
   parseConsoleCode,
   CONSOLE_CLIENT_ID,
+  CONSOLE_BASE,
+  ConsoleCodeError,
 } from "../dist/deployments/console.contracts.js";
 
 const key = Buffer.alloc(32, 24),
@@ -160,6 +162,90 @@ test("should reject duplicate state, missing code and malformed pasted values", 
     assert.throws(() => parseConsoleCode(raw, state));
   }
 });
+test("should accept a complete AWS code copied with whitespace and line wrapping", () => {
+  // Arrange
+  const state = randomUUID(),
+    code = "opaque+code/with=padding",
+    target = parseConsoleCode;
+  const encoded = pasted(state, code);
+  const wrapped = ` \t${encoded.match(/.{1,24}/g).join("\r\n ")}\n`;
+
+  // Act
+  const result = target(wrapped, state);
+
+  // Assert
+  assert.equal(result, code);
+  assert.equal(
+    target(
+      Buffer.from(new URLSearchParams({ state, code }).toString()).toString(
+        "base64url",
+      ),
+      state,
+    ),
+    code,
+  );
+});
+test("should accept the AWS confirmation URL while preserving the session and opaque code", () => {
+  // Arrange
+  const state = randomUUID(),
+    code = "opaque+code/with=padding";
+  const url = `${CONSOLE_BASE}/v1/sessions/confirmation?${new URLSearchParams({ state, code })}`;
+  const target = parseConsoleCode;
+
+  // Act
+  const result = target(url, state);
+
+  // Assert
+  assert.equal(result, code);
+});
+test("should distinguish codes belonging to another login without exposing either state", () => {
+  // Arrange
+  const state = randomUUID(),
+    otherState = randomUUID();
+  const params = new URLSearchParams({
+    state: otherState,
+    code: "synthetic-secret",
+  });
+  const target = parseConsoleCode;
+
+  // Act / Assert
+  for (const value of [
+    pasted(otherState),
+    `${CONSOLE_BASE}/v1/sessions/confirmation?${params}`,
+  ]) {
+    assert.throws(() => target(value, state), {
+      name: "ConsoleCodeError",
+      message: "CONSOLE_STATE_MISMATCH",
+      code: "CONSOLE_STATE_MISMATCH",
+    });
+  }
+});
+test("should reject foreign URLs, missing state, duplicate parameters and malformed envelopes", () => {
+  // Arrange
+  const state = randomUUID(),
+    target = parseConsoleCode;
+  const params = new URLSearchParams({ state, code: "synthetic-secret" });
+  const values = [
+    `https://example.test/v1/sessions/confirmation?${params}`,
+    `https://us-east-1.signin.aws.amazon.com.example.test/v1/sessions/confirmation?${params}`,
+    `${CONSOLE_BASE}/v1/authorize?${params}`,
+    `https://user@us-east-1.signin.aws.amazon.com/v1/sessions/confirmation?${params}`,
+    `${CONSOLE_BASE}/v1/sessions/confirmation?${params}#fragment`,
+    `${CONSOLE_BASE}/v1/sessions/confirmation?code=synthetic-secret`,
+    `${CONSOLE_BASE}/v1/sessions/confirmation?${params}&code=another`,
+    `${CONSOLE_BASE}/v1/sessions/confirmation?${params}&state=${state}`,
+    Buffer.from(`state=&code=synthetic-secret`).toString("base64"),
+    pasted(state, "x".repeat(513)),
+    " ",
+    "a".repeat(4097),
+    pasted(state) + "!",
+  ];
+
+  // Act / Assert
+  for (const value of values) {
+    assert.throws(() => target(value, state), ConsoleCodeError);
+  }
+});
 test("should keep PKCE, DPoP and console credentials encrypted and owner-bound", () => {
   const f = fixture();
   assert.deepEqual(
@@ -251,14 +337,39 @@ test("should reject a code from another login before calling AWS", async (t) => 
   const send = t.mock.method(SigninClient.prototype, "send");
   await assert.rejects(
     f.target.exchange(f.ownerId, f.projectId, f.id, pasted(randomUUID())),
-    /outro login/,
+    (error) => {
+      assert.equal(error.getStatus(), 400);
+      assert.equal(error.getResponse().code, "CONSOLE_STATE_MISMATCH");
+      assert.match(error.message, /outro login/);
+      return true;
+    },
   );
   assert.equal(send.mock.callCount(), 0);
   assert.equal(f.repository.claim.mock.callCount(), 0);
 });
+test("should explain malformed pasted codes without consuming the pending login or contacting AWS", async (t) => {
+  // Arrange
+  const f = fixture(),
+    target = f.target;
+  const send = t.mock.method(SigninClient.prototype, "send");
+
+  // Act / Assert
+  await assert.rejects(
+    target.exchange(f.ownerId, f.projectId, f.id, "not a complete code"),
+    (error) => {
+      assert.equal(error.getStatus(), 400);
+      assert.equal(error.getResponse().code, "INVALID_CONSOLE_CODE_FORMAT");
+      assert.match(error.message, /código completo/);
+      return true;
+    },
+  );
+  assert.equal(send.mock.callCount(), 0);
+  assert.equal(f.repository.claim.mock.callCount(), 0);
+  assert.equal(f.repository.expire.mock.callCount(), 0);
+});
 test("should discover the account from signed AWS credentials and discard refresh material", async (t) => {
   const f = fixture();
-  t.mock.method(SigninClient.prototype, "send", async () => ({
+  const send = t.mock.method(SigninClient.prototype, "send", async () => ({
     tokenOutput: {
       accessToken: credentials,
       expiresIn: 900,
@@ -274,7 +385,13 @@ test("should discover the account from signed AWS credentials and discard refres
     f.ownerId,
     f.projectId,
     f.id,
-    pasted(f.data.state),
+    pasted(f.data.state)
+      .match(/.{1,24}/g)
+      .join("\r\n"),
+  );
+  assert.equal(
+    send.mock.calls[0].arguments[0].input.tokenInput.code,
+    "authorization-code",
   );
   assert.equal(result.accountId, "123456789012");
   assert.equal(JSON.stringify(result).includes("temporary-secret"), false);
