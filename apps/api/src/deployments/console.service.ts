@@ -37,7 +37,7 @@ import {
   deploymentSubject,
 } from "./deployment-identity.js";
 import { awsBootstrap } from "./aws-bootstrap.js";
-import { logEvent } from "../observability/logging.js";
+import { errorFields, logEvent } from "../observability/logging.js";
 import {
   CONSOLE_BASE,
   CONSOLE_AUTH_REGION,
@@ -220,6 +220,13 @@ export class ConsoleService implements OnModuleInit, OnModuleDestroy {
       logEvent("warn", "deployment.console_code_rejected", {
         projectId,
         code: causeCode,
+        validationRule:
+          error instanceof ConsoleCodeError ? error.reason : "UNKNOWN",
+        inputChars: value.length,
+        outputChars:
+          error instanceof ConsoleCodeError
+            ? error.decodedCodeLength
+            : undefined,
       });
       throw new BadRequestException({
         code: causeCode,
@@ -234,6 +241,7 @@ export class ConsoleService implements OnModuleInit, OnModuleDestroy {
       throw new ConflictException(
         "Esse login está sendo verificado ou expirou.",
       );
+    let stage = "token_exchange";
     try {
       const response = await signinWithDpop(data.privateKey).send(
         new CreateOAuth2TokenCommand({
@@ -255,6 +263,7 @@ export class ConsoleService implements OnModuleInit, OnModuleDestroy {
         !output?.expiresIn
       )
         throw new Error("INVALID_CONSOLE_TOKEN");
+      stage = "identity_lookup";
       const caller = await new STSClient({
         region: CONSOLE_AUTH_REGION,
         credentials: {
@@ -279,6 +288,7 @@ export class ConsoleService implements OnModuleInit, OnModuleDestroy {
       const expiresAt = new Date(
         Date.now() + Math.min(900, output.expiresIn) * 1000,
       );
+      stage = "store_grant";
       await this.repository.update(id, leaseId, {
         status: "GRANTED",
         expiresAt,
@@ -297,6 +307,26 @@ export class ConsoleService implements OnModuleInit, OnModuleDestroy {
       // Background operations use the scoped OIDC role after setup, not this login.
       return { accountId: caller.Account, identityArn: caller.Arn, expiresAt };
     } catch (error) {
+      const providerCode =
+        error &&
+        typeof error === "object" &&
+        "error" in error &&
+        typeof error.error === "string" &&
+        [
+          "AUTHCODE_EXPIRED",
+          "INSUFFICIENT_PERMISSIONS",
+          "INVALID_GRANT",
+        ].includes(error.error)
+          ? error.error
+          : undefined;
+      logEvent("warn", "deployment.console_exchange_failed", {
+        ...errorFields(error),
+        projectId,
+        stage,
+        causeCode: providerCode,
+        inputChars: value.length,
+        outputChars: code.length,
+      });
       await this.repository.expire(id);
       if (error instanceof ConflictException) throw error;
       throw new ConflictException(

@@ -198,6 +198,41 @@ test("should accept the AWS confirmation URL while preserving the session and op
   // Assert
   assert.equal(result, code);
 });
+test("should preserve long opaque authorization codes like the official remote CLI parser", () => {
+  // Arrange
+  const state = randomUUID(),
+    code = "synthetic." + "a".repeat(2000);
+  const value = pasted(state, code),
+    target = parseConsoleCode;
+  const url = `${CONSOLE_BASE}/v1/sessions/confirmation?${new URLSearchParams({ state, code })}`;
+
+  // Act / Assert
+  assert.ok(value.length < 4096);
+  assert.equal(target(value, state), code);
+  assert.equal(target(url, state), code);
+  assert.throws(() => target(value, randomUUID()), {
+    code: "CONSOLE_STATE_MISMATCH",
+  });
+});
+test("should classify malformed envelopes without retaining code or state values", () => {
+  // Arrange
+  const state = randomUUID(),
+    target = parseConsoleCode;
+  const value = Buffer.from("code=synthetic-secret").toString("base64");
+
+  // Act / Assert
+  assert.throws(
+    () => target(value, state),
+    (error) => {
+      assert.equal(error.reason, "PARAMETERS");
+      assert.equal(error.decodedCodeLength, "synthetic-secret".length);
+      assert.equal(JSON.stringify(error).includes("synthetic-secret"), false);
+      assert.equal(JSON.stringify(error).includes(state), false);
+      return true;
+    },
+  );
+  assert.throws(() => target("invalid!", state), { reason: "BASE64" });
+});
 test("should distinguish codes belonging to another login without exposing either state", () => {
   // Arrange
   const state = randomUUID(),
@@ -235,7 +270,6 @@ test("should reject foreign URLs, missing state, duplicate parameters and malfor
     `${CONSOLE_BASE}/v1/sessions/confirmation?${params}&code=another`,
     `${CONSOLE_BASE}/v1/sessions/confirmation?${params}&state=${state}`,
     Buffer.from(`state=&code=synthetic-secret`).toString("base64"),
-    pasted(state, "x".repeat(513)),
     " ",
     "a".repeat(4097),
     pasted(state) + "!",
@@ -291,6 +325,7 @@ test("should bind new login to an owned pending console connection only", async 
 });
 test("should send DPoP proof through the real SDK without SigV4 operator credentials", async () => {
   const client = signinWithDpop(privateKey);
+  const authorizationCode = "synthetic." + "a".repeat(2000);
   let request;
   client.config.requestHandler = {
     handle: async (r) => {
@@ -316,13 +351,14 @@ test("should send DPoP proof through the real SDK without SigV4 operator credent
       tokenInput: {
         clientId: CONSOLE_CLIENT_ID,
         grantType: "authorization_code",
-        code: "test",
+        code: authorizationCode,
         codeVerifier: "test",
       },
     }),
   );
   assert.equal(result.tokenOutput.accessToken.accessKeyId, "temporary-key");
   assert.equal(request.headers.authorization, undefined);
+  assert.equal(JSON.parse(request.body).code, authorizationCode);
   const { payload, protectedHeader } = await jwtVerify(
     request.headers.DPoP,
     createPublicKey(privateKey),

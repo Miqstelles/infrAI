@@ -93,6 +93,13 @@ export function consoleAuthorizationUrl(verifier: string, state: string) {
 export class ConsoleCodeError extends Error {
   constructor(
     readonly code: "INVALID_CONSOLE_CODE_FORMAT" | "CONSOLE_STATE_MISMATCH",
+    readonly reason:
+      | "INPUT_SIZE"
+      | "CONFIRMATION_URL"
+      | "BASE64"
+      | "PARAMETERS"
+      | "STATE" = "PARAMETERS",
+    readonly decodedCodeLength?: number,
   ) {
     super(code);
     this.name = "ConsoleCodeError";
@@ -100,14 +107,17 @@ export class ConsoleCodeError extends Error {
 }
 export function parseConsoleCode(value: string, expectedState: string) {
   if (!value || value.length > 4096)
-    throw new ConsoleCodeError("INVALID_CONSOLE_CODE_FORMAT");
+    throw new ConsoleCodeError("INVALID_CONSOLE_CODE_FORMAT", "INPUT_SIZE");
   let params: URLSearchParams;
   if (value.trim().startsWith("https://")) {
     let url: URL;
     try {
       url = new URL(value.trim());
     } catch {
-      throw new ConsoleCodeError("INVALID_CONSOLE_CODE_FORMAT");
+      throw new ConsoleCodeError(
+        "INVALID_CONSOLE_CODE_FORMAT",
+        "CONFIRMATION_URL",
+      );
     }
     if (
       url.origin !== CONSOLE_BASE ||
@@ -116,14 +126,17 @@ export function parseConsoleCode(value: string, expectedState: string) {
       url.password ||
       url.hash
     )
-      throw new ConsoleCodeError("INVALID_CONSOLE_CODE_FORMAT");
+      throw new ConsoleCodeError(
+        "INVALID_CONSOLE_CODE_FORMAT",
+        "CONFIRMATION_URL",
+      );
     params = url.searchParams;
   } else {
     // Copying a wrapped code can introduce spaces/newlines. Like aws login,
     // decode the complete base64 envelope before checking its state.
     const encoded = value.replace(/[\t\n\r ]/g, "");
     if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded))
-      throw new ConsoleCodeError("INVALID_CONSOLE_CODE_FORMAT");
+      throw new ConsoleCodeError("INVALID_CONSOLE_CODE_FORMAT", "BASE64");
     params = new URLSearchParams(
       Buffer.from(encoded, "base64").toString("utf8"),
     );
@@ -136,11 +149,14 @@ export function parseConsoleCode(value: string, expectedState: string) {
     params.getAll("state").length !== 1 ||
     params.getAll("code").length !== 1 ||
     !state ||
-    !code ||
-    code.length > 512
+    !code
   )
-    throw new ConsoleCodeError("INVALID_CONSOLE_CODE_FORMAT");
+    throw new ConsoleCodeError(
+      "INVALID_CONSOLE_CODE_FORMAT",
+      "PARAMETERS",
+      code.length,
+    );
   if (a.length !== b.length || !timingSafeEqual(a, b))
-    throw new ConsoleCodeError("CONSOLE_STATE_MISMATCH");
+    throw new ConsoleCodeError("CONSOLE_STATE_MISMATCH", "STATE", code.length);
   return code;
 }
