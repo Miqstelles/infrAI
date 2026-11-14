@@ -141,6 +141,7 @@ export const resultSchema = z.strictObject({
       "SITE_BUILD_FAILED",
       "SITE_PUBLISH_FAILED",
       "SITE_CONFIGURATION_REQUIRED",
+      "SITE_DESTRUCTION_FAILED",
     ])
     .optional(),
 });

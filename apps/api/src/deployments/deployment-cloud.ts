@@ -61,6 +61,8 @@ export type CloudRun = {
   planHash: string | null;
   autoDeployBy?: string | null;
   siteBuildHash?: string | null;
+  approvedBy?: string | null;
+  approvedAt?: Date | null;
 };
 
 @Injectable()
@@ -396,6 +398,11 @@ export class DeploymentCloud {
       },
       ...(siteBuild ? { siteBuild } : {}),
       ...(run.siteBuildHash ? { siteBuildHash: run.siteBuildHash } : {}),
+      destroyApproved:
+        run.operation === "DESTROY" &&
+        run.phase === "apply" &&
+        !!run.approvedBy &&
+        !!run.approvedAt,
     };
     await s3.send(
       new PutObjectCommand({

@@ -3,7 +3,7 @@ import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID, generateKeyPairSync } from "node:crypto";
 import { decodeJwt, jwtVerify, createLocalJWKSet } from "jose";
-import { writeFile } from "node:fs/promises";
+import { writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { S3Client } from "@aws-sdk/client-s3";
 import { DeploymentsService } from "../dist/deployments/deployments.service.js";
@@ -483,6 +483,139 @@ test("should save a destruction plan without applying or leaking secret variable
   assert.equal(JSON.stringify(report).includes("secret-do-not-log"), false);
 });
 
+test("should plan and confirm a published site's destruction without applying publication validation", async (t) => {
+  // Arrange: a published static snapshot with an immutable object version.
+  const f = runnerFixture();
+  f.snapshot.site = {
+    kind: "codebase",
+    files: [{ path: "package.json", content: "{}" }],
+    settings: { rootDirectory: "." },
+  };
+  f.input.site = f.snapshot.site;
+  f.input.contentHash = snapshotHash(f.snapshot);
+  f.input.operation = "DESTROY";
+  const state = {
+    values: {
+      root_module: {
+        resources: [
+          {
+            address: "aws_s3_bucket.site",
+            type: "aws_s3_bucket",
+            values: { bucket: "published-site", force_destroy: false },
+          },
+          {
+            address: "aws_cloudfront_distribution.site",
+            type: "aws_cloudfront_distribution",
+            values: {},
+          },
+        ],
+      },
+    },
+  };
+  const objects = new Map();
+  const removed = [];
+  let shownPlan;
+  t.mock.method(S3Client.prototype, "send", async (command) => {
+    switch (command.constructor.name) {
+      case "PutObjectCommand":
+        objects.set(command.input.Key, command.input.Body);
+        return {};
+      case "GetObjectCommand":
+        return {
+          ContentLength: Buffer.byteLength(objects.get(command.input.Key)),
+          Body: {
+            transformToByteArray: async () =>
+              Buffer.from(objects.get(command.input.Key)),
+          },
+        };
+      case "HeadObjectCommand":
+        return { VersionId: "state-version" };
+      case "GetBucketVersioningCommand":
+        return { Status: "Enabled" };
+      case "ListObjectVersionsCommand":
+        return {
+          Versions: [{ Key: "index.html", VersionId: "immutable-version" }],
+        };
+      case "DeleteObjectsCommand":
+        removed.push(command.input);
+        return {};
+      case "DeleteObjectCommand":
+        return {};
+      default:
+        throw Error("Unexpected AWS command");
+    }
+  });
+  const command = mock.fn(async (directory, args) => {
+    if (args[0] === "plan") {
+      assert.ok(args.includes("-destroy"));
+      const override = await readFile(
+        join(directory, "infrai_override.tf"),
+        "utf8",
+      );
+      const marker = override.match(
+        /variable "(infrai_destroy_inventory_[^"]+)"[\s\S]*?default = "([a-f0-9]{64})"/,
+      );
+      assert.ok(marker);
+      shownPlan = {
+        variables: { [marker[1]]: { value: marker[2] } },
+        prior_state: state,
+        resource_changes: [
+          {
+            address: "aws_s3_bucket.site",
+            type: "aws_s3_bucket",
+            change: { actions: ["delete"] },
+          },
+          {
+            address: "aws_cloudfront_distribution.site",
+            type: "aws_cloudfront_distribution",
+            change: { actions: ["delete"] },
+          },
+        ],
+      };
+      await writeFile(join(directory, "tfplan"), "approved-destruction-plan");
+    }
+    if (args[0] === "apply") assert.equal(removed.length, 1);
+    return {
+      code: 0,
+      stdout:
+        args[0] === "show"
+          ? JSON.stringify(args.includes("tfplan") ? shownPlan : state)
+          : "",
+    };
+  });
+  // Act: plan only, then simulate explicit approval of its exact saved hash.
+  assert.equal(await executeDeployment(f.input, command), true);
+  assert.equal(removed.length, 0);
+  const planned = JSON.parse(objects.get(`${f.input.prefix}/result.json`));
+  assert.equal(planned.success, true);
+  assert.equal(planned.changes.length, 2);
+  assert.equal(
+    command.mock.calls.some((c) => c.arguments[1][0] === "apply"),
+    false,
+  );
+  f.input.phase = "apply";
+  f.input.prefix = `runs/${f.run.id}/apply`;
+  f.input.planHash = planned.planHash;
+  f.input.destroyApproved = true;
+  const target = await executeDeployment(f.input, command);
+  // Assert: only the confirmed object version was removed, then the saved plan applied.
+  assert.equal(target, true);
+  assert.deepEqual(removed, [
+    {
+      Bucket: "published-site",
+      ExpectedBucketOwner: f.input.accountId,
+      Delete: {
+        Quiet: true,
+        Objects: [{ Key: "index.html", VersionId: "immutable-version" }],
+      },
+    },
+  ]);
+  assert.equal(
+    JSON.parse(objects.get(`${f.input.prefix}/result.json`)).success,
+    true,
+  );
+});
+
 test("should refuse to apply when the saved plan differs from the approved hash", async (t) => {
   // Arrange
   const f = runnerFixture();
@@ -724,6 +857,33 @@ test("should prepare a per-run S3 manifest for the Railway worker", async (t) =>
     `environments/${f.environmentId}/terraform.tfstate`,
   );
   assert.equal(manifest.credentials.accessKeyId, "temporary");
+});
+
+test("should transmit destructive execution consent only after persisted approval", async (t) => {
+  // Arrange
+  const f = cloudFixture();
+  let manifest;
+  f.target.assume = async () => ({
+    accessKeyId: "temporary",
+    secretAccessKey: "secret",
+    sessionToken: "session",
+  });
+  t.mock.method(S3Client.prototype, "send", async (command) => {
+    manifest = JSON.parse(command.input.Body);
+    return {};
+  });
+  f.run.operation = "DESTROY";
+  f.run.phase = "apply";
+  // Act and Assert
+  await f.target.prepare(f.env.connection, f.run, f.snapshot);
+  assert.equal(manifest.destroyApproved, false);
+  f.run.approvedBy = f.ownerId;
+  f.run.approvedAt = new Date();
+  await f.target.prepare(f.env.connection, f.run, f.snapshot);
+  assert.equal(manifest.destroyApproved, true);
+  f.run.phase = "plan";
+  await f.target.prepare(f.env.connection, f.run, f.snapshot);
+  assert.equal(manifest.destroyApproved, false);
 });
 
 test("should serialize only credential fields after the AWS SDK annotates the source upload identity", async (t) => {

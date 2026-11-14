@@ -977,6 +977,7 @@ function RunDetails({
             : (run.logs.findLast(
                 (line) =>
                   !line.startsWith("Logs privados do build: ") &&
+                  !line.startsWith("Inventário privado da destruição: ") &&
                   !line.startsWith("A operação não foi concluída."),
               ) ??
               "A operação falhou. Confira os registros da execução antes de tentar novamente.")}{" "}
@@ -1047,6 +1048,14 @@ function RunDetails({
               : "—"}
             .
           </p>
+          {run.operation === "DESTROY" ? (
+            <p>
+              O site ficará indisponível. A confirmação autoriza remover
+              permanentemente os recursos e as versões dos arquivos enumeradas
+              nos logs deste plano. O bucket privado de estado e a conexão AWS
+              serão preservados.
+            </p>
+          ) : null}
           {destructive ? (
             <label className={styles.checkbox}>
               <input
@@ -1129,10 +1138,20 @@ function RunDetails({
 }
 
 function DeploymentLog({ line }: { line: string }) {
-  const prefix = "Logs privados do build: ";
-  if (line.startsWith(prefix)) {
+  const links = [
+    {
+      prefix: "Logs privados do build: ",
+      label: "Ver logs completos do build na AWS ↗",
+    },
+    {
+      prefix: "Inventário privado da destruição: ",
+      label: "Revisar inventário de arquivos e versões na AWS ↗",
+    },
+  ];
+  const link = links.find((item) => line.startsWith(item.prefix));
+  if (link) {
     try {
-      const url = new URL(line.slice(prefix.length));
+      const url = new URL(line.slice(link.prefix.length));
       if (
         url.protocol === "https:" &&
         url.hostname === "s3.console.aws.amazon.com" &&
@@ -1140,7 +1159,7 @@ function DeploymentLog({ line }: { line: string }) {
       )
         return (
           <a href={url.toString()} target="_blank" rel="noopener noreferrer">
-            Ver logs completos do build na AWS ↗
+            {link.label}
           </a>
         );
     } catch {

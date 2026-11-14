@@ -32,6 +32,8 @@ const stages: Record<string, string> = {
   SITE_BUILD: "compilação isolada do frontend no CodeBuild",
   SITE_UPLOAD: "publicação dos arquivos no S3",
   SITE_VERIFY: "atualização do CloudFront e verificação do site",
+  DESTROY_FILES:
+    "remoção das versões dos arquivos confirmadas no plano de destruição",
   PROVIDER_SCHEMA: "leitura do schema do provider AWS",
   POLICY: "verificação da política dos arquivos",
   FMT: "formatação dos arquivos Terraform",
@@ -349,6 +351,8 @@ export function humanLogMessage(
       return `Executor do deploy encerrou com código ${fields.status}.`;
     case "deployment.site_build_failed":
       return `Build do site falhou na etapa ${token(fields, "stage") ?? "desconhecida"}: ${token(fields, "code") ?? "CODEBUILD_FAILED"}.`;
+    case "deployment.site_destruction_failed":
+      return `Destruição do site falhou na etapa ${token(fields, "stage") ?? "desconhecida"}: ${token(fields, "errorType") ?? "SITE_DESTRUCTION_FAILED"}.`;
     case "worker.stopping":
       return `${worker}: worker sendo encerrado.`;
     case "worker.poll_failed":

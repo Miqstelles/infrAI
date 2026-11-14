@@ -3,10 +3,15 @@ import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { z } from "zod";
-import { logEvent } from "../observability/logging.js";
+import { logEvent, errorFields } from "../observability/logging.js";
 import { buildStaticSite, publishStaticSite } from "./site-publisher.js";
 import { SiteError } from "./site-assets.js";
 import { RunnerInputError } from "./deployment-runner-protocol.js";
+import {
+  prepareSiteDestruction,
+  validateDestructionPlan,
+  removeApprovedSiteVersions,
+} from "./site-destruction.js";
 import {
   S3Client,
   GetObjectCommand,
@@ -57,6 +62,7 @@ const manifestSchema = z.object({
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
+  destroyApproved: z.boolean().default(false),
   ...snapshotSchema.shape,
 });
 
@@ -247,17 +253,21 @@ export async function executeDeployment(
   const progress = (message: string) => {
     logs.push(message.slice(0, 500));
     if (logs.length > 90) logs.splice(0, logs.length - 90);
-    const stage = /CodeBuild|build/.test(message)
-      ? "SITE_BUILD"
-      : /Publicando/.test(message)
-        ? "SITE_UPLOAD"
-        : /CloudFront/.test(message)
-          ? "SITE_VERIFY"
-          : /Inicializando/.test(message)
-            ? "INIT"
-            : /planejando/.test(message)
-              ? "PLAN"
-              : "APPLY";
+    const stage = /Removendo.*arquivos|Versões dos arquivos autorizados/.test(
+      message,
+    )
+      ? "DESTROY_FILES"
+      : /CodeBuild|build/.test(message)
+        ? "SITE_BUILD"
+        : /Publicando/.test(message)
+          ? "SITE_UPLOAD"
+          : /CloudFront/.test(message)
+            ? "SITE_VERIFY"
+            : /Inicializando/.test(message)
+              ? "INIT"
+              : /planejando/i.test(message)
+                ? "PLAN"
+                : "APPLY";
     logEvent("info", "deployment.stage", { runId: input.runId, stage });
     // Serialize writes so delayed S3 responses cannot overwrite newer progress.
     writes = writes
@@ -378,6 +388,49 @@ export async function executeDeployment(
     );
     if (init.code !== 0) throw new Error("TERRAFORM_FAILED");
     if (input.phase === "plan") {
+      let destruction: Awaited<ReturnType<typeof prepareSiteDestruction>> =
+        null;
+      if (input.site && input.operation === "DESTROY") {
+        const state = await command(directory, ["show", "-json"], env, 60000);
+        if (state.code !== 0)
+          throw new SiteError(
+            "SITE_DESTRUCTION_FAILED",
+            "Não foi possível consultar o estado antes de planejar a destruição.",
+          );
+        try {
+          destruction = await prepareSiteDestruction(
+            s3,
+            input,
+            JSON.parse(state.stdout),
+            progress,
+          );
+        } catch (error) {
+          logEvent("error", "deployment.site_destruction_failed", {
+            ...errorFields(error),
+            runId: input.runId,
+            stage: "PLAN",
+          });
+          if (error instanceof SiteError) throw error;
+          throw new SiteError(
+            "SITE_DESTRUCTION_FAILED",
+            "Não foi possível revisar as versões do site. Confira as permissões de leitura do bucket e do estado antes de gerar outro plano.",
+          );
+        }
+        if (destruction) {
+          if (
+            snapshot.files.some((file) =>
+              file.content.includes(`variable "${destruction!.variable}"`),
+            )
+          )
+            throw new Error("PLAN_MISMATCH");
+          await writeFile(
+            join(directory, "infrai_override.tf"),
+            executionOverride(input.accountId) +
+              `\nvariable "${destruction.variable}" {\n  type = string\n  default = "${destruction.hash}"\n}\n`,
+            { mode: 0o600 },
+          );
+        }
+      }
       await progress(
         input.operation === "DESTROY"
           ? "Planejando a destruição dos recursos deste ambiente."
@@ -409,7 +462,19 @@ export async function executeDeployment(
       );
       if (show.code !== 0) throw new Error("TERRAFORM_FAILED");
       result.changes = planChanges(JSON.parse(show.stdout));
-      if (input.site) {
+      if (destruction) {
+        const target = validateDestructionPlan(
+          JSON.parse(show.stdout),
+          input,
+          destruction.hash,
+        );
+        if (target.bucket !== destruction.bucket)
+          throw new SiteError(
+            "SITE_DESTRUCTION_FAILED",
+            "O bucket do estado mudou durante o planejamento. Gere outro plano antes de destruir.",
+          );
+      }
+      if (input.site && input.operation === "DEPLOY") {
         const plan = JSON.parse(show.stdout) as {
           resource_changes?: Array<{
             type?: string;
@@ -455,6 +520,38 @@ export async function executeDeployment(
       if (input.planHash) result.planHash = input.planHash;
       if (sha256(saved) !== input.planHash) throw new Error("PLAN_MISMATCH");
       await writeFile(join(directory, "tfplan"), saved, { mode: 0o600 });
+      if (input.site && input.operation === "DESTROY") {
+        const show = await command(
+          directory,
+          ["show", "-json", "tfplan"],
+          env,
+          60000,
+        );
+        if (show.code !== 0)
+          throw new SiteError(
+            "SITE_DESTRUCTION_FAILED",
+            "Não foi possível revisar o plano salvo da destruição.",
+          );
+        try {
+          await removeApprovedSiteVersions(
+            s3,
+            input,
+            JSON.parse(show.stdout),
+            progress,
+          );
+        } catch (error) {
+          logEvent("error", "deployment.site_destruction_failed", {
+            ...errorFields(error),
+            runId: input.runId,
+            stage: "DESTROY_FILES",
+          });
+          if (error instanceof SiteError) throw error;
+          throw new SiteError(
+            "SITE_DESTRUCTION_FAILED",
+            "A AWS não conseguiu concluir a remoção das versões confirmadas. Revise as permissões, a retenção e o estado do bucket antes de gerar outro plano.",
+          );
+        }
+      }
       await progress(
         "Executando o plano aprovado. Alterações de estado concorrentes serão recusadas pelo Terraform.",
       );

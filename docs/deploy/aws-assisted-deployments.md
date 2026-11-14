@@ -48,6 +48,16 @@ O destino S3 dos logs do CodeBuild é enviado como `bucket/prefix`, sem barra fi
 
 ## Fluxo manual de infraestrutura
 
+### Destruição de um site publicado
+
+O plano `DESTROY` usa o snapshot implantado e não executa build nem aplica a regra de recursos que devem permanecer após uma publicação. Para sites com um único bucket versionado no estado, o planejamento lista as versões e os marcadores de exclusão sem remover objetos. O inventário fica cifrado em `runs/<runId>/plan/site-destruction.json`; sua soma SHA-256 entra como uma variável interna no plano Terraform salvo, vinculando os arquivos revisados ao hash aprovado. O histórico mostra as contagens e o link para revisão privada no console S3.
+
+A limpeza só é habilitada no manifesto de execução de uma fase `apply` de `DESTROY` que já tenha `approvedBy` e `approvedAt`. A API continua exigindo o nome exato do ambiente e reconhecimento do impacto nos dados. Depois de conferir o hash do plano salvo, o runner verifica o inventário, o proprietário esperado, a versão do estado e se o conjunto de versões do bucket permanece igual. Mudanças exigem novo plano; não há limpeza antes da confirmação.
+
+São removidos somente os `VersionId` imutáveis revisados, em lotes de até 1.000, antes de aplicar o plano salvo. Versões sem ID imutável, retenção, MFA Delete ou erros de permissão bloqueiam o fluxo sem bypass. O limite é de 10.000 versões/marcadores por plano. O bucket de estado é recusado como destino em todas as etapas. O Terraform mantém `force_destroy=false`, de modo que conteúdo novo não aprovado impede a remoção do bucket em vez de ser apagado implicitamente. Uma interrupção após a limpeza pode deixar uma destruição parcial e exige revisão do estado.
+
+A policy da conexão precisa de `s3:ListBucketVersions`, `s3:GetBucketVersioning` e `s3:DeleteObjectVersion` no bucket do site. As regras de proteção do bucket privado de estado permanecem intactas. Referências: [ListObjectVersions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectVersions.html), [DeleteObjects](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObjects.html).
+
 O painel **Deploys** permite planejar, aprovar, aplicar e destruir a infraestrutura na conta AWS conectada pelo usuário. A API e um worker dedicado continuam no Railway. O infrAI não precisa de conta AWS, IAM user, access key, ECS, ECR ou Fargate próprios.
 
 Siga o [passo a passo de configuração](aws-setup-step-by-step.md). Para login comum no console, use [a autorização por código temporário](aws-console-login.md), que descobre a conta e prepara a delegação OIDC sem entrada manual de ID ou senha no infrAI. Para organizações com IAM Identity Center, há a opção de [conectar por AWS SSO](aws-sso.md), escolhendo conta/perfil após login no site da AWS. A conexão manual com role/OIDC continua disponível.
