@@ -387,7 +387,13 @@ export class DeploymentCloud {
       stateKey: `environments/${run.environmentId}/terraform.tfstate`,
       prefix,
       ...snapshot,
-      credentials,
+      // The AWS signer may annotate the shared identity with internal $source.
+      // Copy the wire fields instead of serializing the SDK's mutable object.
+      credentials: {
+        accessKeyId: credentials.accessKeyId,
+        secretAccessKey: credentials.secretAccessKey,
+        sessionToken: credentials.sessionToken,
+      },
       ...(siteBuild ? { siteBuild } : {}),
       ...(run.siteBuildHash ? { siteBuildHash: run.siteBuildHash } : {}),
     };

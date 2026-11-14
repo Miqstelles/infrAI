@@ -135,6 +135,8 @@ export const resultSchema = z.strictObject({
     .enum([
       "TERRAFORM_FAILED",
       "RUNNER_FAILED",
+      "RUNNER_INPUT_INVALID",
+      "RUNNER_MANIFEST_UNAVAILABLE",
       "PLAN_MISMATCH",
       "SITE_BUILD_FAILED",
       "SITE_PUBLISH_FAILED",

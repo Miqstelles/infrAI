@@ -343,6 +343,10 @@ export function humanLogMessage(
       return `Execução do deploy interrompida: ${reason(fields)}.`;
     case "deployment.stage":
       return `Deploy: ${lookup(stages, fields, "stage", "executando etapa")}.`;
+    case "deployment.runner_failed":
+      return `Executor do deploy falhou${token(fields, "code") ? `: ${token(fields, "code")}` : ""}${token(fields, "field") ? ` (${token(fields, "field")})` : ""}.`;
+    case "deployment.runner_exited":
+      return `Executor do deploy encerrou com código ${fields.status}.`;
     case "worker.stopping":
       return `${worker}: worker sendo encerrado.`;
     case "worker.poll_failed":

@@ -25,6 +25,7 @@ import {
 import {
   executeDeployment,
   planChanges,
+  parseDeploymentManifest,
 } from "../dist/deployments/deployment-runner.js";
 import { awsBootstrap } from "../dist/deployments/aws-bootstrap.js";
 import { PROVIDER_HCL } from "../dist/terraform/dynamic-files.js";
@@ -723,6 +724,62 @@ test("should prepare a per-run S3 manifest for the Railway worker", async (t) =>
     `environments/${f.environmentId}/terraform.tfstate`,
   );
   assert.equal(manifest.credentials.accessKeyId, "temporary");
+});
+
+test("should serialize only credential fields after the AWS SDK annotates the source upload identity", async (t) => {
+  // Arrange: the SDK mutates its identity while uploading the frontend ZIP.
+  const f = cloudFixture();
+  const credentials = {
+    accessKeyId: "temporary",
+    secretAccessKey: "secret",
+    sessionToken: "session",
+  };
+  const mockSource = {
+    archive: mock.fn(async () => ({
+      bytes: new Uint8Array([1, 2, 3]),
+      configuration: {
+        rootDirectory: ".",
+        installCommand: "true",
+        buildCommand: "true",
+        outputDirectory: ".",
+      },
+    })),
+  };
+  const target = new DeploymentCloud(
+    { get: (name) => f.values[name] },
+    f.identity,
+    undefined,
+    mockSource,
+  );
+  target.assume = async () => credentials;
+  f.snapshot.site = {
+    kind: "codebase",
+    files: [{ path: "package.json", content: "{}" }],
+    settings: { rootDirectory: "." },
+  };
+  f.run.phase = "plan";
+  f.run.autoDeployBy = f.ownerId;
+  f.run.contentHash = snapshotHash(f.snapshot);
+  let manifest;
+  t.mock.method(S3Client.prototype, "send", async (command) => {
+    if (command.input.Key.endsWith("/source.zip"))
+      credentials.$source = { CREDENTIALS_CODE: "e" };
+    else manifest = JSON.parse(command.input.Body);
+    return {};
+  });
+  // Act
+  await target.prepare(f.env.connection, f.run, f.snapshot);
+  // Assert: exercise the actual receiver contract, not only the producer's shape.
+  assert.deepEqual(
+    Object.keys(parseDeploymentManifest(manifest).input.credentials).sort(),
+    ["accessKeyId", "secretAccessKey", "sessionToken"],
+  );
+  assert.deepEqual(manifest.credentials, {
+    accessKeyId: "temporary",
+    secretAccessKey: "secret",
+    sessionToken: "session",
+  });
+  assert.equal(Object.hasOwn(credentials, "$source"), true);
 });
 
 test("should expose the disabled feature without requiring deployment tables", async () => {

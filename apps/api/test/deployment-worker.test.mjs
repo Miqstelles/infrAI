@@ -13,6 +13,7 @@ import {
   sealSnapshot,
   snapshotHash,
 } from "../dist/deployments/deployment.contracts.js";
+import { RunnerInputError } from "../dist/deployments/deployment-runner-protocol.js";
 
 const key = Buffer.alloc(32, 9);
 function fixture() {
@@ -145,6 +146,36 @@ test("should keep an uncertain child execution locked instead of retrying apply"
     "apply",
   ]);
   assert.equal(f.mockRepository.finish.mock.callCount(), 0);
+});
+
+test("should persist a confirmed pre-execution input failure instead of REPORT_UNAVAILABLE", async () => {
+  // Arrange
+  const f = fixture();
+  f.target.run = mock.fn(async () => {
+    throw new RunnerInputError("RUNNER_INPUT_INVALID", "credentials");
+  });
+  // Act
+  await f.target.process(f.id, f.queueJobId);
+  // Assert
+  assert.equal(f.mockRepository.stopped.mock.callCount(), 1);
+  assert.equal(f.mockRepository.markRecovery.mock.callCount(), 0);
+  const report = f.mockRepository.finish.mock.calls[0].arguments[2];
+  assert.equal(report.errorCode, "RUNNER_INPUT_INVALID");
+  assert.equal(report.success, false);
+  assert.equal(JSON.stringify(report).includes("test-secret"), false);
+});
+
+test("should receive a safe startup failure from the real isolated runner entrypoint", async () => {
+  // Arrange: plain HTTP is rejected before any fetch, AWS call or Terraform.
+  const controller = new AbortController();
+  // Act and Assert
+  await assert.rejects(
+    spawnDeploymentRunner("http://invalid-input.example/", controller.signal),
+    (error) =>
+      error instanceof RunnerInputError &&
+      error.code === "RUNNER_INPUT_INVALID" &&
+      error.field === "url",
+  );
 });
 
 test("should retain a stopped marker when report retrieval fails", async () => {

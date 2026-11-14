@@ -6,6 +6,7 @@ import { z } from "zod";
 import { logEvent } from "../observability/logging.js";
 import { buildStaticSite, publishStaticSite } from "./site-publisher.js";
 import { SiteError } from "./site-assets.js";
+import { RunnerInputError } from "./deployment-runner-protocol.js";
 import {
   S3Client,
   GetObjectCommand,
@@ -204,11 +205,16 @@ export function planChanges(json: unknown) {
   );
 }
 
-export async function executeDeployment(
-  manifest: unknown,
-  command = terraformCommand,
-) {
-  const input = manifestSchema.parse(manifest);
+export function parseDeploymentManifest(manifest: unknown) {
+  const parsed = manifestSchema.safeParse(manifest);
+  if (!parsed.success)
+    throw new RunnerInputError(
+      "RUNNER_INPUT_INVALID",
+      parsed.error.issues.some((issue) => issue.path[0] === "credentials")
+        ? "credentials"
+        : "manifest",
+    );
+  const input = parsed.data;
   const snapshot: DeploymentSnapshot = snapshotSchema.parse({
     files: input.files,
     variables: input.variables,
@@ -221,7 +227,15 @@ export async function executeDeployment(
     input.prefix !== `runs/${input.runId}/${input.phase}` ||
     String(snapshot.variables.aws_region) !== input.region
   )
-    throw new Error("PLAN_MISMATCH");
+    throw new RunnerInputError("PLAN_MISMATCH", "snapshot");
+  return { input, snapshot };
+}
+
+export async function executeDeployment(
+  manifest: unknown,
+  command = terraformCommand,
+) {
+  const { input, snapshot } = parseDeploymentManifest(manifest);
   const s3 = new S3Client({
     region: input.region,
     credentials: input.credentials,
@@ -534,22 +548,38 @@ export async function executeDeployment(
 }
 
 export async function runFromUrl(url: string) {
-  const parsed = new URL(url);
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new RunnerInputError("RUNNER_INPUT_INVALID", "url");
+  }
   if (
     parsed.protocol !== "https:" ||
     !/\.s3\.[a-z0-9-]+\.amazonaws\.com$/.test(parsed.hostname)
   )
-    throw new Error("INVALID_INPUT_URL");
+    throw new RunnerInputError("RUNNER_INPUT_INVALID", "url");
   const response = await fetch(parsed, {
     signal: AbortSignal.timeout(30000),
     redirect: "error",
+  }).catch(() => {
+    throw new RunnerInputError("RUNNER_MANIFEST_UNAVAILABLE");
   });
   if (
     !response.ok ||
     Number(response.headers.get("content-length") ?? 0) > 8_000_000
   )
-    throw new Error("INVALID_INPUT");
-  const raw = await response.text();
-  if (Buffer.byteLength(raw) > 8_000_000) throw new Error("INVALID_INPUT");
-  return executeDeployment(JSON.parse(raw));
+    throw new RunnerInputError("RUNNER_MANIFEST_UNAVAILABLE");
+  const raw = await response.text().catch(() => {
+    throw new RunnerInputError("RUNNER_MANIFEST_UNAVAILABLE");
+  });
+  if (Buffer.byteLength(raw) > 8_000_000)
+    throw new RunnerInputError("RUNNER_INPUT_INVALID");
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(raw);
+  } catch {
+    throw new RunnerInputError("RUNNER_INPUT_INVALID");
+  }
+  return executeDeployment(manifest);
 }

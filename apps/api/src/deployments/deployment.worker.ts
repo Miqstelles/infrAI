@@ -2,6 +2,11 @@ import { Injectable, Optional } from "@nestjs/common";
 import { JobsService } from "../jobs/jobs.service.js";
 import { errorFields, logEvent } from "../observability/logging.js";
 import { SiteError } from "./site-assets.js";
+import {
+  RunnerInputError,
+  runnerInputFailureSchema,
+  runnerInputMessage,
+} from "./deployment-runner-protocol.js";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DeploymentsRepository } from "./deployments.repository.js";
@@ -26,7 +31,7 @@ export function spawnDeploymentRunner(
     }
     const child = spawn(process.execPath, [entry], {
       detached: process.platform !== "win32",
-      stdio: ["ignore", "inherit", "ignore"],
+      stdio: ["ignore", "inherit", "ignore", "ipc"],
       env: {
         PATH: process.env.PATH,
         NODE_ENV: "production",
@@ -35,6 +40,15 @@ export function spawnDeploymentRunner(
           process.env.TERRAFORM_PROVIDER_MIRROR ?? "/opt/terraform-mirror",
         AWS_EC2_METADATA_DISABLED: "true",
       },
+    });
+    let inputFailure: RunnerInputError | undefined;
+    child.on("message", (message) => {
+      const parsed = runnerInputFailureSchema.safeParse(message);
+      if (parsed.success)
+        inputFailure = new RunnerInputError(
+          parsed.data.code,
+          parsed.data.field,
+        );
     });
     const kill = () => {
       try {
@@ -57,7 +71,8 @@ export function spawnDeploymentRunner(
     });
     child.once("close", (code) => {
       cleanup();
-      resolve(code ?? 1);
+      if (inputFailure) reject(inputFailure);
+      else resolve(code ?? 1);
     });
   });
 }
@@ -111,7 +126,12 @@ export class DeploymentWorker {
       );
       if (controller.signal.aborted) throw new Error("WORKER_STOPPING");
       spawned = true;
-      await this.run(url, controller.signal);
+      const exitCode = await this.run(url, controller.signal);
+      logEvent(exitCode === 0 ? "info" : "warn", "deployment.runner_exited", {
+        runId: id,
+        stage: execution.phase,
+        status: exitCode,
+      });
       await this.repository.stopped(id, execution.executionId);
       const result = await this.cloud.inspect(
         execution.environment.connection,
@@ -135,6 +155,7 @@ export class DeploymentWorker {
       });
       if (
         spawned &&
+        !(error instanceof RunnerInputError) &&
         !(error instanceof Error && error.message === "RUNNER_START_FAILED")
       ) {
         // Once a child may have run, missing reports are recovered by observing
@@ -150,11 +171,16 @@ export class DeploymentWorker {
           ...(execution.planHash ? { planHash: execution.planHash } : {}),
           changes: [],
           logs: [
-            error instanceof SiteError
-              ? error.message
-              : "Não foi possível preparar a execução. Confira a autorização AWS, o acesso GitHub e as opções de build antes de tentar novamente.",
+            error instanceof RunnerInputError
+              ? runnerInputMessage(error)
+              : error instanceof SiteError
+                ? error.message
+                : "Não foi possível preparar a execução. Confira a autorização AWS, o acesso GitHub e as opções de build antes de tentar novamente.",
           ],
-          errorCode: error instanceof SiteError ? error.code : "RUNNER_FAILED",
+          errorCode:
+            error instanceof SiteError || error instanceof RunnerInputError
+              ? error.code
+              : "RUNNER_FAILED",
         });
       }
     } finally {

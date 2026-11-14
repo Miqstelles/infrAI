@@ -40,6 +40,8 @@ O Railway recebe eventos de recebimento, início, etapa e conclusão com `runId`
 
 O pool PostgreSQL tem limites de conexão/consulta e TCP keepalive, evitando espera indefinida por conexão. Isso limita o travamento observado antes da claim, sem afirmar que a causa histórica da conexão presa foi provada.
 
+O manifesto serializa somente `accessKeyId`, `secretAccessKey` e `sessionToken`, sem metadados mutáveis do SDK. Falhas ao buscar ou validar a entrada são comunicadas pelo runner ao worker por IPC com códigos permitidos (`RUNNER_INPUT_INVALID`, `RUNNER_MANIFEST_UNAVAILABLE`, `PLAN_MISMATCH`), sem incluir valores ou URLs assinadas. Como esses erros ocorrem antes da execução, o worker grava a falha específica no histórico. Falhas posteriores continuam usando relatório S3 e recuperação, sem liberar retry cego de apply.
+
 ## Fluxo manual de infraestrutura
 
 O painel **Deploys** permite planejar, aprovar, aplicar e destruir a infraestrutura na conta AWS conectada pelo usuário. A API e um worker dedicado continuam no Railway. O infrAI não precisa de conta AWS, IAM user, access key, ECS, ECR ou Fargate próprios.
