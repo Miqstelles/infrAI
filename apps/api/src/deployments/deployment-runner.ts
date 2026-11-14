@@ -47,6 +47,7 @@ const manifestSchema = z.object({
       sourceKey: z.string(),
       sourceHash: z.string().regex(/^[a-f0-9]{64}$/),
       rootDirectory: z.string(),
+      installDirectory: z.string().optional(),
       outputDirectory: z.string(),
       installCommand: z.string(),
       buildCommand: z.string(),

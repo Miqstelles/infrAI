@@ -26,6 +26,7 @@ import {
 } from "@aws-sdk/client-cloudfront";
 import { SiteError, readSiteZip, siteTarget } from "./site-assets.js";
 import { sha256 } from "./deployment.contracts.js";
+import { errorFields, logEvent } from "../observability/logging.js";
 
 type Context = {
   runId: string;
@@ -42,6 +43,7 @@ type Build = {
   sourceKey: string;
   sourceHash: string;
   rootDirectory: string;
+  installDirectory?: string | undefined;
   outputDirectory: string;
   installCommand: string;
   buildCommand: string;
@@ -49,6 +51,61 @@ type Build = {
 type Progress = (message: string) => Promise<void>;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const shell = (value: string) => `'${value.replace(/'/g, `'\''`)}'`;
+
+export function isBuildRolePropagationError(error: unknown) {
+  return (
+    error instanceof Error &&
+    error.name === "InvalidInputException" &&
+    /not authorized to perform: sts:AssumeRole on service role/i.test(
+      error.message,
+    )
+  );
+}
+export function codebuildLogsLocation(
+  input: Pick<Context, "bucket" | "runId">,
+) {
+  // CodeBuild validates a bucket/prefix, not a directory ending in '/'.
+  return `${input.bucket}/runs/${input.runId}/site/logs`;
+}
+export function codebuildFailure(error: unknown) {
+  const name = error instanceof Error ? error.name : "";
+  const message = error instanceof Error ? error.message : "";
+  if (isBuildRolePropagationError(error))
+    return {
+      code: "CODEBUILD_ROLE_UNAVAILABLE",
+      message:
+        "A AWS ainda não conseguiu assumir a role temporária do build. A propagação IAM excedeu o prazo de preparação.",
+    };
+  if (/AccessDenied|Unauthorized/.test(name))
+    return {
+      code: "CODEBUILD_ACCESS_DENIED",
+      message:
+        "A conexão AWS precisa permitir CodeBuild e o gerenciamento das roles temporárias de build. Atualize a policy da conexão antes de publicar.",
+    };
+  if (/Invalid logsConfig|s3Logs location/i.test(message))
+    return {
+      code: "CODEBUILD_LOGS_CONFIG_INVALID",
+      message:
+        "A AWS recusou a configuração do destino dos logs do build. A compilação não foi iniciada.",
+    };
+  if (/concurrent.*(?:limit|quota)|account.*concurrent/i.test(message))
+    return {
+      code: "CODEBUILD_QUOTA_EXCEEDED",
+      message:
+        "A quota de builds simultâneos da conta AWS impediu o início. Verifique a quota do CodeBuild na região selecionada.",
+    };
+  if (name === "InvalidInputException")
+    return {
+      code: "CODEBUILD_CONFIG_INVALID",
+      message:
+        "A AWS recusou a configuração do projeto CodeBuild antes de iniciar a compilação.",
+    };
+  return {
+    code: "CODEBUILD_FAILED",
+    message:
+      "A AWS não conseguiu preparar ou concluir o build isolado. Verifique a região e a disponibilidade do CodeBuild.",
+  };
+}
 
 export function buildRolePolicy(input: Context) {
   return {
@@ -86,8 +143,9 @@ export function buildSpecification(build: Build) {
       install: { "runtime-versions": { nodejs: 22 } },
       build: {
         commands: [
-          `cd "$CODEBUILD_SRC_DIR"/${shell(build.rootDirectory)}`,
+          `cd "$CODEBUILD_SRC_DIR"/${shell(build.installDirectory ?? build.rootDirectory)}`,
           build.installCommand,
+          `cd "$CODEBUILD_SRC_DIR"/${shell(build.rootDirectory)}`,
           build.buildCommand,
           // Publish only an explicit, non-symlink directory inside the source tree.
           `INFRAI_OUTPUT=${shell(build.outputDirectory)} node -e 'const fs=require("fs"),p=require("path");const root=fs.realpathSync(process.cwd());const out=fs.realpathSync(process.env.INFRAI_OUTPUT);if(out!==root&&!out.startsWith(root+p.sep))process.exit(1);if(!fs.statSync(p.join(out,"index.html")).isFile())process.exit(1);const dest=p.join(process.env.CODEBUILD_SRC_DIR,".infrai-output");fs.rmSync(dest,{recursive:true,force:true});fs.mkdirSync(dest,{recursive:true});for(const n of fs.readdirSync(out)){if([".infrai-output","node_modules",".git"].includes(n))continue;fs.cpSync(p.join(out,n),p.join(dest,n),{recursive:true,dereference:false,filter:s=>!fs.lstatSync(s).isSymbolicLink()});}'`,
@@ -121,6 +179,7 @@ export async function buildStaticSite(
     projectCreated = false,
     buildId: string | undefined,
     done = false;
+  let stage = "SOURCE";
   try {
     const object = await s3.send(
       new GetObjectCommand({
@@ -138,6 +197,7 @@ export async function buildStaticSite(
         "O código do build mudou. Inicie outro deploy.",
       );
     await progress("Preparando o build isolado do frontend no AWS CodeBuild.");
+    stage = "CREATE_ROLE";
     await iam.send(
       new CreateRoleCommand({
         RoleName: name,
@@ -159,6 +219,7 @@ export async function buildStaticSite(
       }),
     );
     roleCreated = true;
+    stage = "ROLE_POLICY";
     await iam.send(
       new PutRolePolicyCommand({
         RoleName: name,
@@ -167,6 +228,8 @@ export async function buildStaticSite(
       }),
     );
     // IAM trust/policy propagation is eventual. Retry only before any build starts.
+    stage = "CREATE_PROJECT";
+    const roleDeadline = Date.now() + 60000;
     for (let attempt = 0; ; attempt++) {
       try {
         await codebuild.send(
@@ -200,7 +263,7 @@ export async function buildStaticSite(
               cloudWatchLogs: { status: "DISABLED" },
               s3Logs: {
                 status: "ENABLED",
-                location: `${input.bucket}/runs/${input.runId}/site/logs/`,
+                location: codebuildLogsLocation(input),
                 encryptionDisabled: false,
               },
             },
@@ -210,15 +273,16 @@ export async function buildStaticSite(
         projectCreated = true;
         break;
       } catch (error) {
-        if (
-          attempt >= 4 ||
-          !(error instanceof Error) ||
-          error.name !== "InvalidInputException"
-        )
+        if (!isBuildRolePropagationError(error) || Date.now() >= roleDeadline)
           throw error;
-        await pause(2000);
+        if (attempt === 0)
+          await progress(
+            "Aguardando a propagação da role IAM temporária do build.",
+          );
+        await pause(Math.min(2000 * (attempt + 1), 8000));
       }
     }
+    stage = "START_BUILD";
     const start = await codebuild.send(
       new StartBuildCommand({
         projectName: name,
@@ -232,6 +296,7 @@ export async function buildStaticSite(
         "O CodeBuild não confirmou o início do build.",
       );
     const deadline = Date.now() + 26 * 60000;
+    stage = "BUILD_STATUS";
     let lastPhase = "",
       lastProgress = 0;
     while (Date.now() < deadline) {
@@ -266,6 +331,7 @@ export async function buildStaticSite(
       }
       if (result.buildStatus === "SUCCEEDED") {
         done = true;
+        stage = "BUILD_OUTPUT";
         const output = await s3.send(
           new GetObjectCommand({
             Bucket: input.bucket,
@@ -301,16 +367,15 @@ export async function buildStaticSite(
     }
     throw new SiteError("SITE_BUILD_FAILED", "O build excedeu o tempo limite.");
   } catch (error) {
+    const failure = codebuildFailure(error);
+    logEvent("error", "deployment.site_build_failed", {
+      ...errorFields(error),
+      runId: input.runId,
+      stage,
+      code: error instanceof SiteError ? error.code : failure.code,
+    });
     if (error instanceof SiteError) throw error;
-    if (error instanceof Error && /AccessDenied|Unauthorized/.test(error.name))
-      throw new SiteError(
-        "SITE_BUILD_FAILED",
-        "A conexão AWS precisa permitir CodeBuild e o gerenciamento das roles temporárias de build. Atualize a policy da conexão antes de publicar.",
-      );
-    throw new SiteError(
-      "SITE_BUILD_FAILED",
-      "A AWS não conseguiu preparar ou concluir o build isolado. Verifique a região, as permissões e a disponibilidade do CodeBuild.",
-    );
+    throw new SiteError("SITE_BUILD_FAILED", failure.message);
   } finally {
     if (buildId && !done)
       await codebuild

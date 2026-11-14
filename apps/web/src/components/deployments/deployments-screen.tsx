@@ -974,10 +974,10 @@ function RunDetails({
         <p className={styles.error}>
           {run.status === "RECOVERY_REQUIRED"
             ? "Aguardando confirmação do executor. Não inicie outra operação por fora do infrAI."
-            : (run.logs.findLast((line) =>
-                /falhou|recusou|incompatível|precisa|excede|expirou|não contém|não confirmou|não corresponde|Faltam|O build|O código/.test(
-                  line,
-                ),
+            : (run.logs.findLast(
+                (line) =>
+                  !line.startsWith("Logs privados do build: ") &&
+                  !line.startsWith("A operação não foi concluída."),
               ) ??
               "A operação falhou. Confira os registros da execução antes de tentar novamente.")}{" "}
           <small>Referência: {run.errorCode}</small>

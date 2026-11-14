@@ -347,6 +347,8 @@ export function humanLogMessage(
       return `Executor do deploy falhou${token(fields, "code") ? `: ${token(fields, "code")}` : ""}${token(fields, "field") ? ` (${token(fields, "field")})` : ""}.`;
     case "deployment.runner_exited":
       return `Executor do deploy encerrou com código ${fields.status}.`;
+    case "deployment.site_build_failed":
+      return `Build do site falhou na etapa ${token(fields, "stage") ?? "desconhecida"}: ${token(fields, "code") ?? "CODEBUILD_FAILED"}.`;
     case "worker.stopping":
       return `${worker}: worker sendo encerrado.`;
     case "worker.poll_failed":

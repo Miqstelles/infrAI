@@ -12,12 +12,16 @@ import {
   safeSitePath,
   readSiteZip,
   siteTarget,
+  codebaseSiteFiles,
 } from "../dist/deployments/site-assets.js";
 import {
   buildRolePolicy,
   buildSpecification,
   buildStaticSite,
   publishStaticSite,
+  codebuildLogsLocation,
+  isBuildRolePropagationError,
+  codebuildFailure,
 } from "../dist/deployments/site-publisher.js";
 import { SiteSourceService } from "../dist/deployments/site-source.service.js";
 import { DeploymentsService } from "../dist/deployments/deployments.service.js";
@@ -90,6 +94,62 @@ test("should detect Vite and a frozen npm installation", () => {
     buildCommand: "npm run build",
     outputDirectory: "dist",
   });
+});
+
+test("should build a generated pnpm catalog workspace in the frontend directory as a static SPA", () => {
+  // Arrange: the generator intentionally does not install dependencies or create a lockfile.
+  const source = [
+    {
+      path: "package.json",
+      content: JSON.stringify({
+        packageManager: "pnpm@10.29.3",
+        workspaces: ["apps/*", "packages/*"],
+        scripts: { build: "pnpm -r build" },
+      }),
+    },
+    {
+      path: "pnpm-workspace.yaml",
+      content: "packages:\n  - apps/*\ncatalog:\n  react: ^19.0.0\n",
+    },
+    {
+      path: "apps/web/package.json",
+      content: JSON.stringify({
+        scripts: { build: "react-router build" },
+        dependencies: { react: "catalog:", "react-router": "7.0.0" },
+        devDependencies: { "@react-router/dev": "7.0.0", vite: "6.0.0" },
+      }),
+    },
+    {
+      path: "apps/web/react-router.config.ts",
+      content: "export default { appDirectory: 'src' } satisfies Config;",
+    },
+    { path: "apps/web/.env.schema", content: "NODE_ENV=production" },
+    { path: "apps/web/.env", content: "PRIVATE_SECRET=never-publish" },
+  ];
+  // Act
+  const prepared = codebaseSiteFiles(source);
+  const target = siteBuildConfiguration(prepared, { rootDirectory: "." });
+  // Assert
+  assert.deepEqual(target, {
+    rootDirectory: "apps/web",
+    installDirectory: ".",
+    installCommand:
+      "npm install --global pnpm@10.29.3 && pnpm install --no-frozen-lockfile",
+    buildCommand: "pnpm run build",
+    outputDirectory: "build/client",
+  });
+  assert.match(
+    Buffer.from(prepared["apps/web/react-router.config.ts"]).toString(),
+    /ssr: false/,
+  );
+  assert.equal(Object.hasOwn(prepared, "apps/web/.env.schema"), true);
+  assert.equal(Object.hasOwn(prepared, "apps/web/.env"), false);
+  const spec = JSON.parse(buildSpecification(target));
+  assert.equal(spec.phases.build.commands[0], "cd \"$CODEBUILD_SRC_DIR\"/'.'");
+  assert.equal(
+    spec.phases.build.commands[2],
+    "cd \"$CODEBUILD_SRC_DIR\"/'apps/web'",
+  );
 });
 test("should publish plain HTML without requiring a package manager", () => {
   // Arrange
@@ -195,6 +255,82 @@ test("should bind a CodeBuild role to one source object and one build object", (
   );
   assert.equal(JSON.stringify(target).includes("terraform.tfstate"), false);
   assert.equal(JSON.stringify(target).includes('"s3:*"'), false);
+});
+
+test("should provide CodeBuild a bucket and prefix without a trailing slash", () => {
+  // Arrange
+  const input = context();
+  // Act
+  const target = codebuildLogsLocation(input);
+  // Assert
+  assert.equal(target, `${input.bucket}/runs/${input.runId}/site/logs`);
+  assert.equal(target.endsWith("/"), false);
+});
+test("should retry IAM propagation but reject permanent CodeBuild configuration errors", () => {
+  // Arrange
+  const propagation = Object.assign(
+    new Error(
+      "CodeBuild is not authorized to perform: sts:AssumeRole on service role.",
+    ),
+    { name: "InvalidInputException" },
+  );
+  const configuration = Object.assign(
+    new Error(
+      "Invalid logsConfig: s3Logs location must be a valid S3 bucket, followed by slash and the prefix",
+    ),
+    { name: "InvalidInputException" },
+  );
+  // Act and Assert
+  assert.equal(isBuildRolePropagationError(propagation), true);
+  assert.equal(isBuildRolePropagationError(configuration), false);
+  assert.equal(
+    codebuildFailure(configuration).code,
+    "CODEBUILD_LOGS_CONFIG_INVALID",
+  );
+  assert.match(codebuildFailure(configuration).message, /recusou.*logs/);
+});
+test("should not repeat invalid log configuration or launch a build after rejection", async (t) => {
+  // Arrange
+  const input = context(),
+    source = zipSync(files({ "index.html": "ok" }));
+  const calls = [];
+  t.mock.method(S3Client.prototype, "send", async () => ({
+    Body: { transformToByteArray: async () => source },
+    ContentLength: source.length,
+  }));
+  t.mock.method(IAMClient.prototype, "send", async (command) => {
+    calls.push(command.constructor.name);
+    return {};
+  });
+  t.mock.method(CodeBuildClient.prototype, "send", async (command) => {
+    calls.push(command.constructor.name);
+    throw Object.assign(
+      new Error(
+        "Invalid logsConfig: s3Logs location must be a valid S3 bucket, followed by slash and the prefix",
+      ),
+      { name: "InvalidInputException" },
+    );
+  });
+  const build = {
+    sourceKey: `runs/${input.runId}/site/source.zip`,
+    sourceHash: sha256(source),
+    rootDirectory: ".",
+    outputDirectory: ".",
+    installCommand: "true",
+    buildCommand: "true",
+  };
+  // Act and Assert
+  await assert.rejects(
+    buildStaticSite(input, build, async () => {}),
+    /recusou.*logs/,
+  );
+  assert.deepEqual(calls, [
+    "CreateRoleCommand",
+    "PutRolePolicyCommand",
+    "CreateProjectCommand",
+    "DeleteRolePolicyCommand",
+    "DeleteRoleCommand",
+  ]);
 });
 test("should compile in CodeBuild and remove temporary IAM and project resources", async (t) => {
   // Arrange

@@ -40,6 +40,10 @@ export const safeSitePath = (path: string) =>
   !/(^|\/)(?:\.env(?:\..*)?|\.npmrc|\.yarnrc(?:\.yml)?|credentials|terraform\.tfstate(?:\..*)?)$|\.(?:pem|key)$/i.test(
     path,
   );
+const safeBuildSourcePath = (path: string) =>
+  safeSitePath(path) ||
+  (/(?:^|\/)\.env\.(?:example|schema)$/.test(path) &&
+    safeSitePath(path.replace(/\.env\.(?:example|schema)$/, "env-template")));
 
 /** Bound declared uncompressed sizes before fflate allocates or inflates an entry. */
 export function readSiteZip(bytes: Uint8Array, stripRoot = false) {
@@ -72,7 +76,10 @@ export function readSiteZip(bytes: Uint8Array, stripRoot = false) {
   const result: Record<string, Uint8Array> = Object.create(null);
   for (const [name, content] of Object.entries(files)) {
     const path = stripRoot ? name.slice(name.indexOf("/") + 1) : name;
-    if (safeSitePath(path) && !path.startsWith("infra/terraform/"))
+    if (
+      (stripRoot ? safeBuildSourcePath(path) : safeSitePath(path)) &&
+      !path.startsWith("infra/terraform/")
+    )
       result[path] = content;
   }
   if (!Object.keys(result).length)
@@ -88,7 +95,7 @@ export function codebaseSiteFiles(
   const result: Record<string, Uint8Array> = Object.create(null);
   let size = 0;
   for (const f of files) {
-    if (!safeSitePath(f.path) || f.path.startsWith("infra/")) continue;
+    if (!safeBuildSourcePath(f.path) || f.path.startsWith("infra/")) continue;
     const bytes = strToU8(f.content);
     if ((size += bytes.length) > 4_000_000)
       throw new SiteError(
@@ -97,13 +104,82 @@ export function codebaseSiteFiles(
       );
     result[f.path] = bytes;
   }
+  // The generated frontend-only React Router template defaults to SSR. The
+  // user's S3/CloudFront publication explicitly targets a static SPA instead.
+  if (!files.some((f) => /^apps\/(?:api|server)\//.test(f.path))) {
+    for (const path of Object.keys(result).filter((p) =>
+      /(?:^|\/)react-router\.config\.[cm]?[jt]s$/.test(p),
+    )) {
+      let config = Buffer.from(result[path]!).toString("utf8");
+      if (/\bssr\s*:\s*true\b/.test(config))
+        config = config.replace(/\bssr\s*:\s*true\b/, "ssr: false");
+      else if (!/\bssr\s*:/.test(config))
+        config = config.replace(
+          /export\s+default\s*\{/,
+          "export default {\n  ssr: false,",
+        );
+      result[path] = strToU8(config);
+    }
+  }
   return result;
+}
+type PackageManifest = {
+  scripts?: Record<string, string>;
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+  packageManager?: string;
+  workspaces?: unknown;
+};
+function packageManifest(
+  bytes: Uint8Array | undefined,
+): PackageManifest | undefined {
+  if (!bytes) return undefined;
+  try {
+    return JSON.parse(Buffer.from(bytes).toString("utf8")) as PackageManifest;
+  } catch {
+    throw new SiteError(
+      "SITE_CONFIGURATION_REQUIRED",
+      "O package.json do frontend é inválido.",
+    );
+  }
 }
 export function siteBuildConfiguration(
   files: Record<string, Uint8Array>,
   settings: z.infer<typeof siteSettingsSchema>,
 ) {
   let root = settings.rootDirectory;
+  const workspace = packageManifest(files["package.json"]);
+  const isWorkspace = !!files["pnpm-workspace.yaml"] || !!workspace?.workspaces;
+  if (
+    root === "." &&
+    isWorkspace &&
+    !settings.buildCommand &&
+    !settings.outputDirectory
+  ) {
+    const frontends = Object.keys(files)
+      .filter((p) => /(?:^|\/)package\.json$/.test(p) && p !== "package.json")
+      .filter((p) => {
+        const pkg = packageManifest(files[p]);
+        const deps = { ...pkg?.dependencies, ...pkg?.devDependencies };
+        return (
+          !!pkg?.scripts?.build &&
+          [
+            "vite",
+            "next",
+            "react-router",
+            "nuxt",
+            "astro",
+            "@sveltejs/kit",
+          ].some((name) => Object.hasOwn(deps, name))
+        );
+      });
+    if (frontends.length !== 1)
+      throw new SiteError(
+        "SITE_CONFIGURATION_REQUIRED",
+        "Selecione a pasta do frontend em Opções avançadas.",
+      );
+    root = frontends[0]!.slice(0, -"/package.json".length);
+  }
   if (root === "." && !files["package.json"] && !files["index.html"]) {
     const candidates = Object.keys(files).filter(
       (p) =>
@@ -133,20 +209,7 @@ export function siteBuildConfiguration(
       outputDirectory: settings.outputDirectory ?? ".",
     };
   }
-  let manifest: {
-    scripts?: Record<string, string>;
-    dependencies?: Record<string, string>;
-    devDependencies?: Record<string, string>;
-    packageManager?: string;
-  };
-  try {
-    manifest = JSON.parse(Buffer.from(pkg).toString("utf8"));
-  } catch {
-    throw new SiteError(
-      "SITE_CONFIGURATION_REQUIRED",
-      "O package.json do frontend é inválido.",
-    );
-  }
+  const manifest = packageManifest(pkg)!;
   const dependencies = {
     ...manifest.dependencies,
     ...manifest.devDependencies,
@@ -166,15 +229,45 @@ export function siteBuildConfiguration(
       "SITE_CONFIGURATION_REQUIRED",
       "Este projeto Next.js precisa de output: 'export' para ser publicado no S3. Aplicações com servidor precisam de outro destino.",
     );
-  const lockPrefix = files[`${prefix}pnpm-lock.yaml`] ? prefix : "";
-  const pnpm = !!files[`${lockPrefix}pnpm-lock.yaml`];
-  const yarn = !!files[`${prefix}yarn.lock`];
+  const reactRouter = has("@react-router/dev");
+  if (
+    reactRouter &&
+    ![
+      "react-router.config.ts",
+      "react-router.config.js",
+      "react-router.config.mjs",
+    ].some((p) =>
+      /\bssr\s*:\s*false\b/.test(
+        Buffer.from(files[`${prefix}${p}`] ?? []).toString("utf8"),
+      ),
+    )
+  )
+    throw new SiteError(
+      "SITE_CONFIGURATION_REQUIRED",
+      "O frontend React Router precisa de ssr: false para publicação estática no S3.",
+    );
+  const installDirectory = isWorkspace ? "." : root;
+  const installPrefix = installDirectory === "." ? "" : `${installDirectory}/`;
+  const declaredManager =
+    (isWorkspace ? workspace?.packageManager : manifest.packageManager) ??
+    manifest.packageManager ??
+    "";
+  const pnpm =
+    declaredManager.startsWith("pnpm@") ||
+    !!files[`${installPrefix}pnpm-lock.yaml`] ||
+    !!files["pnpm-workspace.yaml"];
+  const yarn =
+    declaredManager.startsWith("yarn@") || !!files[`${installPrefix}yarn.lock`];
   const manager = pnpm ? "pnpm" : yarn ? "yarn" : "npm";
+  const pnpmVersion =
+    /^pnpm@(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?)(?:\+.*)?$/.exec(
+      declaredManager,
+    )?.[1] ?? "10.29.3";
   const installCommand = pnpm
-    ? "corepack enable && pnpm install --frozen-lockfile"
+    ? `npm install --global pnpm@${pnpmVersion} && pnpm install ${files[`${installPrefix}pnpm-lock.yaml`] ? "--frozen-lockfile" : "--no-frozen-lockfile"}`
     : yarn
       ? "corepack enable && yarn install --immutable"
-      : files[`${prefix}package-lock.json`]
+      : files[`${installPrefix}package-lock.json`]
         ? "npm ci"
         : "npm install --no-audit --no-fund";
   const script =
@@ -186,11 +279,18 @@ export function siteBuildConfiguration(
     );
   return {
     rootDirectory: root,
+    ...(installDirectory !== root ? { installDirectory } : {}),
     installCommand,
     buildCommand: settings.buildCommand ?? `${manager} run ${script}`,
     outputDirectory:
       settings.outputDirectory ??
-      (next ? "out" : has("nuxt") ? ".output/public" : "dist"),
+      (next
+        ? "out"
+        : reactRouter
+          ? "build/client"
+          : has("nuxt")
+            ? ".output/public"
+            : "dist"),
   };
 }
 export function siteSourceZip(files: Record<string, Uint8Array>) {

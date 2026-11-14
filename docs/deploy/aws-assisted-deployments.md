@@ -14,6 +14,8 @@ Após o apply, o runner identifica no estado o bucket S3 ligado à origem CloudF
 
 - HTML estático, Vite e projetos com um comando de build e saída estática. Next.js precisa de exportação estática (`output: 'export'`). Aplicações que precisam de servidor não são convertidas automaticamente em sites estáticos.
 - Comando, pasta do frontend e pasta de saída podem ser ajustados em Opções de build. Valores usados no ambiente são reutilizados em atualizações; o usuário pode sobrescrevê-los.
+- Monorepos usam o gerenciador declarado em `packageManager`, instalam dependências na raiz do workspace e compilam o único frontend detectado. Codebases pnpm geradas sem lockfile criam o lockfile durante o build, em vez de usar npm para dependências `catalog:`.
+- Na codebase gerada sem backend, o arquivo enviado ao build configura React Router como SPA (`ssr: false`), com saída em `build/client`. Os templates `.env.schema`/`.env.example` entram somente no build; arquivos `.env` reais e templates na saída pública continuam excluídos. Repositórios importados com SSR precisam declarar seu modo estático explicitamente.
 - Um bucket S3 e uma distribuição CloudFront no pacote. O domínio padrão `*.cloudfront.net` é a URL verificada. Domínios próprios continuam pertencendo à configuração da infraestrutura.
 - Origem GitHub: commit fixado, ZIP de até 20 MB, até 2.000 arquivos e 60 MB descompactados; limite de 10 MB por arquivo. Codebases geradas mantêm o limite de 4 MB. Links simbólicos não são copiados para a saída; arquivos de ambiente, chaves e caminhos inseguros são excluídos.
 - O CodeBuild usa Node.js 22, imagem `aws/codebuild/standard:7.0`, até 20 minutos de build e cinco de fila. Dependências privadas que exigem credenciais adicionais ainda precisam de uma integração específica.
@@ -41,6 +43,8 @@ O Railway recebe eventos de recebimento, início, etapa e conclusão com `runId`
 O pool PostgreSQL tem limites de conexão/consulta e TCP keepalive, evitando espera indefinida por conexão. Isso limita o travamento observado antes da claim, sem afirmar que a causa histórica da conexão presa foi provada.
 
 O manifesto serializa somente `accessKeyId`, `secretAccessKey` e `sessionToken`, sem metadados mutáveis do SDK. Falhas ao buscar ou validar a entrada são comunicadas pelo runner ao worker por IPC com códigos permitidos (`RUNNER_INPUT_INVALID`, `RUNNER_MANIFEST_UNAVAILABLE`, `PLAN_MISMATCH`), sem incluir valores ou URLs assinadas. Como esses erros ocorrem antes da execução, o worker grava a falha específica no histórico. Falhas posteriores continuam usando relatório S3 e recuperação, sem liberar retry cego de apply.
+
+O destino S3 dos logs do CodeBuild é enviado como `bucket/prefix`, sem barra final. A criação do projeto aguarda por até um minuto somente quando a AWS informa que ainda não consegue assumir a role IAM recém-criada; erros de configuração não são repetidos. Falhas do CodeBuild registram etapa e código categorizado no Railway, e o painel mostra a última mensagem específica da operação.
 
 ## Fluxo manual de infraestrutura
 
