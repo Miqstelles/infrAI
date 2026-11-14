@@ -1,0 +1,469 @@
+import {
+  CodeBuildClient,
+  CreateProjectCommand,
+  DeleteProjectCommand,
+  StartBuildCommand,
+  BatchGetBuildsCommand,
+  StopBuildCommand,
+} from "@aws-sdk/client-codebuild";
+import {
+  IAMClient,
+  CreateRoleCommand,
+  PutRolePolicyCommand,
+  DeleteRolePolicyCommand,
+  DeleteRoleCommand,
+} from "@aws-sdk/client-iam";
+import {
+  S3Client,
+  GetObjectCommand,
+  PutObjectCommand,
+} from "@aws-sdk/client-s3";
+import {
+  CloudFrontClient,
+  CreateInvalidationCommand,
+  GetInvalidationCommand,
+  GetDistributionCommand,
+} from "@aws-sdk/client-cloudfront";
+import { SiteError, readSiteZip, siteTarget } from "./site-assets.js";
+import { sha256 } from "./deployment.contracts.js";
+
+type Context = {
+  runId: string;
+  bucket: string;
+  accountId: string;
+  region: string;
+  credentials: {
+    accessKeyId: string;
+    secretAccessKey: string;
+    sessionToken: string;
+  };
+};
+type Build = {
+  sourceKey: string;
+  sourceHash: string;
+  rootDirectory: string;
+  outputDirectory: string;
+  installCommand: string;
+  buildCommand: string;
+};
+type Progress = (message: string) => Promise<void>;
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const shell = (value: string) => `'${value.replace(/'/g, `'\''`)}'`;
+
+export function buildRolePolicy(input: Context) {
+  return {
+    Version: "2012-10-17",
+    Statement: [
+      {
+        Effect: "Allow",
+        Action: ["s3:GetBucketLocation", "s3:GetBucketAcl"],
+        Resource: `arn:aws:s3:::${input.bucket}`,
+      },
+      {
+        Effect: "Allow",
+        Action: ["s3:GetObject", "s3:GetObjectVersion"],
+        Resource: `arn:aws:s3:::${input.bucket}/runs/${input.runId}/site/source.zip`,
+      },
+      {
+        Effect: "Allow",
+        Action: ["s3:PutObject"],
+        Resource: `arn:aws:s3:::${input.bucket}/runs/${input.runId}/site/build.zip`,
+      },
+      {
+        Effect: "Allow",
+        Action: ["s3:PutObject"],
+        Resource: `arn:aws:s3:::${input.bucket}/runs/${input.runId}/site/logs/*`,
+      },
+    ],
+  };
+}
+export function buildSpecification(build: Build) {
+  // Builds get a fresh CodeBuild container and a role scoped to this source/output,
+  // never the deployment session, database, signing key or GitHub App credentials.
+  return JSON.stringify({
+    version: "0.2",
+    phases: {
+      install: { "runtime-versions": { nodejs: 22 } },
+      build: {
+        commands: [
+          `cd "$CODEBUILD_SRC_DIR"/${shell(build.rootDirectory)}`,
+          build.installCommand,
+          build.buildCommand,
+          // Publish only an explicit, non-symlink directory inside the source tree.
+          `INFRAI_OUTPUT=${shell(build.outputDirectory)} node -e 'const fs=require("fs"),p=require("path");const root=fs.realpathSync(process.cwd());const out=fs.realpathSync(process.env.INFRAI_OUTPUT);if(out!==root&&!out.startsWith(root+p.sep))process.exit(1);if(!fs.statSync(p.join(out,"index.html")).isFile())process.exit(1);const dest=p.join(process.env.CODEBUILD_SRC_DIR,".infrai-output");fs.rmSync(dest,{recursive:true,force:true});fs.mkdirSync(dest,{recursive:true});for(const n of fs.readdirSync(out)){if([".infrai-output","node_modules",".git"].includes(n))continue;fs.cpSync(p.join(out,n),p.join(dest,n),{recursive:true,dereference:false,filter:s=>!fs.lstatSync(s).isSymbolicLink()});}'`,
+        ],
+      },
+    },
+    artifacts: {
+      files: ["**/*"],
+      "base-directory": ".infrai-output",
+      "discard-paths": "no",
+    },
+  });
+}
+export async function buildStaticSite(
+  input: Context,
+  build: Build,
+  progress: Progress,
+) {
+  const options = {
+    region: input.region,
+    credentials: input.credentials,
+    maxAttempts: 2,
+  };
+  const iam = new IAMClient(options),
+    codebuild = new CodeBuildClient(options),
+    s3 = new S3Client(options);
+  const name = `infrai-build-${input.runId}`;
+  const roleArn = `arn:aws:iam::${input.accountId}:role/${name}`;
+  const projectArn = `arn:aws:codebuild:${input.region}:${input.accountId}:project/${name}`;
+  let roleCreated = false,
+    projectCreated = false,
+    buildId: string | undefined,
+    done = false;
+  try {
+    const object = await s3.send(
+      new GetObjectCommand({
+        Bucket: input.bucket,
+        ExpectedBucketOwner: input.accountId,
+        Key: build.sourceKey,
+      }),
+    );
+    if (
+      (object.ContentLength ?? 0) > 20_000_000 ||
+      sha256(await object.Body!.transformToByteArray()) !== build.sourceHash
+    )
+      throw new SiteError(
+        "SITE_BUILD_FAILED",
+        "O código do build mudou. Inicie outro deploy.",
+      );
+    await progress("Preparando o build isolado do frontend no AWS CodeBuild.");
+    await iam.send(
+      new CreateRoleCommand({
+        RoleName: name,
+        Tags: [{ Key: "infrai-run", Value: input.runId }],
+        AssumeRolePolicyDocument: JSON.stringify({
+          Version: "2012-10-17",
+          Statement: [
+            {
+              Effect: "Allow",
+              Principal: { Service: "codebuild.amazonaws.com" },
+              Action: "sts:AssumeRole",
+              Condition: {
+                StringEquals: { "aws:SourceAccount": input.accountId },
+                ArnEquals: { "aws:SourceArn": projectArn },
+              },
+            },
+          ],
+        }),
+      }),
+    );
+    roleCreated = true;
+    await iam.send(
+      new PutRolePolicyCommand({
+        RoleName: name,
+        PolicyName: "BuildArtifacts",
+        PolicyDocument: JSON.stringify(buildRolePolicy(input)),
+      }),
+    );
+    // IAM trust/policy propagation is eventual. Retry only before any build starts.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await codebuild.send(
+          new CreateProjectCommand({
+            name,
+            serviceRole: roleArn,
+            timeoutInMinutes: 20,
+            queuedTimeoutInMinutes: 5,
+            concurrentBuildLimit: 1,
+            source: {
+              type: "S3",
+              location: `${input.bucket}/${build.sourceKey}`,
+              buildspec: buildSpecification(build),
+            },
+            artifacts: {
+              type: "S3",
+              location: input.bucket,
+              path: `runs/${input.runId}/site`,
+              name: "build.zip",
+              namespaceType: "NONE",
+              packaging: "ZIP",
+              encryptionDisabled: false,
+            },
+            environment: {
+              type: "LINUX_CONTAINER",
+              image: "aws/codebuild/standard:7.0",
+              computeType: "BUILD_GENERAL1_SMALL",
+              privilegedMode: false,
+            },
+            logsConfig: {
+              cloudWatchLogs: { status: "DISABLED" },
+              s3Logs: {
+                status: "ENABLED",
+                location: `${input.bucket}/runs/${input.runId}/site/logs/`,
+                encryptionDisabled: false,
+              },
+            },
+            tags: [{ key: "infrai-run", value: input.runId }],
+          }),
+        );
+        projectCreated = true;
+        break;
+      } catch (error) {
+        if (
+          attempt >= 4 ||
+          !(error instanceof Error) ||
+          error.name !== "InvalidInputException"
+        )
+          throw error;
+        await pause(2000);
+      }
+    }
+    const start = await codebuild.send(
+      new StartBuildCommand({
+        projectName: name,
+        idempotencyToken: input.runId,
+      }),
+    );
+    buildId = start.build?.id;
+    if (!buildId)
+      throw new SiteError(
+        "SITE_BUILD_FAILED",
+        "O CodeBuild não confirmou o início do build.",
+      );
+    const deadline = Date.now() + 26 * 60000;
+    let lastPhase = "",
+      lastProgress = 0;
+    while (Date.now() < deadline) {
+      const result = (
+        await codebuild.send(new BatchGetBuildsCommand({ ids: [buildId] }))
+      ).builds?.[0];
+      if (!result)
+        throw new SiteError(
+          "SITE_BUILD_FAILED",
+          "O build não pôde ser consultado.",
+        );
+      const phase = result.currentPhase ?? "QUEUED";
+      if (phase !== lastPhase || Date.now() - lastProgress > 30000) {
+        const labels: Record<string, string> = {
+          SUBMITTED: "Solicitando capacidade",
+          QUEUED: "Aguardando capacidade",
+          PROVISIONING: "Iniciando o ambiente",
+          DOWNLOAD_SOURCE: "Baixando o código",
+          INSTALL: "Preparando Node.js",
+          PRE_BUILD: "Preparando dependências",
+          BUILD: "Instalando dependências e compilando",
+          POST_BUILD: "Finalizando o build",
+          UPLOAD_ARTIFACTS: "Salvando o site compilado",
+          FINALIZING: "Encerrando o build",
+          COMPLETED: "Build encerrado",
+        };
+        await progress(
+          `${labels[phase] ?? "Compilando o frontend"} no CodeBuild.`,
+        );
+        lastPhase = phase;
+        lastProgress = Date.now();
+      }
+      if (result.buildStatus === "SUCCEEDED") {
+        done = true;
+        const output = await s3.send(
+          new GetObjectCommand({
+            Bucket: input.bucket,
+            ExpectedBucketOwner: input.accountId,
+            Key: `runs/${input.runId}/site/build.zip`,
+          }),
+        );
+        if ((output.ContentLength ?? 0) > 60_000_000)
+          throw new SiteError(
+            "SITE_BUILD_FAILED",
+            "O build excede o limite de publicação.",
+          );
+        const bytes = await output.Body!.transformToByteArray();
+        if (!readSiteZip(bytes)["index.html"])
+          throw new SiteError(
+            "SITE_BUILD_FAILED",
+            "O build não contém index.html na pasta de saída.",
+          );
+        return sha256(bytes);
+      }
+      if (
+        ["FAILED", "FAULT", "STOPPED", "TIMED_OUT"].includes(
+          result.buildStatus ?? "",
+        )
+      ) {
+        done = true;
+        throw new SiteError(
+          "SITE_BUILD_FAILED",
+          "O build do frontend falhou. Confira o comando, as dependências e a pasta de saída em Opções avançadas. Nenhuma infraestrutura da aplicação foi aplicada.",
+        );
+      }
+      await pause(3000);
+    }
+    throw new SiteError("SITE_BUILD_FAILED", "O build excedeu o tempo limite.");
+  } catch (error) {
+    if (error instanceof SiteError) throw error;
+    if (error instanceof Error && /AccessDenied|Unauthorized/.test(error.name))
+      throw new SiteError(
+        "SITE_BUILD_FAILED",
+        "A conexão AWS precisa permitir CodeBuild e o gerenciamento das roles temporárias de build. Atualize a policy da conexão antes de publicar.",
+      );
+    throw new SiteError(
+      "SITE_BUILD_FAILED",
+      "A AWS não conseguiu preparar ou concluir o build isolado. Verifique a região, as permissões e a disponibilidade do CodeBuild.",
+    );
+  } finally {
+    if (buildId && !done)
+      await codebuild
+        .send(new StopBuildCommand({ id: buildId }))
+        .catch(() => {});
+    if (projectCreated)
+      await codebuild.send(new DeleteProjectCommand({ name })).catch(() => {});
+    if (roleCreated) {
+      await iam
+        .send(
+          new DeleteRolePolicyCommand({
+            RoleName: name,
+            PolicyName: "BuildArtifacts",
+          }),
+        )
+        .catch(() => {});
+      await iam.send(new DeleteRoleCommand({ RoleName: name })).catch(() => {});
+    }
+  }
+}
+export const contentType = (name: string) =>
+  (
+    ({
+      html: "text/html; charset=utf-8",
+      css: "text/css; charset=utf-8",
+      js: "text/javascript; charset=utf-8",
+      mjs: "text/javascript; charset=utf-8",
+      json: "application/json",
+      svg: "image/svg+xml",
+      png: "image/png",
+      jpg: "image/jpeg",
+      jpeg: "image/jpeg",
+      webp: "image/webp",
+      ico: "image/x-icon",
+      woff: "font/woff",
+      woff2: "font/woff2",
+      txt: "text/plain; charset=utf-8",
+      xml: "application/xml",
+      pdf: "application/pdf",
+      wasm: "application/wasm",
+    }) as Record<string, string>
+  )[name.split(".").at(-1) ?? ""] ?? "application/octet-stream";
+
+export async function publishStaticSite(
+  input: Context & { siteBuildHash?: string | undefined },
+  state: unknown,
+  progress: Progress,
+) {
+  const target = siteTarget(state, input.bucket);
+  const options = {
+    region: input.region,
+    credentials: input.credentials,
+    maxAttempts: 2,
+  };
+  const s3 = new S3Client(options),
+    cloudfront = new CloudFrontClient(options);
+  const object = await s3.send(
+    new GetObjectCommand({
+      Bucket: input.bucket,
+      ExpectedBucketOwner: input.accountId,
+      Key: `runs/${input.runId}/site/build.zip`,
+    }),
+  );
+  if ((object.ContentLength ?? 0) > 60_000_000)
+    throw new SiteError(
+      "SITE_PUBLISH_FAILED",
+      "O build excede o tamanho máximo de publicação.",
+    );
+  const bytes = await object.Body!.transformToByteArray();
+  if (!input.siteBuildHash || sha256(bytes) !== input.siteBuildHash)
+    throw new SiteError(
+      "SITE_PUBLISH_FAILED",
+      "O build mudou após o planejamento. Inicie outro deploy.",
+    );
+  const files = readSiteZip(bytes);
+  if (!files["index.html"])
+    throw new SiteError(
+      "SITE_PUBLISH_FAILED",
+      "O build não contém index.html na pasta de saída.",
+    );
+  await progress(
+    `Publicando ${Object.keys(files).length} arquivo(s) do frontend no S3.`,
+  );
+  const names = Object.keys(files).filter((n) => !n.endsWith(".html"));
+  // Assets first, entrypoints last. Never delete objects or set public ACLs.
+  const upload = async (name: string) =>
+    s3.send(
+      new PutObjectCommand({
+        Bucket: target.bucket,
+        ExpectedBucketOwner: input.accountId,
+        Key: `${target.prefix ? `${target.prefix}/` : ""}${name}`,
+        Body: files[name]!,
+        ContentType: contentType(name),
+        CacheControl: name.endsWith(".html")
+          ? "no-cache, max-age=0, must-revalidate"
+          : /[.-][a-f0-9]{8,}[.-]/i.test(name)
+            ? "public, max-age=31536000, immutable"
+            : "public, max-age=300",
+      }),
+    );
+  for (let offset = 0; offset < names.length; offset += 8)
+    await Promise.all(names.slice(offset, offset + 8).map(upload));
+  for (const name of Object.keys(files).filter((n) => n.endsWith(".html")))
+    await upload(name);
+  await progress(
+    "Atualizando o cache do CloudFront e aguardando a distribuição ficar disponível.",
+  );
+  const invalidation = await cloudfront.send(
+    new CreateInvalidationCommand({
+      DistributionId: target.distributionId,
+      InvalidationBatch: {
+        CallerReference: input.runId,
+        Paths: { Quantity: 1, Items: ["/*"] },
+      },
+    }),
+  );
+  if (!invalidation.Invalidation?.Id)
+    throw new SiteError(
+      "SITE_PUBLISH_FAILED",
+      "O CloudFront não confirmou a atualização do cache.",
+    );
+  const deadline = Date.now() + 15 * 60000;
+  while (Date.now() < deadline) {
+    const [distribution, refreshed] = await Promise.all([
+      cloudfront.send(
+        new GetDistributionCommand({ Id: target.distributionId }),
+      ),
+      cloudfront.send(
+        new GetInvalidationCommand({
+          DistributionId: target.distributionId,
+          Id: invalidation.Invalidation.Id,
+        }),
+      ),
+    ]);
+    if (
+      distribution.Distribution?.Status === "Deployed" &&
+      refreshed.Invalidation?.Status === "Completed"
+    ) {
+      const url = `https://${target.domain}/`;
+      const response = await fetch(url, {
+        method: "HEAD",
+        redirect: "error",
+        signal: AbortSignal.timeout(15000),
+      });
+      if (response.ok) {
+        await progress("Site publicado. A URL do CloudFront está respondendo.");
+        return url;
+      }
+    }
+    await pause(10000);
+  }
+  throw new SiteError(
+    "SITE_PUBLISH_FAILED",
+    "Os arquivos foram enviados, mas o CloudFront ainda não confirmou a disponibilidade. Verifique a distribuição antes de tentar novamente.",
+  );
+}

@@ -3,6 +3,9 @@ import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { z } from "zod";
+import { logEvent } from "../observability/logging.js";
+import { buildStaticSite, publishStaticSite } from "./site-publisher.js";
+import { SiteError } from "./site-assets.js";
 import {
   S3Client,
   GetObjectCommand,
@@ -38,6 +41,20 @@ const manifestSchema = z.object({
     secretAccessKey: z.string(),
     sessionToken: z.string(),
   }),
+  siteBuild: z
+    .strictObject({
+      sourceKey: z.string(),
+      sourceHash: z.string().regex(/^[a-f0-9]{64}$/),
+      rootDirectory: z.string(),
+      outputDirectory: z.string(),
+      installCommand: z.string(),
+      buildCommand: z.string(),
+    })
+    .optional(),
+  siteBuildHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   ...snapshotSchema.shape,
 });
 
@@ -66,6 +83,7 @@ export async function terraformCommand(
   args: string[],
   env: NodeJS.ProcessEnv,
   timeout = 40 * 60000,
+  onProgress?: (message: string) => void,
 ) {
   return new Promise<{ code: number; stdout: string }>((resolve, reject) => {
     const child = spawn("terraform", args, {
@@ -75,6 +93,8 @@ export async function terraformCommand(
     });
     let stdout = "";
     let exceeded = false;
+    let lineBuffer = "",
+      stderr = "";
     const timer = setTimeout(() => {
       exceeded = true;
       child.kill("SIGKILL");
@@ -83,10 +103,40 @@ export async function terraformCommand(
       if (stdout.length + chunk.length > 16_000_000) {
         exceeded = true;
         child.kill("SIGKILL");
-      } else stdout += chunk.toString();
+      } else {
+        stdout += chunk.toString();
+        lineBuffer = (lineBuffer + chunk.toString()).slice(-100000);
+        const lines = lineBuffer.split("\n");
+        lineBuffer = lines.pop() ?? "";
+        for (const line of lines) {
+          try {
+            const event = JSON.parse(line) as {
+              type?: string;
+              hook?: { resource?: { addr?: string }; elapsed_seconds?: number };
+            };
+            const address = event.hook?.resource?.addr?.split("[")[0];
+            if (
+              typeof address === "string" &&
+              /^[a-zA-Z0-9_.\[\]"-]{1,200}$/.test(address)
+            ) {
+              if (event.type === "apply_start")
+                onProgress?.(`Executando ${address}.`);
+              if (event.type === "apply_complete")
+                onProgress?.(`Concluído: ${address}.`);
+              if (event.type === "apply_progress")
+                onProgress?.(`Aguardando a AWS: ${address}.`);
+            }
+          } catch {
+            /* Raw provider output is never forwarded. */
+          }
+        }
+      }
     });
     // Provider diagnostics can contain credentials or secret variable values.
-    child.stderr.resume();
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderr.length < 100000)
+        stderr += chunk.toString().slice(0, 100000 - stderr.length);
+    });
     child.on("error", () => {
       clearTimeout(timer);
       reject(new Error("TERRAFORM_FAILED"));
@@ -94,9 +144,34 @@ export async function terraformCommand(
     child.on("close", (code) => {
       clearTimeout(timer);
       if (exceeded) reject(new Error("TERRAFORM_FAILED"));
-      else resolve({ code: code ?? 1, stdout });
+      else {
+        if (code !== 0) onProgress?.(terraformFailure(stderr + "\n" + stdout));
+        resolve({ code: code ?? 1, stdout });
+      }
     });
   });
+}
+
+export function terraformFailure(output: string) {
+  if (/Invalid backend configuration argument/.test(output))
+    return "A configuração do backend contém um argumento incompatível com a versão do Terraform.";
+  if (
+    /AccessDenied|UnauthorizedOperation|not authorized to perform/.test(output)
+  )
+    return "A AWS recusou uma permissão exigida pelo deploy. Revise a policy da conexão.";
+  if (/ExpiredToken|InvalidClientTokenId|RequestExpired/.test(output))
+    return "A autorização temporária AWS expirou. Reconecte a conta e tente novamente.";
+  if (/Error acquiring the state lock/.test(output))
+    return "O estado remoto está bloqueado por outra operação. Verifique a execução anterior antes de continuar.";
+  if (/Required variable not set|No value for required variable/.test(output))
+    return "Faltam variáveis obrigatórias do pacote. Preencha os campos em Opções avançadas.";
+  if (
+    /Inconsistent dependency lock file|Failed to query available provider packages|does not match any of the checksums/.test(
+      output,
+    )
+  )
+    return "O lockfile ou o provider não corresponde ao pacote validado. Gere e valide outro pacote.";
+  return "O Terraform recusou a operação. Verifique as permissões, os parâmetros e o estado AWS.";
 }
 
 export function planChanges(json: unknown) {
@@ -139,6 +214,7 @@ export async function executeDeployment(
     variables: input.variables,
     artifactId: input.artifactId,
     sourceKind: input.sourceKind,
+    ...(input.site ? { site: input.site } : {}),
   });
   if (
     input.contentHash !== snapshotHash(snapshot) ||
@@ -152,17 +228,38 @@ export async function executeDeployment(
   });
   const base = { Bucket: input.bucket, ExpectedBucketOwner: input.accountId };
   const logs: string[] = [];
-  const progress = async (message: string) => {
-    logs.push(message);
-    await s3.send(
-      new PutObjectCommand({
-        ...base,
-        Key: `${input.prefix}/progress.json`,
-        Body: JSON.stringify({ logs }),
-        ServerSideEncryption: "AES256",
-        ContentType: "application/json",
-      }),
-    );
+  let writes = Promise.resolve();
+  const progress = (message: string) => {
+    logs.push(message.slice(0, 500));
+    if (logs.length > 90) logs.splice(0, logs.length - 90);
+    const stage = /CodeBuild|build/.test(message)
+      ? "SITE_BUILD"
+      : /Publicando/.test(message)
+        ? "SITE_UPLOAD"
+        : /CloudFront/.test(message)
+          ? "SITE_VERIFY"
+          : /Inicializando/.test(message)
+            ? "INIT"
+            : /planejando/.test(message)
+              ? "PLAN"
+              : "APPLY";
+    logEvent("info", "deployment.stage", { runId: input.runId, stage });
+    // Serialize writes so delayed S3 responses cannot overwrite newer progress.
+    writes = writes
+      .catch(() => {})
+      .then(() =>
+        s3.send(
+          new PutObjectCommand({
+            ...base,
+            Key: `${input.prefix}/progress.json`,
+            Body: JSON.stringify({ logs }),
+            ServerSideEncryption: "AES256",
+            ContentType: "application/json",
+          }),
+        ),
+      )
+      .then(() => {});
+    return writes;
   };
   const result: {
     runId: string;
@@ -173,6 +270,8 @@ export async function executeDeployment(
     changes: z.infer<typeof changesSchema>;
     logs: string[];
     errorCode?: string;
+    siteUrl?: string;
+    siteBuildHash?: string;
   } = {
     runId: input.runId,
     phase: input.phase,
@@ -183,6 +282,21 @@ export async function executeDeployment(
   };
   let directory: string | undefined;
   try {
+    if (input.site && input.operation === "DEPLOY" && input.phase === "plan") {
+      if (
+        !input.siteBuild ||
+        input.siteBuild.sourceKey !== `runs/${input.runId}/site/source.zip`
+      )
+        throw new SiteError(
+          "SITE_CONFIGURATION_REQUIRED",
+          "O código do frontend não está preparado para build.",
+        );
+      result.siteBuildHash = await buildStaticSite(
+        input,
+        input.siteBuild,
+        progress,
+      );
+    }
     directory = await mkdtemp(join(tmpdir(), "infrai-deployment-"));
     const filenames = new Set<string>();
     for (const file of snapshot.files) {
@@ -237,12 +351,15 @@ export async function executeDeployment(
         `-backend-config=bucket=${input.bucket}`,
         `-backend-config=key=${input.stateKey}`,
         `-backend-config=region=${input.region}`,
-        `-backend-config=expected_bucket_owner=${input.accountId}`,
+        `-backend-config=allowed_account_ids=["${input.accountId}"]`,
         "-backend-config=encrypt=true",
         "-backend-config=use_lockfile=true",
       ],
       env,
       120000,
+      (message) => {
+        void progress(message).catch(() => {});
+      },
     );
     if (init.code !== 0) throw new Error("TERRAFORM_FAILED");
     if (input.phase === "plan") {
@@ -255,6 +372,7 @@ export async function executeDeployment(
         directory,
         [
           "plan",
+          "-json",
           "-input=false",
           "-no-color",
           "-lock-timeout=60s",
@@ -262,6 +380,10 @@ export async function executeDeployment(
           ...(input.operation === "DESTROY" ? ["-destroy"] : []),
         ],
         env,
+        40 * 60000,
+        (message) => {
+          void progress(message).catch(() => {});
+        },
       );
       if (plan.code !== 0) throw new Error("TERRAFORM_FAILED");
       const show = await command(
@@ -272,6 +394,26 @@ export async function executeDeployment(
       );
       if (show.code !== 0) throw new Error("TERRAFORM_FAILED");
       result.changes = planChanges(JSON.parse(show.stdout));
+      if (input.site) {
+        const plan = JSON.parse(show.stdout) as {
+          resource_changes?: Array<{
+            type?: string;
+            change: { actions: string[] };
+          }>;
+        };
+        const resources = (plan.resource_changes ?? []).filter(
+          (r) => !r.change.actions.every((a) => a === "delete"),
+        );
+        if (
+          resources.filter((r) => r.type === "aws_s3_bucket").length !== 1 ||
+          resources.filter((r) => r.type === "aws_cloudfront_distribution")
+            .length !== 1
+        )
+          throw new SiteError(
+            "SITE_CONFIGURATION_REQUIRED",
+            "A publicação automática exige um pacote com um único bucket S3 e uma distribuição CloudFront.",
+          );
+      }
       const saved = await readFile(join(directory, "tfplan"));
       result.planHash = sha256(saved);
       await s3.send(
@@ -303,10 +445,42 @@ export async function executeDeployment(
       );
       const applied = await command(
         directory,
-        ["apply", "-input=false", "-no-color", "-lock-timeout=60s", "tfplan"],
+        [
+          "apply",
+          "-json",
+          "-input=false",
+          "-no-color",
+          "-lock-timeout=60s",
+          "tfplan",
+        ],
         env,
+        40 * 60000,
+        (message) => {
+          void progress(message).catch(() => {});
+        },
       );
       if (applied.code !== 0) throw new Error("TERRAFORM_FAILED");
+      if (input.site && input.operation === "DEPLOY") {
+        const state = await command(directory, ["show", "-json"], env, 60000);
+        if (state.code !== 0)
+          throw new SiteError(
+            "SITE_PUBLISH_FAILED",
+            "Não foi possível consultar o destino do site no estado Terraform.",
+          );
+        try {
+          result.siteUrl = await publishStaticSite(
+            input,
+            JSON.parse(state.stdout),
+            progress,
+          );
+        } catch (error) {
+          if (error instanceof SiteError) throw error;
+          throw new SiteError(
+            "SITE_PUBLISH_FAILED",
+            "Não foi possível publicar ou verificar o site. Confira as permissões S3 e CloudFront da conexão e o estado da distribuição.",
+          );
+        }
+      }
       logs.push(
         input.operation === "DESTROY"
           ? "Destruição concluída. O bucket de estado e a conexão AWS foram preservados."
@@ -316,15 +490,27 @@ export async function executeDeployment(
     result.success = true;
   } catch (error) {
     result.errorCode =
-      error instanceof Error && error.message === "PLAN_MISMATCH"
-        ? "PLAN_MISMATCH"
-        : "TERRAFORM_FAILED";
+      error instanceof SiteError
+        ? error.code
+        : error instanceof Error && error.message === "PLAN_MISMATCH"
+          ? "PLAN_MISMATCH"
+          : "TERRAFORM_FAILED";
+    if (error instanceof SiteError) logs.push(error.message.slice(0, 500));
     if (input.phase === "apply" && input.planHash && !result.planHash)
       result.planHash = input.planHash;
     logs.push(
       "A operação não foi concluída. Confira as permissões, variáveis e o estado do ambiente antes de planejar novamente. Não há rollback automático.",
     );
   } finally {
+    await writes.catch(() => {});
+    if (input.site && input.operation === "DEPLOY") {
+      const url = new URL(
+        `https://s3.console.aws.amazon.com/s3/buckets/${input.bucket}`,
+      );
+      url.searchParams.set("region", input.region);
+      url.searchParams.set("prefix", `runs/${input.runId}/site/logs/`);
+      logs.push(`Logs privados do build: ${url.toString()}`);
+    }
     try {
       await s3.send(
         new PutObjectCommand({
@@ -360,10 +546,10 @@ export async function runFromUrl(url: string) {
   });
   if (
     !response.ok ||
-    Number(response.headers.get("content-length") ?? 0) > 1_000_000
+    Number(response.headers.get("content-length") ?? 0) > 8_000_000
   )
     throw new Error("INVALID_INPUT");
   const raw = await response.text();
-  if (Buffer.byteLength(raw) > 1_000_000) throw new Error("INVALID_INPUT");
+  if (Buffer.byteLength(raw) > 8_000_000) throw new Error("INVALID_INPUT");
   return executeDeployment(JSON.parse(raw));
 }

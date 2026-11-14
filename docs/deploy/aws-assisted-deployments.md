@@ -1,4 +1,46 @@
-# Implantação assistida na AWS
+# Publicação de frontend estático na AWS
+
+O caminho principal é **conectar a conta → Publicar site → Abrir site**. A conexão é reutilizada nos próximos deploys. Ambiente, pacote Terraform e parâmetros ficam nas opções avançadas; sem ambiente, a API cria o ambiente `principal` na conexão escolhida. Com mais de uma conta ou ambiente, o destino precisa ser escolhido explicitamente.
+
+`POST /v1/projects/:projectId/deployments/deploy` registra o proprietário que clicou no botão em `auto_deploy_by`, fixa o commit do frontend e salva um snapshot cifrado. O worker prepara o código da conexão GitHub autorizada ou da codebase gerada. O código completo usado no build é diferente da inspeção seletiva/sanitizada utilizada pela IA. Nenhum build ocorre na API ou no worker com credenciais do infrAI.
+
+O build roda em um projeto temporário CodeBuild, sem modo privilegiado e com uma role limitada à leitura do arquivo de origem e escrita do ZIP compilado e dos logs privados daquela execução. O build não recebe a delegação AWS do Terraform, tokens GitHub, banco, Redis ou chaves OIDC. O projeto e a role temporários são removidos ao encerrar a tentativa. CodeBuild e armazenamento geram cobrança conforme o uso na conta conectada.
+
+O runner compila antes de aplicar infraestrutura. O SHA-256 do resultado fica salvo em `site_build_hash`; o apply confere esse hash antes de publicar. Após salvar o plano, uma transação muda para `APPLYING` e cria uma nova mensagem de outbox apenas quando o clique autorizou publicação e nenhuma ação é `delete` ou `forget`. Substituições e destruição continuam exigindo revisão e confirmação explícita. O fluxo manual de plano/aprovação permanece disponível.
+
+Após o apply, o runner identifica no estado o bucket S3 ligado à origem CloudFront. Recusa destinos ambíguos e o próprio bucket de estado. Publica assets antes dos HTMLs, preserva objetos antigos, invalida o cache, aguarda a distribuição e a invalidação e verifica a URL com HTTP antes de salvar `site_url` e concluir. Uma falha após o apply mantém `needsReview`; não significa que a infraestrutura foi revertida.
+
+## Compatibilidade e limites da publicação
+
+- HTML estático, Vite e projetos com um comando de build e saída estática. Next.js precisa de exportação estática (`output: 'export'`). Aplicações que precisam de servidor não são convertidas automaticamente em sites estáticos.
+- Comando, pasta do frontend e pasta de saída podem ser ajustados em Opções de build. Valores usados no ambiente são reutilizados em atualizações; o usuário pode sobrescrevê-los.
+- Um bucket S3 e uma distribuição CloudFront no pacote. O domínio padrão `*.cloudfront.net` é a URL verificada. Domínios próprios continuam pertencendo à configuração da infraestrutura.
+- Origem GitHub: commit fixado, ZIP de até 20 MB, até 2.000 arquivos e 60 MB descompactados; limite de 10 MB por arquivo. Codebases geradas mantêm o limite de 4 MB. Links simbólicos não são copiados para a saída; arquivos de ambiente, chaves e caminhos inseguros são excluídos.
+- O CodeBuild usa Node.js 22, imagem `aws/codebuild/standard:7.0`, até 20 minutos de build e cinco de fila. Dependências privadas que exigem credenciais adicionais ainda precisam de uma integração específica.
+- Nenhuma limpeza de objetos antigos do site é executada. Uma publicação interrompida pode deixar assets novos ou HTMLs parcialmente atualizados. A recuperação exige inspeção, não um retry cego de apply.
+- Encerramento abrupto do subprocesso pode impedir a limpeza dos recursos temporários de build. Eles usam o nome `infrai-build-<runId>` e a tag `infrai-run`; o build tem timeout próprio. Revise esses recursos quando uma execução ficar em recuperação.
+
+## Configuração e atualização dos serviços
+
+A migration `20261114020000_static_site_deployments` adiciona somente `auto_deploy_by`, `site_url` e `site_build_hash`. Antes de atualizar API/worker, aplique-a com `pnpm db:migrate:deploy` após o preflight habitual. Não é aplicada automaticamente em produção pelo código.
+
+O deployment worker passa a precisar de `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_BASE64` e `GITHUB_API_VERSION` para obter o arquivo do repositório autorizado. São configurações do processo confiável, nunca do subprocesso de build.
+
+A policy de execução escolhida ao conectar a AWS precisa permitir as operações do Terraform, publicação S3, `cloudfront:CreateInvalidation`, `cloudfront:GetInvalidation`, `cloudfront:GetDistribution` e gerenciamento do build:
+
+- CodeBuild: `CreateProject`, `DeleteProject`, `StartBuild`, `BatchGetBuilds`, `StopBuild`, limitados aos projetos `infrai-build-*` da conta/região.
+- IAM: `CreateRole`, `TagRole`, `PutRolePolicy`, `DeleteRolePolicy`, `DeleteRole` nas roles `infrai-build-*`, e `PassRole` limitado a essas roles com `iam:PassedToService=codebuild.amazonaws.com`.
+- S3: leitura e escrita em `runs/<runId>/site/` no bucket privado de estado, além das permissões do backend. A role do build recebe somente os dois objetos específicos daquela execução.
+
+Uma policy sem IAM, como PowerUserAccess, não é suficiente para criar a role isolada. O infrAI não troca silenciosamente a policy escolhida por AdministratorAccess.
+
+## Logs e travamentos
+
+O Railway recebe eventos de recebimento, início, etapa e conclusão com `runId`/IDs da fila. O painel acompanha progresso salvo no S3 e erros categorizados. stdout/stderr bruto do Terraform e do build não é publicado no painel ou Railway, pois pode conter segredos. Os logs completos do build ficam cifrados no bucket privado da própria conta, em `runs/<runId>/site/logs/`, com um link para o console S3 no histórico; seguem a expiração de sete dias dos artefatos. O backend S3 usa `allowed_account_ids`; o argumento incompatível `expected_bucket_owner` foi removido do comando Terraform (as chamadas SDK S3 continuam verificando `ExpectedBucketOwner`).
+
+O pool PostgreSQL tem limites de conexão/consulta e TCP keepalive, evitando espera indefinida por conexão. Isso limita o travamento observado antes da claim, sem afirmar que a causa histórica da conexão presa foi provada.
+
+## Fluxo manual de infraestrutura
 
 O painel **Deploys** permite planejar, aprovar, aplicar e destruir a infraestrutura na conta AWS conectada pelo usuário. A API e um worker dedicado continuam no Railway. O infrAI não precisa de conta AWS, IAM user, access key, ECS, ECR ou Fargate próprios.
 
@@ -35,7 +77,7 @@ O template protege a própria role, o bucket e o objeto de estado contra exclus�
 
 O worker é um serviço separado da API e dos workers de geração, com um subprocesso por fase, ambiente reduzido e arquivos temporários removidos ao fim. Isso não é uma VM por usuário. Apenas pacotes gerados e validados pelo infrAI são aceitos: arquivos arbitrários do repositório, módulos externos, provisioners, data sources e funções de leitura de arquivo não são permitidos. O provider AWS e o Terraform são fixados e instalados por mirror, com lockfile somente leitura.
 
-O código da aplicação não é executado pelo runner. Build, publicação de imagem, promoção automática por commit, migração de dados e health check da aplicação continuam fora desta entrega. O pacote precisa receber uma imagem já publicada quando sua arquitetura a exigir.
+O runner continua sem executar código de aplicação localmente. O fluxo de publicação estática usa o CodeBuild isolado descrito acima. Publicação de imagens de backend, promoção automática por commit e migração de dados permanecem fora desse fluxo; o pacote manual precisa receber uma imagem já publicada quando sua arquitetura a exigir.
 
 ## Concorrência, recuperação e encerramento
 
@@ -53,7 +95,7 @@ O código da aplicação não é executado pelo runner. Build, publicação de i
 
 A migration inicial `20261028120000_aws_deployments` já foi aplicada em produção. A complementar `20261028230000_deployment_oidc_worker`, também aplicada em produção nesta alteração, acrescenta issuer, IDs de fila/execução, heartbeat e encerramento, além da fila `deployment` na outbox. Não remove histórico nem altera o estado AWS. Conexões antigas precisam autorizar o novo template OIDC e verificar novamente; execuções legadas não são retomadas automaticamente.
 
-As tabelas têm RLS e negam acesso direto a `anon` e `authenticated`. A API verifica propriedade do projeto em cada operação. API, worker de implantação e worker de geração precisam ser atualizados para reconhecer a nova fila antes da ativação.
+As tabelas têm RLS e negam acesso direto a `anon` e `authenticated`. A API verifica propriedade do projeto em cada operação. API, worker de implantação e worker de geração precisam ser compatíveis com a fila antes da ativação.
 
 ## Verificação
 

@@ -55,6 +55,77 @@ export async function handleDemoDeployments({
     return true;
   };
   if (!action) return respond(200, state);
+  if (action === "/deploy") {
+    let env =
+      state.environments.find((item) => item.id === body.environmentId) ??
+      state.environments[0];
+    if (!env) {
+      const connection =
+        state.connections.find(
+          (c) => c.id === body.connectionId && c.verifiedAt,
+        ) ?? state.connections.find((c) => c.verifiedAt);
+      if (!connection)
+        return respond(409, {
+          message: "Conecte uma conta AWS para publicar.",
+        });
+      env = {
+        id: randomUUID(),
+        name: "principal",
+        connection,
+        hasResources: false,
+        needsReview: false,
+        runs: [],
+      };
+      state.environments.push(env);
+    }
+    if (
+      env.runs.some((r) =>
+        [
+          "PLANNING",
+          "APPLYING",
+          "AWAITING_APPROVAL",
+          "RECOVERY_REQUIRED",
+        ].includes(r.status),
+      )
+    )
+      return respond(409, { message: "Já existe um deploy em andamento." });
+    const run = {
+      id: randomUUID(),
+      operation: "DEPLOY",
+      status: "PLANNING",
+      phase: "plan",
+      planHash: "a".repeat(64),
+      changes: [
+        {
+          address: "aws_s3_bucket.app",
+          actions: [env.hasResources ? "update" : "create"],
+        },
+      ],
+      logs: ["Demonstração: compilando o frontend, sem acessar a AWS."],
+      errorCode: null,
+      createdAt: new Date().toISOString(),
+      approvedAt: null,
+      planExpiresAt: null,
+      siteUrl: null,
+      autoDeployBy: "demo",
+    };
+    env.runs.unshift(run);
+    setTimeout(() => {
+      run.status = "APPLYING";
+      run.phase = "apply";
+      run.approvedAt = new Date().toISOString();
+      run.logs.push(
+        "Demonstração: publicando o site no S3 e atualizando o CloudFront.",
+      );
+    }, 3000).unref();
+    setTimeout(() => {
+      run.status = "SUCCEEDED";
+      run.siteUrl = "https://demo.cloudfront.net/";
+      run.logs.push("Demonstração: site publicado. Esta URL é ilustrativa.");
+      env.hasResources = true;
+    }, 9000).unref();
+    return respond(201, { id: run.id, environmentId: env.id });
+  }
   if (action === "/console/start") {
     const id = randomUUID();
     consoleAuthorizations.set(id, {

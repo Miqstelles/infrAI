@@ -20,12 +20,24 @@ import {
   connectionInput,
   environmentInput,
   planInput,
+  deployInput,
 } from "./deployment.contracts.js";
 
 @Controller("projects/:projectId/deployments")
 @UseGuards(SupabaseJwtGuard)
 export class DeploymentsController {
   constructor(private readonly deployments: DeploymentsService) {}
+  @Post("deploy") deploy(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+    @Body() body: unknown,
+  ) {
+    return this.deployments.deploy(
+      user.id,
+      projectId,
+      parseInput(deployInput, body),
+    );
+  }
   @Get() status(
     @CurrentUser() user: AuthenticatedUser,
     @Param("projectId", ParseUUIDPipe) projectId: string,

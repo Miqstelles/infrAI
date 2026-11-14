@@ -42,6 +42,12 @@ importers:
 
   apps/api:
     dependencies:
+      '@aws-sdk/client-cloudfront':
+        specifier: 3.1159.0
+        version: 3.1159.0
+      '@aws-sdk/client-codebuild':
+        specifier: 3.1159.0
+        version: 3.1159.0
       '@aws-sdk/client-iam':
         specifier: 3.1159.0
         version: 3.1159.0
@@ -99,6 +105,9 @@ importers:
       create-better-t-stack:
         specifier: 3.44.2
         version: 3.44.2(effect@3.20.0)(valibot@1.4.2(typescript@5.9.3))
+      fflate:
+        specifier: 0.8.2
+        version: 0.8.2
       helmet:
         specifier: 8.1.0
         version: 8.1.0
@@ -227,6 +236,14 @@ packages:
 
   '@aws-sdk/checksums@3.1001.7':
     resolution: {integrity: sha512-hUlYwqlsiDuPyhI5nQLgLZYKo0bFvMKaVk9JRfpb9S2kXxT2ZhyHZ5RTfH3PBpD3dMnDkGrA0/aY1AeAMFLmrQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-cloudfront@3.1159.0':
+    resolution: {integrity: sha512-afayeOZhcKtjyPLwOgPcsIVSNeMo5j3I7fyscFWroc4hVnrmIdDCx/eIkZ3qm+gwKG7h0REEg2iNRk2/8kqk2Q==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-codebuild@3.1159.0':
+    resolution: {integrity: sha512-okxs8ZimcCiqK/mVjEL/khaXGEWIUQpraN2ALK7teb7LowpGH6AlItGI7T8pczMmyeA8oqsBUd2ooASjDBfsNg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-iam@3.1159.0':
@@ -2097,6 +2114,9 @@ packages:
       picomatch:
         optional: true
 
+  fflate@0.8.2:
+    resolution: {integrity: sha512-cPJU47OaAoCbg0pBvzsgpTPhmhqI5eJjh/JIu8tPj5q+T7iLvW/JAYUqmE7KOB4R1ZyEhzBaIQpQpardBF5z8A==}
+
   figures@6.1.0:
     resolution: {integrity: sha512-d+l3qxjSesT4V7v2fh+QnmFnUWv9lSpjarhShNTgBOfA0ttejbQUAlHLitbjkoRiDulW0OPoQPYIGhIC8ohejg==}
     engines: {node: '>=18'}
@@ -3121,6 +3141,28 @@ snapshots:
       '@aws-sdk/core': 3.978.7
       '@aws-sdk/types': 3.975.0
       '@smithy/core': 3.37.0
+      '@smithy/types': 4.19.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-cloudfront@3.1159.0':
+    dependencies:
+      '@aws-sdk/core': 3.978.7
+      '@aws-sdk/credential-provider-node': 3.972.90
+      '@aws-sdk/types': 3.975.0
+      '@smithy/core': 3.37.0
+      '@smithy/fetch-http-handler': 5.8.0
+      '@smithy/node-http-handler': 4.13.0
+      '@smithy/types': 4.19.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-codebuild@3.1159.0':
+    dependencies:
+      '@aws-sdk/core': 3.978.7
+      '@aws-sdk/credential-provider-node': 3.972.90
+      '@aws-sdk/types': 3.975.0
+      '@smithy/core': 3.37.0
+      '@smithy/fetch-http-handler': 5.8.0
+      '@smithy/node-http-handler': 4.13.0
       '@smithy/types': 4.19.0
       tslib: 2.8.1
 
@@ -5006,6 +5048,8 @@ snapshots:
   fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
       picomatch: 4.0.7
+
+  fflate@0.8.2: {}
 
   figures@6.1.0:
     dependencies:

@@ -27,6 +27,11 @@ const stages: Record<string, string> = {
   COMPLETED: "arquivos concluídos e verificados",
   FAILED: "geração encerrada com falha",
   INIT: "preparação do Terraform e do provider AWS",
+  PLAN: "planejamento das alterações AWS",
+  APPLY: "aplicação do plano aprovado",
+  SITE_BUILD: "compilação isolada do frontend no CodeBuild",
+  SITE_UPLOAD: "publicação dos arquivos no S3",
+  SITE_VERIFY: "atualização do CloudFront e verificação do site",
   PROVIDER_SCHEMA: "leitura do schema do provider AWS",
   POLICY: "verificação da política dos arquivos",
   FMT: "formatação dos arquivos Terraform",
@@ -326,6 +331,18 @@ export function humanLogMessage(
       return "Não foi possível comparar os arquivos para detectar um reparo repetido; a política de validação permanece obrigatória.";
     case "worker.configured":
       return `${worker}: worker ${fields.enabled === false ? "desabilitado" : fields.enabled === true ? "habilitado" : "configurado"}.`;
+    case "deployment.claim_started":
+      return "Deploy recebido. Registrando o início no banco.";
+    case "deployment.execution_started":
+      return "Execução do deploy iniciada.";
+    case "deployment.execution_finished":
+      return fields.valid === true
+        ? "Etapa do deploy concluída."
+        : "Etapa do deploy terminou com falha.";
+    case "deployment.execution_failed":
+      return `Execução do deploy interrompida: ${reason(fields)}.`;
+    case "deployment.stage":
+      return `Deploy: ${lookup(stages, fields, "stage", "executando etapa")}.`;
     case "worker.stopping":
       return `${worker}: worker sendo encerrado.`;
     case "worker.poll_failed":

@@ -196,6 +196,68 @@ export class GitHubApiService {
       this.githubRequest<T>(`${base}${path}`, token, { ...init, signal });
   }
 
+  async repositoryArchive(
+    installationId: number,
+    repositoryId: number,
+    owner: string,
+    repo: string,
+    commitSha: string,
+    signal: AbortSignal,
+  ) {
+    if (!/^[a-f0-9]{40}$/.test(commitSha))
+      throw new ConflictException("Commit de publicação inválido.");
+    const token = await this.createInstallationToken(
+      installationId,
+      { repositoryId, write: false },
+      signal,
+    );
+    const response = await fetch(
+      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/zipball/${commitSha}`,
+      {
+        redirect: "manual",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "infrai-api",
+          "X-GitHub-Api-Version": this.config.apiVersion,
+        },
+      },
+    );
+    const location = response.headers.get("location");
+    if (response.status !== 302 || !location)
+      throw new GitHubRequestError(response.status);
+    const url = new URL(location);
+    if (url.protocol !== "https:" || url.hostname !== "codeload.github.com")
+      throw new BadGatewayException("Arquivo do GitHub indisponível.");
+    // The redirect URL is short-lived. Never forward the App token to another host.
+    const archive = await fetch(url, {
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
+    });
+    if (!archive.ok || !archive.body)
+      throw new GitHubRequestError(archive.status);
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    const reader = archive.body.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if ((size += value.length) > 20_000_000) {
+          await reader.cancel();
+          throw new ConflictException(
+            "O repositório excede o limite de 20 MB compactados para publicação.",
+          );
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks);
+  }
+
   // Personal repository creation requires a freshly authorized user token.
   // The caller retains it only for this request, never in the database.
   userClient(accessToken: string, signal: AbortSignal) {

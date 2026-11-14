@@ -28,6 +28,11 @@ export type DeploymentRun = {
   createdAt: string;
   approvedAt: string | null;
   planExpiresAt: string | null;
+  siteUrl?: string | null;
+  autoDeployBy?: string | null;
+  phase?: string;
+  executionStartedAt?: string | null;
+  heartbeatAt?: string | null;
 };
 export type DeploymentEnvironment = {
   id: string;
@@ -47,6 +52,11 @@ export type DeploymentState = {
     id: string;
     sourceKind: "terraform" | "codebase";
     createdAt: string;
+    requiredVariables?: Array<{
+      name: string;
+      type: string;
+      sensitive: boolean;
+    }>;
   }>;
 };
 export const activeDeployment = (run: DeploymentRun) =>

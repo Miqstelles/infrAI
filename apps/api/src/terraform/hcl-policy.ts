@@ -29,6 +29,42 @@ const deniedAttributes = new Set([
   "token",
   "private_key",
 ]);
+export async function requiredDeploymentVariables(
+  files: Array<{ path: string; content: string }>,
+) {
+  const grammar = await loadLanguage();
+  const parser = new Parser();
+  parser.setLanguage(grammar);
+  const result: Array<{ name: string; type: string; sensitive: boolean }> = [];
+  try {
+    for (const file of files.filter((f) => f.path.endsWith(".tf"))) {
+      const tree = parser.parse(file.content);
+      if (!tree || tree.rootNode.hasError) {
+        tree?.delete();
+        throw new Error("HCL_PARSE_ERROR");
+      }
+      try {
+        for (const block of topLevelBlocksOf(tree)) {
+          if (child(block, "identifier")?.text !== "variable") continue;
+          const label = children(block).find((n) => n.type === "string_lit");
+          const name = label && (JSON.parse(label.text) as string);
+          const attrs = attributes(block);
+          if (name && !attrs.has("default"))
+            result.push({
+              name,
+              type: attrs.get("type")?.text ?? "string",
+              sensitive: attrs.get("sensitive")?.text === "true",
+            });
+        }
+      } finally {
+        tree.delete();
+      }
+    }
+  } finally {
+    parser.delete();
+  }
+  return result;
+}
 const knownSecret =
   /-----BEGIN .*PRIVATE KEY|\bAKIA[A-Z0-9]{16}\b|\bgh[pousr]_[A-Za-z0-9_]{16,}\b|\bgithub_pat_[A-Za-z0-9_]+/;
 function fail(code: string): never {

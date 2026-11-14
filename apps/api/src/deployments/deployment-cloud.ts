@@ -4,6 +4,9 @@ import {
   ConflictException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { Optional } from "@nestjs/common";
+import { SiteSourceService } from "./site-source.service.js";
+import { sha256 } from "./deployment.contracts.js";
 import {
   STSClient,
   AssumeRoleWithWebIdentityCommand,
@@ -56,6 +59,8 @@ export type CloudRun = {
   phase: string;
   contentHash: string;
   planHash: string | null;
+  autoDeployBy?: string | null;
+  siteBuildHash?: string | null;
 };
 
 @Injectable()
@@ -64,6 +69,7 @@ export class DeploymentCloud {
     private readonly config: ConfigService,
     private readonly identity: DeploymentIdentity,
     private readonly sso?: SsoService,
+    @Optional() private readonly source?: SiteSourceService,
   ) {}
   settings() {
     const key = Buffer.from(
@@ -343,6 +349,32 @@ export class DeploymentCloud {
     const credentials = await this.assume(connection);
     const s3 = this.s3(connection, credentials);
     const prefix = `runs/${run.id}/${run.phase}`;
+    let siteBuild;
+    if (snapshot.site && run.operation === "DEPLOY" && run.phase === "plan") {
+      if (!this.source || !run.autoDeployBy)
+        throw new Error("SITE_SOURCE_UNAVAILABLE");
+      const archive = await this.source.archive(
+        run.autoDeployBy,
+        connection.projectId,
+        snapshot.site,
+      );
+      const sourceKey = `runs/${run.id}/site/source.zip`;
+      await s3.send(
+        new PutObjectCommand({
+          Bucket: connection.bucket,
+          ExpectedBucketOwner: connection.accountId,
+          Key: sourceKey,
+          Body: archive.bytes,
+          ContentType: "application/zip",
+          ServerSideEncryption: "AES256",
+        }),
+      );
+      siteBuild = {
+        ...archive.configuration,
+        sourceKey,
+        sourceHash: sha256(archive.bytes),
+      };
+    }
     const manifest = {
       runId: run.id,
       phase: run.phase,
@@ -356,6 +388,8 @@ export class DeploymentCloud {
       prefix,
       ...snapshot,
       credentials,
+      ...(siteBuild ? { siteBuild } : {}),
+      ...(run.siteBuildHash ? { siteBuildHash: run.siteBuildHash } : {}),
     };
     await s3.send(
       new PutObjectCommand({

@@ -3,6 +3,91 @@
   background: var(--bg);
   color: var(--ink);
 }
+.connected {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+}
+.publish {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 20px;
+  padding: 36px 0;
+  border-top: 1px solid var(--line);
+}
+.publish h2 {
+  font: 600 26px/1.25 var(--font-display);
+  margin: 0 0 12px;
+}
+.publish > .help {
+  margin: 0;
+}
+.publish > .btn {
+  min-height: 48px;
+}
+.destination {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  width: min(100%, 480px);
+}
+.destination select {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  color: var(--ink);
+  background: var(--surface, var(--bg));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+}
+.buildOptions,
+.advanced {
+  width: 100%;
+}
+.buildOptions summary,
+.advanced > summary {
+  min-height: 44px;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--ink-2);
+  padding: 12px 0;
+}
+.progress {
+  display: flex;
+  gap: 12px;
+  padding: 20px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface, var(--bg));
+}
+.progress p {
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 8px 0;
+}
+.elapsed {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.spinning {
+  flex-shrink: 0;
+  animation: deployment-spin 1.5s linear infinite;
+}
+@keyframes deployment-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinning {
+    animation: none;
+  }
+}
 .sso {
   margin: 24px 0;
   padding: 24px;

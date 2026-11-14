@@ -13,9 +13,11 @@ import { SsoController } from "./sso.controller.js";
 import { ConsoleRepository } from "./console.repository.js";
 import { ConsoleService } from "./console.service.js";
 import { ConsoleController } from "./console.controller.js";
+import { GitHubModule } from "../github/github.module.js";
+import { SiteSourceService } from "./site-source.service.js";
 
 @Module({
-  imports: [AuthModule, RepositoriesModule],
+  imports: [AuthModule, RepositoriesModule, GitHubModule],
   controllers: [
     DeploymentsController,
     DeploymentIdentityController,
@@ -31,6 +33,7 @@ import { ConsoleController } from "./console.controller.js";
     SsoService,
     ConsoleRepository,
     ConsoleService,
+    SiteSourceService,
   ],
   exports: [
     DeploymentsRepository,

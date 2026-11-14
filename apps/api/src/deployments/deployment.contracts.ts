@@ -37,6 +37,49 @@ export const approvalInput = z.strictObject({
   environmentName: z.string(),
   acknowledgeDataLoss: z.boolean().default(false),
 });
+export const siteSettingsSchema = z.strictObject({
+  rootDirectory: z
+    .string()
+    .max(200)
+    .regex(/^(?:\.|[a-zA-Z0-9_@-]+(?:\/[a-zA-Z0-9_@-]+)*)$/)
+    .default("."),
+  buildCommand: z.string().trim().min(1).max(500).optional(),
+  outputDirectory: z
+    .string()
+    .max(200)
+    .regex(/^(?:\.|[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*)$/)
+    .refine((p) => !p.split("/").includes(".."))
+    .optional(),
+});
+export const deployInput = z.strictObject({
+  connectionId: z.uuid().optional(),
+  environmentId: z.uuid().optional(),
+  artifactId: z.uuid().optional(),
+  sourceKind: z.enum(["terraform", "codebase"]).optional(),
+  variables: planInput.shape.variables,
+  site: siteSettingsSchema.optional(),
+});
+export const siteSourceSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("github"),
+    connectionId: z.uuid(),
+    repositoryId: z.string().regex(/^\d+$/),
+    commitSha: z.string().regex(/^[a-f0-9]{40}$/),
+    settings: siteSettingsSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("codebase"),
+    files: z
+      .array(
+        z.strictObject({
+          path: z.string().max(512),
+          content: z.string().max(250000),
+        }),
+      )
+      .max(600),
+    settings: siteSettingsSchema,
+  }),
+]);
 export const snapshotSchema = z.strictObject({
   files: z
     .array(
@@ -54,6 +97,7 @@ export const snapshotSchema = z.strictObject({
   variables: z.record(z.string(), z.json()),
   artifactId: z.uuid(),
   sourceKind: z.enum(["terraform", "codebase"]),
+  site: siteSourceSchema.optional(),
 });
 export type DeploymentSnapshot = z.infer<typeof snapshotSchema>;
 export const changesSchema = z
@@ -79,8 +123,23 @@ export const resultSchema = z.strictObject({
     .optional(),
   changes: changesSchema.default([]),
   logs: z.array(z.string().max(500)).max(1200),
+  siteUrl: z
+    .string()
+    .regex(/^https:\/\/[a-z0-9-]+\.cloudfront\.net\/$/)
+    .optional(),
+  siteBuildHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   errorCode: z
-    .enum(["TERRAFORM_FAILED", "RUNNER_FAILED", "PLAN_MISMATCH"])
+    .enum([
+      "TERRAFORM_FAILED",
+      "RUNNER_FAILED",
+      "PLAN_MISMATCH",
+      "SITE_BUILD_FAILED",
+      "SITE_PUBLISH_FAILED",
+      "SITE_CONFIGURATION_REQUIRED",
+    ])
     .optional(),
 });
 export function sha256(value: string | Uint8Array) {

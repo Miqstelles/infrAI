@@ -21,7 +21,13 @@ import {
   openSnapshot,
   changesSchema,
   requiresDataLossApproval,
+  deployInput,
+  type DeploymentSnapshot,
+  siteSettingsSchema,
 } from "./deployment.contracts.js";
+import { SiteSourceService } from "./site-source.service.js";
+import { requiredDeploymentVariables } from "../terraform/hcl-policy.js";
+import { Optional } from "@nestjs/common";
 import { digest } from "../terraform/aws-template.js";
 import { validArtifactFiles } from "../terraform/artifact-files.js";
 import { validDynamicFiles } from "../terraform/dynamic-files.js";
@@ -40,6 +46,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
     private readonly cloud: DeploymentCloud,
     private readonly projects: ProjectsRepository,
     private readonly jobs: JobsService,
+    @Optional() private readonly source?: SiteSourceService,
   ) {}
   onModuleInit() {
     if (this.cloud.available()) {
@@ -89,6 +96,11 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
       id: string;
       sourceKind: "terraform" | "codebase";
       createdAt: Date;
+      requiredVariables: Array<{
+        name: string;
+        type: string;
+        sensitive: boolean;
+      }>;
     }> = [];
     for (const candidate of candidates.terraform) {
       const report = candidate.validationReport as {
@@ -107,6 +119,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
           id: candidate.id,
           sourceKind: "terraform",
           createdAt: candidate.createdAt,
+          requiredVariables: await requiredDeploymentVariables(report.files),
         });
     }
     const codebase = candidates.codebase;
@@ -121,6 +134,9 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
             id: codebase.id,
             sourceKind: "codebase",
             createdAt: codebase.createdAt,
+            requiredVariables: await requiredDeploymentVariables(
+              codebase.files as Array<{ path: string; content: string }>,
+            ),
           });
       } catch {
         /* Unvalidated bundles are not executable. */
@@ -217,6 +233,10 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
     projectId: string,
     environmentId: string,
     input: z.infer<typeof planInput>,
+    publication?: {
+      settings: z.infer<typeof siteSettingsSchema>;
+      projectName: string;
+    },
   ) {
     const { key } = this.cloud.settings();
     const env = await this.repository.environment(
@@ -229,7 +249,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         "Verifique a conexão AWS antes de continuar.",
       );
     this.cloud.assertConnection(env.connection);
-    let snapshot;
+    let snapshot: DeploymentSnapshot;
     if (input.operation === "DESTROY") {
       if (!env.lastSnapshot)
         throw new ConflictException(
@@ -294,10 +314,55 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         .filter((file) => file.path.startsWith("infra/terraform/"));
       snapshot = snapshotSchema.parse({
         files: tfFiles,
-        variables: { ...input.variables, aws_region: env.connection.region },
+        variables: {
+          ...(publication && env.lastSnapshot
+            ? openSnapshot(env.lastSnapshot, key, env.id).variables
+            : {}),
+          ...input.variables,
+          aws_region: env.connection.region,
+        },
         artifactId: input.artifactId,
         sourceKind: input.sourceKind,
       });
+      if (publication) {
+        const required = await requiredDeploymentVariables(tfFiles);
+        const slug = (value: string) =>
+          value
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, "-")
+            .replace(/^-+|-+$/g, "")
+            .slice(0, 40);
+        const known: Record<string, string> = {
+          project_name: slug(publication.projectName),
+          environment: slug(env.name),
+          environment_name: slug(env.name),
+        };
+        for (const variable of required)
+          if (
+            !Object.hasOwn(snapshot.variables, variable.name) &&
+            known[variable.name]
+          )
+            snapshot.variables[variable.name] = known[variable.name]!;
+        const missing = required.filter(
+          (v) => !Object.hasOwn(snapshot.variables, v.name),
+        );
+        if (missing.length)
+          throw new ConflictException(
+            `Preencha as variáveis obrigatórias em Opções avançadas: ${missing.map((v) => v.name).join(", ")}.`,
+          );
+        if (!this.source)
+          throw new ConflictException(
+            "A publicação do frontend ainda não está habilitada.",
+          );
+        snapshot.site = await this.source.pin(
+          ownerId,
+          projectId,
+          publication.settings,
+          input.sourceKind === "codebase" ? files : undefined,
+        );
+      }
     }
     const run = await this.repository.createRun(
       ownerId,
@@ -308,10 +373,92 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         operation: input.operation,
         contentHash: snapshotHash(snapshot),
         snapshot: sealSnapshot(snapshot, key, env.id),
+        ...(publication ? { autoDeployBy: ownerId } : {}),
       },
     );
     await this.jobs.dispatchAfterCommit(run.queueJobId);
     return { id: run.id };
+  }
+  async deploy(
+    ownerId: string,
+    projectId: string,
+    input: z.infer<typeof deployInput>,
+  ) {
+    this.cloud.settings();
+    const state = await this.repository.list(ownerId, projectId);
+    let environmentId = input.environmentId;
+    if (!environmentId) {
+      const connections = state.connections.filter(
+        (c) =>
+          c.verifiedAt &&
+          (c.authMode === "SSO"
+            ? c.ssoSession?.status === "CONNECTED"
+            : !!c.oidcIssuer),
+      );
+      const connectionId =
+        input.connectionId ??
+        (connections.length === 1 ? connections[0]!.id : undefined);
+      if (!connectionId || !connections.some((c) => c.id === connectionId))
+        throw new ConflictException("Selecione a conta AWS para publicar.");
+      environmentId = (
+        await this.repository.defaultEnvironment(
+          ownerId,
+          projectId,
+          connectionId,
+        )
+      ).id;
+    } else if (input.connectionId) {
+      const environment = await this.repository.environment(
+        ownerId,
+        projectId,
+        environmentId,
+      );
+      if (environment.connectionId !== input.connectionId)
+        throw new ConflictException(
+          "O ambiente selecionado pertence a outra conta AWS.",
+        );
+    }
+    const options = (await this.artifactOptions(ownerId, projectId)).sort(
+      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+    );
+    const artifact = input.artifactId
+      ? options.find(
+          (a) =>
+            a.id === input.artifactId &&
+            (!input.sourceKind || a.sourceKind === input.sourceKind),
+        )
+      : options[0];
+    if (!artifact)
+      throw new ConflictException(
+        "Gere e valide a infraestrutura S3 e CloudFront antes de publicar.",
+      );
+    const environment = await this.repository.environment(
+      ownerId,
+      projectId,
+      environmentId,
+    );
+    const previousSettings = environment.lastSnapshot
+      ? openSnapshot(
+          environment.lastSnapshot,
+          this.cloud.settings().key,
+          environment.id,
+        ).site?.settings
+      : undefined;
+    const settings =
+      input.site ?? previousSettings ?? siteSettingsSchema.parse({});
+    const run = await this.plan(
+      ownerId,
+      projectId,
+      environmentId,
+      {
+        operation: "DEPLOY",
+        artifactId: artifact.id,
+        sourceKind: artifact.sourceKind,
+        variables: input.variables,
+      },
+      { settings, projectName: state.project.name },
+    );
+    return { ...run, environmentId };
   }
   async approve(
     ownerId: string,
@@ -384,9 +531,14 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
     }
     if (!run.executionStartedAt) return; // A durable queued job is not a lost execution.
     const result = await this.cloud.inspect(run.environment.connection, run);
-    if (result.report)
-      await this.repository.finish(run.id, run.phase, result.report);
-    else if (run.executorStoppedAt)
+    if (result.report) {
+      const nextJob = await this.repository.finish(
+        run.id,
+        run.phase,
+        result.report,
+      );
+      if (nextJob) await this.jobs.dispatchAfterCommit(nextJob);
+    } else if (run.executorStoppedAt)
       await this.repository.finish(run.id, run.phase, null);
     else {
       if (result.progress)

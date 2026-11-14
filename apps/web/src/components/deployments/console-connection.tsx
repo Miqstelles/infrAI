@@ -185,7 +185,7 @@ export function ConsoleConnection({
           disabled={busy}
           onClick={() => void start()}
         >
-          Preparar login na AWS
+          Conectar AWS
         </button>
       ) : null}
       {login && !identity ? (
@@ -328,8 +328,8 @@ export function ConsoleConnection({
           </label>
           <p className={styles.help}>
             A autorização do console é usada somente nessa preparação. As
-            implantações e exclusões do projeto continuarão exigindo plano e
-            aprovação no painel.
+            publicações começam quando você clicar em Publicar site. Exclusões
+            de recursos continuam exigindo confirmação no painel.
           </p>
           <button
             className="btn btn-primary"

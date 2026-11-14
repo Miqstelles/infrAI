@@ -1,4 +1,7 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
+import { JobsService } from "../jobs/jobs.service.js";
+import { errorFields, logEvent } from "../observability/logging.js";
+import { SiteError } from "./site-assets.js";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DeploymentsRepository } from "./deployments.repository.js";
@@ -23,7 +26,7 @@ export function spawnDeploymentRunner(
     }
     const child = spawn(process.execPath, [entry], {
       detached: process.platform !== "win32",
-      stdio: "ignore",
+      stdio: ["ignore", "inherit", "ignore"],
       env: {
         PATH: process.env.PATH,
         NODE_ENV: "production",
@@ -67,11 +70,17 @@ export class DeploymentWorker {
   constructor(
     private readonly repository: DeploymentsRepository,
     private readonly cloud: DeploymentCloud,
+    @Optional() private readonly jobs?: JobsService,
   ) {}
   async process(id: string, queueJobId: string) {
     if (this.stopping) throw new Error("WORKER_STOPPING");
+    logEvent("info", "deployment.claim_started", { runId: id, queueJobId });
     const execution = await this.repository.claimExecution(id, queueJobId);
     if (!execution?.executionId) return; // A replay never starts Terraform again.
+    logEvent("info", "deployment.execution_started", {
+      runId: id,
+      stage: execution.phase,
+    });
     const controller = new AbortController();
     this.active.add(controller);
     let heartbeatAt = Date.now();
@@ -108,8 +117,22 @@ export class DeploymentWorker {
         execution.environment.connection,
         execution,
       );
-      await this.repository.finish(id, execution.phase, result.report);
+      const nextJob = await this.repository.finish(
+        id,
+        execution.phase,
+        result.report,
+      );
+      if (nextJob) await this.jobs?.dispatchAfterCommit(nextJob);
+      logEvent("info", "deployment.execution_finished", {
+        runId: id,
+        stage: execution.phase,
+        valid: result.report?.success === true,
+      });
     } catch (error) {
+      logEvent("error", "deployment.execution_failed", {
+        runId: id,
+        ...errorFields(error),
+      });
       if (
         spawned &&
         !(error instanceof Error && error.message === "RUNNER_START_FAILED")
@@ -127,9 +150,11 @@ export class DeploymentWorker {
           ...(execution.planHash ? { planHash: execution.planHash } : {}),
           changes: [],
           logs: [
-            "Não foi possível preparar a execução. Confira a autorização AWS e as variáveis antes de gerar outro plano.",
+            error instanceof SiteError
+              ? error.message
+              : "Não foi possível preparar a execução. Confira a autorização AWS, o acesso GitHub e as opções de build antes de tentar novamente.",
           ],
-          errorCode: "RUNNER_FAILED",
+          errorCode: error instanceof SiteError ? error.code : "RUNNER_FAILED",
         });
       }
     } finally {

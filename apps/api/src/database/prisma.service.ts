@@ -20,7 +20,14 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
     }
 
     super({
-      adapter: new PrismaPg({ connectionString, max: poolMax }),
+      adapter: new PrismaPg({
+        connectionString,
+        max: poolMax,
+        connectionTimeoutMillis: 10000,
+        query_timeout: 30000,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 10000,
+      }),
     });
   }
 

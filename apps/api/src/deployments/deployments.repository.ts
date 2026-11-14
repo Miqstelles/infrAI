@@ -5,7 +5,11 @@ import {
 } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service.js";
 import type { Prisma } from "../generated/prisma/client.js";
-import { ACTIVE_RUNS, resultSchema } from "./deployment.contracts.js";
+import {
+  ACTIVE_RUNS,
+  resultSchema,
+  requiresDataLossApproval,
+} from "./deployment.contracts.js";
 import type { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { recordJob } from "../jobs/outbox.repository.js";
@@ -136,6 +140,41 @@ export class DeploymentsRepository {
       return tx.deploymentEnvironment.create({ data: { ...input, projectId } });
     });
   }
+  async defaultEnvironment(
+    ownerId: string,
+    projectId: string,
+    connectionId: string,
+  ) {
+    return this.db.$transaction(async (tx) => {
+      await this.lockProject(tx, ownerId, projectId);
+      const connection = await tx.awsConnection.findFirst({
+        where: { id: connectionId, projectId, verifiedAt: { not: null } },
+      });
+      if (!connection)
+        throw new ConflictException(
+          "Conecte e autorize a conta AWS antes de publicar.",
+        );
+      const existing = await tx.deploymentEnvironment.findMany({
+        where: { projectId, connectionId },
+        orderBy: { createdAt: "asc" },
+      });
+      if (existing.length === 1) return existing[0]!;
+      if (existing.length > 1)
+        throw new ConflictException(
+          "Selecione o ambiente em Opções avançadas.",
+        );
+      const name = "principal";
+      if (
+        await tx.deploymentEnvironment.findFirst({ where: { projectId, name } })
+      )
+        throw new ConflictException(
+          "Selecione o ambiente ou crie um ambiente para esta conta em Opções avançadas.",
+        );
+      return tx.deploymentEnvironment.create({
+        data: { id: randomUUID(), projectId, connectionId, name },
+      });
+    });
+  }
   async environment(ownerId: string, projectId: string, id: string) {
     const result = await this.db.deploymentEnvironment.findFirst({
       where: { id, projectId, project: { ownerId, archivedAt: null } },
@@ -195,6 +234,7 @@ export class DeploymentsRepository {
       operation: string;
       snapshot: string;
       contentHash: string;
+      autoDeployBy?: string;
     },
   ) {
     return this.db.$transaction(async (tx) => {
@@ -399,14 +439,26 @@ export class DeploymentsRepository {
         throw new Error("INVALID_RUN_REPORT");
       const success = report?.success === true;
       const awaiting = phase === "plan" && success && !!report?.planHash;
+      if (awaiting && run.autoDeployBy && !report?.siteBuildHash)
+        throw new Error("INVALID_SITE_BUILD_REPORT");
+      const automatic =
+        awaiting &&
+        !!run.autoDeployBy &&
+        run.operation === "DEPLOY" &&
+        !requiresDataLossApproval(run.operation, report!.changes);
+      const queueJobId = automatic
+        ? await recordJob(tx, "deployment", id)
+        : null;
       await tx.deploymentRun.update({
         where: { id },
         data: {
-          status: awaiting
-            ? "AWAITING_APPROVAL"
-            : success
-              ? "SUCCEEDED"
-              : "FAILED",
+          status: automatic
+            ? "APPLYING"
+            : awaiting
+              ? "AWAITING_APPROVAL"
+              : success
+                ? "SUCCEEDED"
+                : "FAILED",
           planHash:
             phase === "plan" ? (report?.planHash ?? null) : run.planHash,
           changes:
@@ -421,8 +473,34 @@ export class DeploymentsRepository {
             ? new Date(Date.now() + 15 * 60000)
             : run.planExpiresAt,
           completedAt: awaiting ? null : new Date(),
+          ...(report?.siteUrl ? { siteUrl: report.siteUrl } : {}),
+          ...(phase === "plan" && report?.siteBuildHash
+            ? { siteBuildHash: report.siteBuildHash }
+            : {}),
+          ...(automatic
+            ? {
+                phase: "apply",
+                queueJobId,
+                executionId: null,
+                executionStartedAt: null,
+                heartbeatAt: null,
+                executorStoppedAt: null,
+                phaseStartedAt: new Date(),
+                approvedAt: new Date(),
+                approvedBy: run.autoDeployBy,
+                logs: [
+                  ...report!.logs,
+                  "Deploy autorizado pelo botão Publicar site. Aguardando a aplicação do plano salvo.",
+                ],
+              }
+            : {}),
         },
       });
+      if (automatic)
+        await tx.deploymentEnvironment.update({
+          where: { id: run.environmentId },
+          data: { needsReview: true, lastSnapshot: run.snapshot },
+        });
       if (phase === "apply")
         await tx.deploymentEnvironment.update({
           where: { id: run.environmentId },
@@ -431,6 +509,7 @@ export class DeploymentsRepository {
             ...(success ? { hasResources: run.operation !== "DESTROY" } : {}),
           },
         });
+      return queueJobId;
     });
   }
   expire(id: string) {

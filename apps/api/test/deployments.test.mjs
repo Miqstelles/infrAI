@@ -536,6 +536,7 @@ test("should apply only the exact saved plan with no implicit regeneration", asy
   );
   assert.deepEqual(command.mock.calls[1].arguments[1], [
     "apply",
+    "-json",
     "-input=false",
     "-no-color",
     "-lock-timeout=60s",

@@ -47,12 +47,13 @@ async function fixture() {
     name: "teste",
     connectionId: id,
   });
-  const createRun = () =>
+  const createRun = (overrides = {}) =>
     r.deployments.createRun(ownerId, project.id, env.id, {
       id: randomUUID(),
       operation: "DEPLOY",
       snapshot: "test-ciphertext",
       contentHash: "a".repeat(64),
+      ...overrides,
     });
   return { ownerId, project, connection, env, createRun };
 }
@@ -67,6 +68,66 @@ async function ready(f, run) {
     logs: ["Plan saved"],
   });
 }
+
+test("should atomically authorize one saved plan and enqueue one apply after a single deploy click", async () => {
+  // GIVEN: A deployment explicitly authorized by its owner and a verified build.
+  const f = await fixture();
+  const run = await f.createRun({ autoDeployBy: f.ownerId });
+  const report = {
+    runId: run.id,
+    phase: "plan",
+    contentHash: run.contentHash,
+    success: true,
+    planHash: "b".repeat(64),
+    siteBuildHash: "c".repeat(64),
+    changes: [{ address: "aws_s3_bucket.app", actions: ["create"] }],
+    logs: ["Build and plan ready"],
+  };
+  // WHEN: The worker and reconciliation both receive the same result.
+  const results = await Promise.all([
+    r.deployments.finish(run.id, "plan", report),
+    r.deployments.finish(run.id, "plan", report),
+  ]);
+  // THEN: Only one apply is authorized and its outbox record is durable.
+  const saved = await r.deployments.run(f.ownerId, f.project.id, run.id);
+  assert.equal(saved.status, "APPLYING");
+  assert.equal(saved.phase, "apply");
+  assert.equal(saved.approvedBy, f.ownerId);
+  assert.equal(saved.executionStartedAt, null);
+  assert.equal(saved.siteBuildHash, report.siteBuildHash);
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.equal(
+    (
+      await pool.query(
+        "SELECT count(*)::int AS count FROM public.queue_outbox WHERE entity_id=$1 AND id<>$2",
+        [run.id, run.queueJobId],
+      )
+    ).rows[0].count,
+    1,
+  );
+});
+test("should pause an automatic deployment when its saved plan contains a replacement", async () => {
+  // GIVEN: A single-click deployment whose plan would delete an existing resource.
+  const f = await fixture();
+  const run = await f.createRun({ autoDeployBy: f.ownerId });
+  // WHEN: The verified plan reports a delete/create replacement.
+  await r.deployments.finish(run.id, "plan", {
+    runId: run.id,
+    phase: "plan",
+    contentHash: run.contentHash,
+    success: true,
+    planHash: "b".repeat(64),
+    siteBuildHash: "c".repeat(64),
+    changes: [{ address: "aws_s3_bucket.app", actions: ["delete", "create"] }],
+    logs: ["Review replacement"],
+  });
+  // THEN: No apply is authorized without specific confirmation.
+  const saved = await r.deployments.run(f.ownerId, f.project.id, run.id);
+  assert.equal(saved.status, "AWAITING_APPROVAL");
+  assert.equal(saved.phase, "plan");
+  assert.equal(saved.approvedBy, null);
+  assert.equal(saved.queueJobId, run.queueJobId);
+});
 
 test("should serialize concurrent plans for the same environment", async () => {
   // GIVEN: One empty environment.
