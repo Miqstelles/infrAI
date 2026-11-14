@@ -11,6 +11,7 @@ import {
   prepareSiteDestruction,
   validateDestructionPlan,
   removeApprovedSiteVersions,
+  destructionBindingFile,
 } from "./site-destruction.js";
 import {
   S3Client,
@@ -417,6 +418,8 @@ export async function executeDeployment(
           );
         }
         if (destruction) {
+          if (filenames.has(destructionBindingFile(input.runId)))
+            throw new Error("PLAN_MISMATCH");
           if (
             snapshot.files.some((file) =>
               file.content.includes(`variable "${destruction!.variable}"`),
@@ -424,9 +427,8 @@ export async function executeDeployment(
           )
             throw new Error("PLAN_MISMATCH");
           await writeFile(
-            join(directory, "infrai_override.tf"),
-            executionOverride(input.accountId) +
-              `\nvariable "${destruction.variable}" {\n  type = string\n  default = "${destruction.hash}"\n}\n`,
+            join(directory, destructionBindingFile(input.runId)),
+            `variable "${destruction.variable}" {\n  type = string\n  default = "${destruction.hash}"\n}\n`,
             { mode: 0o600 },
           );
         }

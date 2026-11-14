@@ -5,6 +5,11 @@ import { mkdtemp, writeFile, copyFile, rm } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import {
+  destructionBindingFile,
+  destructionVariable,
+} from "../dist/deployments/site-destruction.js";
 import { PROVIDER_HCL } from "../dist/terraform/dynamic-files.js";
 import {
   executionOverride,
@@ -28,6 +33,15 @@ try {
     executionOverride("123456789012"),
   );
   await writeFile(join(directory, "terraform.rc"), mirrorConfiguration(mirror));
+  const bindingId = randomUUID();
+  assert.equal(
+    destructionBindingFile(bindingId).endsWith("_override.tf"),
+    false,
+  );
+  await writeFile(
+    join(directory, destructionBindingFile(bindingId)),
+    `variable "${destructionVariable(bindingId)}" {\n  type = string\n  default = "${"a".repeat(64)}"\n}\n`,
+  );
   await copyFile(
     join(mirror, ".terraform.lock.hcl"),
     join(directory, ".terraform.lock.hcl"),

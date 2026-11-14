@@ -549,7 +549,7 @@ test("should plan and confirm a published site's destruction without applying pu
     if (args[0] === "plan") {
       assert.ok(args.includes("-destroy"));
       const override = await readFile(
-        join(directory, "infrai_override.tf"),
+        join(directory, `infrai_destroy_inventory_${f.input.runId}.tf`),
         "utf8",
       );
       const marker = override.match(

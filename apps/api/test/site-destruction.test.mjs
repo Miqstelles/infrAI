@@ -6,6 +6,7 @@ import {
   removeApprovedSiteVersions,
   destructionBucket,
   destructionVariable,
+  destructionBindingFile,
 } from "../dist/deployments/site-destruction.js";
 
 function fixture() {
@@ -99,6 +100,17 @@ function fixture() {
     },
   };
 }
+
+test("should declare the approval binding in a regular Terraform file, never an override", () => {
+  // Arrange
+  const id = randomUUID();
+  // Act
+  const target = destructionBindingFile(id);
+  // Assert
+  assert.equal(target, `infrai_destroy_inventory_${id}.tf`);
+  assert.equal(target.endsWith("_override.tf"), false);
+  assert.notEqual(target, "override.tf");
+});
 
 test("should inventory versions during planning without removing any object", async () => {
   // Arrange

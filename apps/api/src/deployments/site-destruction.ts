@@ -43,6 +43,8 @@ function fail(message: string): never {
 }
 export const destructionVariable = (runId: string) =>
   `infrai_destroy_inventory_${runId.replaceAll("-", "_")}`;
+export const destructionBindingFile = (runId: string) =>
+  `infrai_destroy_inventory_${runId}.tf`;
 const inventoryKey = (runId: string) =>
   `runs/${runId}/plan/site-destruction.json`;
 
