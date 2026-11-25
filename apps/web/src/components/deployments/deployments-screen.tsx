@@ -12,6 +12,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Download,
+  FileCode2,
   RefreshCw,
   Rocket,
   ExternalLink,
@@ -353,7 +354,9 @@ function Deployments({ projectId }: { projectId: string }) {
               ) : null}
               <details
                 open={
-                  !connections.length || !!consoleResume || !!reconnect
+                  (!connections.length && !!selectedArtifact) ||
+                  !!consoleResume ||
+                  !!reconnect
                     ? true
                     : undefined
                 }
@@ -502,16 +505,20 @@ function Deployments({ projectId }: { projectId: string }) {
                     ? pending.status === "AWAITING_APPROVAL"
                       ? "Deploy aguardando revisão"
                       : "Execução em andamento"
-                    : showingSite
-                      ? "Publicar site estático"
-                      : "Implantar infraestrutura"}
+                    : !selectedArtifact
+                      ? "Preparar Terraform"
+                      : showingSite
+                        ? "Publicar site estático"
+                        : "Implantar infraestrutura"}
                 </h2>
                 <p className={styles.help}>
                   {pending
                     ? "A execução e os registros ficam salvos neste ambiente."
-                    : showingSite
-                      ? "O infrAI compila o site e publica os arquivos usando S3 e CloudFront."
-                      : "O infrAI prepara e aplica o Terraform validado do projeto."}
+                    : !selectedArtifact
+                      ? "Gere e valide o Terraform do projeto para liberar o deploy."
+                      : showingSite
+                        ? "O infrAI compila o site e publica os arquivos usando S3 e CloudFront."
+                        : "O infrAI prepara e aplica o Terraform validado do projeto."}
                 </p>
               </div>
               {succeeded ? (
@@ -611,36 +618,41 @@ function Deployments({ projectId }: { projectId: string }) {
                       {connection.accountId} · {connection.region}
                     </p>
                   ) : null}
-                  <button
-                    className="btn btn-primary"
-                    disabled={
-                      busy ||
-                      !connection ||
-                      !artifact ||
-                      (state.environments.length > 1 && !environment)
-                    }
-                    onClick={() => void deploy()}
-                  >
-                    <Rocket size={17} />{" "}
-                    {busy
-                      ? "Iniciando deploy…"
-                      : succeeded
-                        ? "Fazer novo deploy"
-                        : "Fazer deploy"}
-                  </button>
-                  {!connection ? (
+                  {selectedArtifact ? (
+                    <button
+                      className="btn btn-primary"
+                      disabled={
+                        busy ||
+                        !connection ||
+                        (state.environments.length > 1 && !environment)
+                      }
+                      onClick={() => void deploy()}
+                    >
+                      <Rocket size={17} />{" "}
+                      {busy
+                        ? "Iniciando deploy…"
+                        : succeeded
+                          ? "Fazer novo deploy"
+                          : "Fazer deploy"}
+                    </button>
+                  ) : (
+                    <Link
+                      className="btn btn-primary"
+                      href={{
+                        pathname: "/",
+                        query: { projeto: projectId, entrega: "terraform" },
+                      }}
+                    >
+                      <FileCode2 size={17} aria-hidden="true" /> Gerar Terraform
+                    </Link>
+                  )}
+                  {selectedArtifact && !connection ? (
                     <p className={styles.help}>
                       {state.environments.length > 1 && !environment
                         ? "Escolha o ambiente para continuar."
                         : "Conecte uma conta AWS para habilitar o deploy."}
                     </p>
-                  ) : !artifact ? (
-                    <p className={styles.help}>
-                      {showingSite
-                        ? "Gere e valide o pacote S3 e CloudFront no projeto para publicar."
-                        : "Gere e valide o Terraform no consultor para habilitar o deploy."}
-                    </p>
-                  ) : (
+                  ) : selectedArtifact ? (
                     <p className={styles.help}>
                       Ao clicar em Fazer deploy, você autoriza a criação ou
                       atualização de recursos{" "}
@@ -648,7 +660,7 @@ function Deployments({ projectId }: { projectId: string }) {
                       acima. A AWS cobra pelo uso. Exclusões e substituições
                       exigem revisão.
                     </p>
-                  )}
+                  ) : null}
                 </>
               ) : (
                 <div role="status" className={styles.progress}>

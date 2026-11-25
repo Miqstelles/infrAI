@@ -118,6 +118,7 @@ function Home({ session }: { session: Session }) {
   const router = useRouter();
   const params = useSearchParams();
   const selectedProjectId = params.get("projeto");
+  const delivery = params.get("entrega");
   const importing = params.get("fluxo") === "codigo";
   const [customStack, setCustomStack] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -534,7 +535,11 @@ function Home({ session }: { session: Session }) {
             key={selectedProjectId}
             projectId={selectedProjectId}
             embedded
-            initialDelivery={params.get("entrega") === "codebase"}
+            initialDelivery={
+              delivery === "terraform" || delivery === "codebase"
+                ? delivery
+                : undefined
+            }
             correctionCode={params.get("corrigir") ?? undefined}
             onNew={reset}
             preface={preface}
