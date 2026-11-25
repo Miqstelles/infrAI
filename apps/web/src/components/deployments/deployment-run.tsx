@@ -1,0 +1,407 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  Check,
+  ChevronRight,
+  CircleAlert,
+  LoaderCircle,
+  X,
+} from "lucide-react";
+import {
+  activeDeployment,
+  deploymentStatus,
+  type DeploymentRun,
+} from "../../infrastructure/deployments/deployments-client";
+import styles from "./deployments.module.css";
+
+const relative = new Intl.RelativeTimeFormat("pt-BR", { numeric: "auto" });
+
+export function timeAgo(date: string) {
+  const seconds = Math.round((new Date(date).getTime() - Date.now()) / 1000);
+  const units: Array<[Intl.RelativeTimeFormatUnit, number]> = [
+    ["day", 86400],
+    ["hour", 3600],
+    ["minute", 60],
+  ];
+  for (const [unit, size] of units)
+    if (Math.abs(seconds) >= size)
+      return relative.format(Math.round(seconds / size), unit);
+  return "agora há pouco";
+}
+
+export function Elapsed({ since }: { since: string }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const update = () =>
+      setSeconds(
+        Math.max(
+          0,
+          Math.floor((Date.now() - new Date(since).getTime()) / 1000),
+        ),
+      );
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [since]);
+  return (
+    <span className={styles.elapsed}>
+      {Math.floor(seconds / 60)}min {String(seconds % 60).padStart(2, "0")}s
+    </span>
+  );
+}
+
+/** Three-stage progress bar for the run that is in flight. */
+export function PublishSteps({ run }: { run: DeploymentRun }) {
+  const labels =
+    run.operation === "DESTROY"
+      ? ["Planejar remoção", "Remover recursos", "Concluído"]
+      : ["Compilar e planejar", "Publicar na AWS", "No ar"];
+  const current =
+    run.status === "PLANNING"
+      ? 0
+      : run.status === "SUCCEEDED"
+        ? 3
+        : run.status === "AWAITING_APPROVAL" ||
+            run.status === "APPLYING" ||
+            run.status === "RECOVERY_REQUIRED"
+          ? 1
+          : 0;
+  const waiting = run.status === "AWAITING_APPROVAL";
+  return (
+    <ol className={styles.steps} aria-label="Etapas da publicação">
+      {labels.map((label, index) => {
+        const state =
+          index < current
+            ? "done"
+            : index === current
+              ? waiting
+                ? "waiting"
+                : "active"
+              : "todo";
+        return (
+          <li key={label} data-state={state}>
+            <span className={styles.stepBar} />
+            <span className={styles.stepLabel}>
+              {state === "done" ? <Check size={13} aria-hidden /> : null}
+              {state === "active" ? (
+                <LoaderCircle
+                  className={styles.spinning}
+                  size={13}
+                  aria-hidden
+                />
+              ) : null}
+              {index === 1 && waiting ? "Aguardando sua revisão" : label}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function RunIcon({ run }: { run: DeploymentRun }) {
+  if (activeDeployment(run))
+    return (
+      <LoaderCircle
+        className={`${styles.spinning} ${styles.runIcon}`}
+        size={16}
+        aria-hidden
+      />
+    );
+  if (run.status === "SUCCEEDED")
+    return (
+      <Check className={styles.runIcon} data-tone="ok" size={16} aria-hidden />
+    );
+  if (run.status === "FAILED")
+    return (
+      <X className={styles.runIcon} data-tone="error" size={16} aria-hidden />
+    );
+  return <CircleAlert className={styles.runIcon} size={16} aria-hidden />;
+}
+
+export function failureMessage(run: DeploymentRun) {
+  if (run.status === "RECOVERY_REQUIRED")
+    return "Aguardando confirmação do executor. Não inicie outra operação por fora do infrAI.";
+  return (
+    run.logs.findLast(
+      (line) =>
+        !line.startsWith("Logs privados do build: ") &&
+        !line.startsWith("Inventário privado da destruição: ") &&
+        !line.startsWith("A operação não foi concluída."),
+    ) ??
+    "A operação falhou. Confira os registros da execução antes de tentar novamente."
+  );
+}
+
+type RunActions = {
+  busy: boolean;
+  onApprove: (run: DeploymentRun, body: unknown) => Promise<void>;
+  onCancel: (run: DeploymentRun) => Promise<void>;
+  onRefresh: (run: DeploymentRun) => Promise<void>;
+};
+
+/** Collapsed list of past runs; each row opens its plan, logs and link. */
+export function RunHistory({
+  runs,
+  environmentName,
+  ...actions
+}: RunActions & { runs: DeploymentRun[]; environmentName: string }) {
+  if (!runs.length)
+    return (
+      <p className={styles.help}>
+        As publicações aparecem aqui, com o plano e os registros de cada uma.
+      </p>
+    );
+  return (
+    <ul className={styles.history}>
+      {runs.map((run) => (
+        <li key={run.id}>
+          <details open={run.status === "FAILED" && run === runs[0]}>
+            <summary>
+              <RunIcon run={run} />
+              <span className={styles.historyTitle}>
+                {run.operation === "DESTROY" ? "Remoção" : "Publicação"}
+                <time dateTime={run.createdAt}>
+                  {new Date(run.createdAt).toLocaleString("pt-BR", {
+                    dateStyle: "short",
+                    timeStyle: "short",
+                  })}
+                </time>
+              </span>
+              <span className={styles.historyStatus} data-status={run.status}>
+                {deploymentStatus(run.status)}
+              </span>
+              <ChevronRight className={styles.chevron} size={16} aria-hidden />
+            </summary>
+            <div className={styles.historyBody}>
+              <RunBody
+                run={run}
+                environmentName={environmentName}
+                {...actions}
+              />
+            </div>
+          </details>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function RunBody({
+  run,
+  environmentName,
+  busy,
+  onApprove,
+  onCancel,
+  onRefresh,
+}: RunActions & { run: DeploymentRun; environmentName: string }) {
+  const [confirmation, setConfirmation] = useState("");
+  const [acknowledged, setAcknowledged] = useState(false);
+  const destructive =
+    run.operation === "DESTROY" ||
+    run.changes?.some(
+      (change) =>
+        change.actions.includes("delete") || change.actions.includes("forget"),
+    );
+  const actionNames: Record<string, string> = {
+    create: "Criar",
+    update: "Alterar",
+    delete: "Excluir",
+    forget: "Remover do estado",
+    read: "Consultar",
+    "no-op": "Manter",
+  };
+  const expired =
+    !!run.planExpiresAt && new Date(run.planExpiresAt).getTime() <= Date.now();
+  return (
+    <div className={styles.runBody}>
+      {run.errorCode ? (
+        <p className={styles.error}>
+          {failureMessage(run)} <small>Referência: {run.errorCode}</small>
+        </p>
+      ) : null}
+      {run.siteUrl && run.status === "SUCCEEDED" ? (
+        <p>
+          <a href={run.siteUrl} target="_blank" rel="noopener noreferrer">
+            {run.siteUrl} ↗
+          </a>
+        </p>
+      ) : null}
+      {run.changes ? (
+        <details open={run.status === "AWAITING_APPROVAL"}>
+          <summary>
+            Alterações previstas · {run.changes.length} recurso(s)
+          </summary>
+          {run.changes.length ? (
+            <div className={styles.tableWrap}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Recurso</th>
+                    <th>Ação</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {run.changes.map((change) => (
+                    <tr key={change.address}>
+                      <td>
+                        <code>{change.address}</code>
+                      </td>
+                      <td>
+                        {change.actions
+                          .map((action) => actionNames[action] ?? action)
+                          .join(" → ")}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className={styles.help}>
+              Nenhuma alteração de recursos prevista.
+            </p>
+          )}
+        </details>
+      ) : null}
+      {run.status === "AWAITING_APPROVAL" ? (
+        <form
+          className={styles.approval}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void onApprove(run, {
+              planHash: run.planHash,
+              confirm: true,
+              environmentName: confirmation,
+              acknowledgeDataLoss: acknowledged,
+            });
+          }}
+        >
+          <p>
+            Revise o plano antes de executar na AWS. Aprovação válida até{" "}
+            {run.planExpiresAt
+              ? new Date(run.planExpiresAt).toLocaleTimeString("pt-BR")
+              : "—"}
+            .
+          </p>
+          {run.operation === "DESTROY" ? (
+            <p>
+              O site ficará indisponível. A confirmação autoriza remover
+              permanentemente os recursos e as versões dos arquivos enumeradas
+              nos logs deste plano. O bucket privado de estado e a conexão AWS
+              serão preservados.
+            </p>
+          ) : null}
+          {destructive ? (
+            <label className={styles.checkbox}>
+              <input
+                type="checkbox"
+                checked={acknowledged}
+                onChange={(event) => setAcknowledged(event.target.checked)}
+                required
+              />
+              Revisei as exclusões e o impacto nos dados, incluindo bancos e
+              arquivos. Tenho os backups necessários.
+            </label>
+          ) : null}
+          <label>
+            Digite <strong>{environmentName}</strong> para confirmar
+            <input
+              autoComplete="off"
+              value={confirmation}
+              onChange={(event) => setConfirmation(event.target.value)}
+              required
+            />
+          </label>
+          <div className={styles.actions}>
+            <button
+              className={`btn btn-primary ${destructive ? styles.destructive : ""}`}
+              disabled={
+                busy ||
+                expired ||
+                confirmation !== environmentName ||
+                (!!destructive && !acknowledged)
+              }
+            >
+              {destructive
+                ? "Aprovar e executar exclusões"
+                : "Aprovar e implantar"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={busy}
+              onClick={() => void onCancel(run)}
+            >
+              Cancelar plano
+            </button>
+          </div>
+        </form>
+      ) : null}
+      <details open={run.status === "FAILED"}>
+        <summary>Registros da execução</summary>
+        {run.logs.length ? (
+          <ol className={styles.logs}>
+            {run.logs.map((line, index) => (
+              <li key={index}>
+                <DeploymentLog line={line} />
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className={styles.help}>
+            O executor está iniciando. Os registros aparecerão conforme a
+            operação avançar.
+          </p>
+        )}
+      </details>
+      {activeDeployment(run) && run.status !== "AWAITING_APPROVAL" ? (
+        <button
+          className="btn btn-secondary"
+          disabled={busy}
+          onClick={() => void onRefresh(run)}
+        >
+          Verificar execução
+        </button>
+      ) : null}
+      {run.approvedAt ? (
+        <p className={styles.help}>
+          Aprovado em {new Date(run.approvedAt).toLocaleString("pt-BR")}.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function DeploymentLog({ line }: { line: string }) {
+  const links = [
+    {
+      prefix: "Logs privados do build: ",
+      label: "Ver logs completos do build na AWS ↗",
+    },
+    {
+      prefix: "Inventário privado da destruição: ",
+      label: "Revisar inventário de arquivos e versões na AWS ↗",
+    },
+  ];
+  const link = links.find((item) => line.startsWith(item.prefix));
+  if (link) {
+    try {
+      const url = new URL(line.slice(link.prefix.length));
+      if (
+        url.protocol === "https:" &&
+        url.hostname === "s3.console.aws.amazon.com" &&
+        url.pathname.startsWith("/s3/buckets/")
+      )
+        return (
+          <a href={url.toString()} target="_blank" rel="noopener noreferrer">
+            {link.label}
+          </a>
+        );
+    } catch {
+      /* Render unexpected log content as plain text. */
+    }
+  }
+  return line;
+}
