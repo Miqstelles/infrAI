@@ -1,6 +1,7 @@
 import { HttpException, Injectable } from "@nestjs/common";
 import { AgentTools, type Quote } from "./agent.tools.js";
 import {
+  firstQuestion,
   redact,
   SYSTEM_PROMPT,
   architectureToolDefinitions as toolDefinitions,
@@ -66,8 +67,6 @@ export class AgentRunner {
       | { tool: string; input: Record<string, unknown>; fields: string[] }
       | undefined;
     const pendingValidation = new Map<string, ToolInputIssue[]>();
-    const pendingIssues = () =>
-      [...pendingValidation.values()].flat().slice(0, 12);
     let finalize = false;
     const finalInstruction: LlmMessage = {
       role: "system",
@@ -136,15 +135,24 @@ export class AgentRunner {
         if (calls.length === 0) {
           if (!response.message.content?.trim())
             throw new LlmError("INVALID_RESPONSE");
+          const answer = redact(response.message.content);
+          const question = firstQuestion(answer);
           if (pendingValidation.size && !result.draft) {
+            if (
+              question &&
+              pendingValidation.size === 1 &&
+              pendingValidation.has("perguntar_ao_usuario")
+            )
+              return this.ask(result, question);
             result.stopReason = "TOOL_INPUT_INVALID";
-            return this.stopped(result, pendingIssues());
+            return this.stopped(result, pendingValidation);
           }
-          result.answer = redact(response.message.content);
-          if (result.draft || options.interactive || !options.allowProposal) {
-            const question = firstQuestion(result.answer);
-            if (question) return this.ask(result, question);
-          }
+          result.answer = answer;
+          if (
+            question &&
+            (result.draft || options.interactive || !options.allowProposal)
+          )
+            return this.ask(result, question);
           if (!options.allowProposal)
             return this.ask(
               result,
@@ -429,7 +437,7 @@ export class AgentRunner {
           ? error.code
           : "PROVIDER_UNAVAILABLE";
     }
-    return this.stopped(result, pendingIssues());
+    return this.stopped(result, pendingValidation);
   }
   private ask(result: RunResult, question: string): RunResult {
     delete result.draft;
@@ -445,9 +453,21 @@ export class AgentRunner {
     return result;
   }
 
-  private stopped(result: RunResult, issues: ToolInputIssue[] = []): RunResult {
+  private stopped(
+    result: RunResult,
+    pendingValidation?: ReadonlyMap<string, ToolInputIssue[]>,
+  ): RunResult {
     delete result.draft;
     if (result.stopReason === "TOOL_INPUT_INVALID") {
+      const issues =
+        pendingValidation?.get("propor_arquitetura_sem_custo") ??
+        pendingValidation?.get("propor_plano");
+      if (!issues) {
+        result.answer = pendingValidation?.has("perguntar_ao_usuario")
+          ? "Não consegui preparar a próxima pergunta. Conte mais sobre o que a infraestrutura precisa atender para continuarmos."
+          : "Não consegui consultar uma informação necessária. Peça ao consultor para tentar novamente com as mesmas premissas.";
+        return result;
+      }
       result.answer =
         "A IA enviou uma proposta com campos inválidos e não conseguiu corrigi-la neste turno. " +
         issues
@@ -484,11 +504,4 @@ function canonical(value: unknown): unknown {
         .map(([key, item]) => [key, canonical(item)]),
     );
   return value;
-}
-
-function firstQuestion(text: string): string | undefined {
-  return text
-    .split(/(?<=[.!?])\s+|\n/)
-    .map((line) => line.trim().replace(/^(?:[-*]|\d+[.)])\s*/, ""))
-    .find((line) => line.endsWith("?"));
 }

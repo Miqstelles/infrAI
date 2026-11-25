@@ -14,6 +14,7 @@ const fields = new Set([
   "estimatedUsers",
   "monthlyBudget",
   "requirements",
+  "question",
   "summary",
   "assumptions",
   "items",
@@ -123,7 +124,9 @@ export function parseToolInput<T>(schema: z.ZodType<T>, input: unknown): T {
             ? "Informe connections com todos os fluxos conhecidos da aplicação. Use [] somente quando o fluxo for desconhecido; não omita o campo."
             : field === "provider" && rule === "invalid_value"
               ? 'Use exatamente a string minúscula "aws".'
-              : rules[rule]!;
+              : field === "question" && rule === "invalid_format"
+                ? "Escreva em question a pergunta que o usuário precisa responder."
+                : rules[rule]!;
       return { field, rule, message };
     }),
   );
