@@ -14,7 +14,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import type { Session } from "@supabase/supabase-js";
 import {
+  AppWindow,
   ArrowUp,
+  Database,
+  FileImage,
   FolderGit2,
   History,
   Lightbulb,
@@ -25,6 +28,7 @@ import {
   Sparkles,
   Square,
   SquarePen,
+  Zap,
 } from "lucide-react";
 import type { ProjectSummary } from "../../infrastructure/agent/api-client";
 import { useApiResource } from "../../infrastructure/agent/use-api-resource";
@@ -70,6 +74,32 @@ const RepositoryPicker = dynamic(() =>
   import("../code/repository-picker").then((module) => module.RepositoryPicker),
 );
 const MIN_IDEA_LENGTH = 10;
+
+const IDEA_SUGGESTIONS = [
+  {
+    icon: AppWindow,
+    title: "Landing page estática no S3",
+    prompt:
+      "Quero uma landing page estática simples no Amazon S3 para divulgar um produto.",
+  },
+  {
+    icon: Zap,
+    title: "API serverless na AWS",
+    prompt: "Quero uma API de tarefas com API Gateway, AWS Lambda e DynamoDB.",
+  },
+  {
+    icon: Database,
+    title: "App web com PostgreSQL",
+    prompt:
+      "Quero um app de agendamentos com login para clientes e PostgreSQL.",
+  },
+  {
+    icon: FileImage,
+    title: "Processamento de imagens",
+    prompt:
+      "Quero um serviço que gere miniaturas de imagens enviadas ao Amazon S3.",
+  },
+];
 
 function greeting(date: Date): string {
   const hour = date.getHours();
@@ -417,6 +447,12 @@ function Home({ session }: { session: Session }) {
     send();
   }
 
+  function selectSuggestion(prompt: string) {
+    setText(prompt);
+    setHint("");
+    composerRef.current?.focus();
+  }
+
   function onComposerKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (
       event.key === "Enter" &&
@@ -563,6 +599,26 @@ function Home({ session }: { session: Session }) {
                 {hint}
               </p>
             ) : null}
+
+            <section
+              className={styles.suggestions}
+              aria-labelledby="idea-suggestions"
+            >
+              <h2 id="idea-suggestions">Sugestões para começar</h2>
+              <div className={styles.suggestionGrid}>
+                {IDEA_SUGGESTIONS.map(({ icon: Icon, title, prompt }) => (
+                  <button
+                    key={title}
+                    type="button"
+                    className={styles.suggestion}
+                    onClick={() => selectSuggestion(prompt)}
+                  >
+                    <Icon size={18} aria-hidden="true" />
+                    {title}
+                  </button>
+                ))}
+              </div>
+            </section>
 
             <div className={styles.chips}>
               <button

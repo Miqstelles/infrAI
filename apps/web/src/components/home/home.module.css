@@ -23,7 +23,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: 28px;
   padding: 32px 48px 80px;
   overflow: auto;
@@ -154,6 +154,63 @@
   margin-top: -14px;
   font-size: 13px;
   color: var(--warn-ink);
+}
+
+.suggestions {
+  width: 100%;
+  max-width: 754px;
+  display: grid;
+  gap: 10px;
+  container-type: inline-size;
+}
+
+.suggestions h2 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.suggestionGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@container (min-width: 560px) {
+  .suggestionGrid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.suggestion {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 88px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  transition:
+    border-color 160ms var(--ease-out),
+    background-color 160ms var(--ease-out);
+}
+
+.suggestion svg {
+  flex: none;
+  color: var(--brand-ink);
+}
+
+.suggestion:hover {
+  border-color: var(--brand);
+  background: var(--brand-soft);
 }
 
 .chips {
