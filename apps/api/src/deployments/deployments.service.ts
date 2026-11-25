@@ -233,8 +233,8 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
     projectId: string,
     environmentId: string,
     input: z.infer<typeof planInput>,
-    publication?: {
-      settings: z.infer<typeof siteSettingsSchema>;
+    automatic?: {
+      settings?: z.infer<typeof siteSettingsSchema>;
       projectName: string;
     },
   ) {
@@ -315,7 +315,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
       snapshot = snapshotSchema.parse({
         files: tfFiles,
         variables: {
-          ...(publication && env.lastSnapshot
+          ...(automatic && env.lastSnapshot
             ? openSnapshot(env.lastSnapshot, key, env.id).variables
             : {}),
           ...input.variables,
@@ -324,7 +324,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         artifactId: input.artifactId,
         sourceKind: input.sourceKind,
       });
-      if (publication) {
+      if (automatic) {
         const required = await requiredDeploymentVariables(tfFiles);
         const slug = (value: string) =>
           value
@@ -335,7 +335,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
             .replace(/^-+|-+$/g, "")
             .slice(0, 40);
         const known: Record<string, string> = {
-          project_name: slug(publication.projectName),
+          project_name: slug(automatic.projectName),
           environment: slug(env.name),
           environment_name: slug(env.name),
         };
@@ -350,8 +350,10 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         );
         if (missing.length)
           throw new ConflictException(
-            `Preencha as variáveis obrigatórias em Opções avançadas: ${missing.map((v) => v.name).join(", ")}.`,
+            `Preencha as variáveis obrigatórias para fazer o deploy: ${missing.map((v) => v.name).join(", ")}.`,
           );
+      }
+      if (automatic?.settings) {
         if (!this.source)
           throw new ConflictException(
             "A publicação do frontend ainda não está habilitada.",
@@ -359,7 +361,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         snapshot.site = await this.source.pin(
           ownerId,
           projectId,
-          publication.settings,
+          automatic.settings,
           input.sourceKind === "codebase" ? files : undefined,
         );
       }
@@ -373,7 +375,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         operation: input.operation,
         contentHash: snapshotHash(snapshot),
         snapshot: sealSnapshot(snapshot, key, env.id),
-        ...(publication ? { autoDeployBy: ownerId } : {}),
+        ...(automatic ? { autoDeployBy: ownerId } : {}),
       },
     );
     await this.jobs.dispatchAfterCommit(run.queueJobId);
@@ -399,7 +401,9 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         input.connectionId ??
         (connections.length === 1 ? connections[0]!.id : undefined);
       if (!connectionId || !connections.some((c) => c.id === connectionId))
-        throw new ConflictException("Selecione a conta AWS para publicar.");
+        throw new ConflictException(
+          "Selecione a conta AWS para fazer o deploy.",
+        );
       environmentId = (
         await this.repository.defaultEnvironment(
           ownerId,
@@ -430,22 +434,26 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
       : options[0];
     if (!artifact)
       throw new ConflictException(
-        "Gere e valide a infraestrutura S3 e CloudFront antes de publicar.",
+        input.kind === "site"
+          ? "Gere e valide a infraestrutura S3 e CloudFront antes de publicar."
+          : "Gere e valide o pacote Terraform antes de fazer o deploy.",
       );
-    const environment = await this.repository.environment(
-      ownerId,
-      projectId,
-      environmentId,
-    );
-    const previousSettings = environment.lastSnapshot
-      ? openSnapshot(
-          environment.lastSnapshot,
-          this.cloud.settings().key,
-          environment.id,
-        ).site?.settings
-      : undefined;
-    const settings =
-      input.site ?? previousSettings ?? siteSettingsSchema.parse({});
+    let settings: z.infer<typeof siteSettingsSchema> | undefined;
+    if (input.kind === "site") {
+      const environment = await this.repository.environment(
+        ownerId,
+        projectId,
+        environmentId,
+      );
+      const previousSettings = environment.lastSnapshot
+        ? openSnapshot(
+            environment.lastSnapshot,
+            this.cloud.settings().key,
+            environment.id,
+          ).site?.settings
+        : undefined;
+      settings = input.site ?? previousSettings ?? siteSettingsSchema.parse({});
+    }
     const run = await this.plan(
       ownerId,
       projectId,
@@ -456,7 +464,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         sourceKind: artifact.sourceKind,
         variables: input.variables,
       },
-      { settings, projectName: state.project.name },
+      { ...(settings ? { settings } : {}), projectName: state.project.name },
     );
     return { ...run, environmentId };
   }
@@ -536,6 +544,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         run.id,
         run.phase,
         result.report,
+        this.cloud.settings().key,
       );
       if (nextJob) await this.jobs.dispatchAfterCommit(nextJob);
     } else if (run.executorStoppedAt)

@@ -51,14 +51,17 @@ export const siteSettingsSchema = z.strictObject({
     .refine((p) => !p.split("/").includes(".."))
     .optional(),
 });
-export const deployInput = z.strictObject({
-  connectionId: z.uuid().optional(),
-  environmentId: z.uuid().optional(),
-  artifactId: z.uuid().optional(),
-  sourceKind: z.enum(["terraform", "codebase"]).optional(),
-  variables: planInput.shape.variables,
-  site: siteSettingsSchema.optional(),
-});
+export const deployInput = z
+  .strictObject({
+    kind: z.enum(["infrastructure", "site"]).default("site"),
+    connectionId: z.uuid().optional(),
+    environmentId: z.uuid().optional(),
+    artifactId: z.uuid().optional(),
+    sourceKind: z.enum(["terraform", "codebase"]).optional(),
+    variables: planInput.shape.variables,
+    site: siteSettingsSchema.optional(),
+  })
+  .refine((input) => input.kind === "site" || !input.site);
 export const siteSourceSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("github"),

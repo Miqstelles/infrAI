@@ -1,6 +1,6 @@
 import { DeploymentsScreen } from "../../../../components/deployments/deployments-screen";
 
-export const metadata = { title: "Publicar site" };
+export const metadata = { title: "Deploys na AWS" };
 export default async function DeploymentsPage({
   params,
 }: {

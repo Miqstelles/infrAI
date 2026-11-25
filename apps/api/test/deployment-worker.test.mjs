@@ -99,6 +99,7 @@ test("should execute a claimed snapshot once and persist its final report", asyn
     f.id,
     "apply",
     f.report,
+    key,
   ]);
   assert.equal(f.mockRepository.markRecovery.mock.callCount(), 0);
 });

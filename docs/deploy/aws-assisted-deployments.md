@@ -1,8 +1,12 @@
-# Publicação de frontend estático na AWS
+# Deploy na AWS pelo infrAI
 
-O caminho principal é **conectar a conta → Publicar site → Abrir site**. A conexão é reutilizada nos próximos deploys. Ambiente, pacote Terraform e parâmetros ficam nas opções avançadas; sem ambiente, a API cria o ambiente `principal` na conexão escolhida. Com mais de uma conta ou ambiente, o destino precisa ser escolhido explicitamente.
+Conecte a conta AWS, clique em **Fazer deploy** e acompanhe o resultado no painel. O infrAI usa o pacote Terraform validado mais recente por padrão e cria o ambiente `principal` quando ainda não houver um ambiente na conta selecionada. Com mais de um destino possível, escolha a conta ou o ambiente. Variáveis obrigatórias sem valor salvo precisam ser preenchidas. O clique autoriza aplicar o plano salvo com criações e atualizações. Exclusões, substituições e remoções do estado exigem revisão explícita.
 
-`POST /v1/projects/:projectId/deployments/deploy` registra o proprietário que clicou no botão em `auto_deploy_by`, fixa o commit do frontend e salva um snapshot cifrado. O worker prepara o código da conexão GitHub autorizada ou da codebase gerada. O código completo usado no build é diferente da inspeção seletiva/sanitizada utilizada pela IA. Nenhum build ocorre na API ou no worker com credenciais do infrAI.
+Em **Opções avançadas**, escolha **Site estático** para incluir o build e a publicação no mesmo deploy. Quando a publicação for concluída, o painel mostra **Abrir site**. O plano manual continua disponível na configuração do ambiente.
+
+## Publicação de frontend estático
+
+`POST /v1/projects/:projectId/deployments/deploy` registra o proprietário que autorizou o deploy em `auto_deploy_by` e salva um snapshot cifrado. Para a opção de site estático, também fixa o commit do frontend. O worker prepara o código da conexão GitHub autorizada ou da codebase gerada. O código completo usado no build é diferente da inspeção seletiva/sanitizada utilizada pela IA. Nenhum build ocorre na API ou no worker com credenciais do infrAI.
 
 O build roda em um projeto temporário CodeBuild, sem modo privilegiado e com uma role limitada à leitura do arquivo de origem e escrita do ZIP compilado e dos logs privados daquela execução. O build não recebe a delegação AWS do Terraform, tokens GitHub, banco, Redis ou chaves OIDC. O projeto e a role temporários são removidos ao encerrar a tentativa. CodeBuild e armazenamento geram cobrança conforme o uso na conta conectada.
 

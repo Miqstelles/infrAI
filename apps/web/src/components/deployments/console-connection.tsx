@@ -327,9 +327,8 @@ export function ConsoleConnection({
             armazenamento gera cobrança conforme o uso.
           </label>
           <p className={styles.help}>
-            A autorização do console é usada somente nessa preparação. As
-            publicações começam quando você clicar em Publicar site. Exclusões
-            de recursos continuam exigindo confirmação no painel.
+            Depois de conectar a conta, clique em Fazer deploy no painel.
+            Exclusões e substituições exigem confirmar o plano.
           </p>
           <button
             className="btn btn-primary"

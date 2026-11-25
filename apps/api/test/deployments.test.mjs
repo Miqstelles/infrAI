@@ -21,6 +21,7 @@ import {
   sha256,
   requiresDataLossApproval,
   planInput,
+  deployInput,
 } from "../dist/deployments/deployment.contracts.js";
 import {
   executeDeployment,
@@ -185,6 +186,45 @@ test("should plan a validated artifact with pinned inputs and the connection reg
   assert.equal(f.mockJobs.dispatchAfterCommit.mock.callCount(), 1);
   assert.deepEqual(result, { id: saved.id });
   assert.equal(JSON.stringify(saved).includes("secret-do-not-log"), false);
+});
+
+test("should authorize infrastructure deployment without a site build and reuse saved environment values", async () => {
+  // Arrange
+  const f = fixture();
+  f.files[1].content +=
+    '\nvariable "project_name" { type = string }\nvariable "environment" { type = string }';
+  f.env.connectionId = f.env.connection.id;
+  f.mockRepository.list = async () => ({
+    project: { name: "Minha API" },
+    connections: [f.env.connection],
+  });
+  f.mockRepository.defaultEnvironment = mock.fn(async () => f.env);
+
+  // Act
+  const result = await f.target.deploy(
+    f.ownerId,
+    f.projectId,
+    deployInput.parse({ kind: "infrastructure" }),
+  );
+
+  // Assert
+  assert.equal(result.environmentId, f.environmentId);
+  assert.deepEqual(
+    f.mockRepository.defaultEnvironment.mock.calls[0].arguments,
+    [f.ownerId, f.projectId, f.env.connection.id],
+  );
+  const saved = f.mockRepository.createRun.mock.calls[0].arguments[3];
+  const snapshot = openSnapshot(saved.snapshot, key, f.environmentId);
+  assert.equal(saved.autoDeployBy, f.ownerId);
+  assert.equal(snapshot.site, undefined);
+  assert.deepEqual(snapshot.variables, {
+    aws_region: "sa-east-1",
+    password: "secret-do-not-log",
+    project_name: "minha-api",
+    environment: "producao",
+  });
+  assert.equal(saved.contentHash, snapshotHash(snapshot));
+  assert.equal(f.mockJobs.dispatchAfterCommit.mock.callCount(), 1);
 });
 
 test("should refuse unvalidated artifacts before starting any cloud operation", async () => {

@@ -57,6 +57,7 @@ function Deployments({ projectId }: { projectId: string }) {
   );
   const [reconnect, setReconnect] = useState<AwsConnection | null>(null);
   const [state, setState] = useState<DeploymentState | null>(null);
+  const [workflow, setWorkflow] = useState<"infrastructure" | "site">();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -184,6 +185,11 @@ function Deployments({ projectId }: { projectId: string }) {
   }
   const environment = state?.environments.find((env) => env.id === selected);
   const pending = environment?.runs.find(activeDeployment);
+  const latest = environment?.runs[0];
+  const showingSite =
+    (workflow ?? (latest?.siteUrl ? "site" : "infrastructure")) === "site";
+  const succeeded =
+    latest?.operation === "DEPLOY" && latest.status === "SUCCEEDED";
   const connections = state?.connections.filter(usableConnection) ?? [];
   const connection = environment
     ? usableConnection(environment.connection)
@@ -204,20 +210,30 @@ function Deployments({ projectId }: { projectId: string }) {
           "environment_name",
         ].includes(v.name),
     ) ?? [];
-  const latest = environment?.runs[0];
+  function deploymentVariables() {
+    const values = JSON.parse(variables) as Record<string, unknown>;
+    if (!values || typeof values !== "object" || Array.isArray(values))
+      throw new Error("Informe as variáveis do Terraform em um objeto JSON.");
+    for (const variable of requiredVariables) {
+      const value = inputValues[variable.name];
+      if (value === undefined || value === "") continue;
+      values[variable.name] =
+        variable.type === "string" ? value : JSON.parse(value);
+    }
+    return values;
+  }
+  function selectEnvironment(id: string) {
+    setSelected(id);
+    setInputValues({});
+    setVariables("{}");
+  }
   async function deploy() {
     await act(async () => {
-      const values = JSON.parse(variables) as Record<string, unknown>;
-      for (const variable of requiredVariables) {
-        const value = inputValues[variable.name];
-        if (value === undefined || value === "") continue;
-        values[variable.name] =
-          variable.type === "string" ? value : JSON.parse(value);
-      }
       const result = await deploymentMutation<{
         id: string;
         environmentId: string;
       }>(projectId, "/deploy", {
+        kind: showingSite ? "site" : "infrastructure",
         ...(environment ? { environmentId: environment.id } : {}),
         ...(connection ? { connectionId: connection.id } : {}),
         ...(selectedArtifact
@@ -226,8 +242,8 @@ function Deployments({ projectId }: { projectId: string }) {
               sourceKind: selectedArtifact.sourceKind,
             }
           : {}),
-        variables: values,
-        ...(buildChanged
+        variables: deploymentVariables(),
+        ...(showingSite && buildChanged
           ? {
               site: {
                 rootDirectory,
@@ -241,7 +257,7 @@ function Deployments({ projectId }: { projectId: string }) {
             }
           : {}),
       });
-      setSelected(result.environmentId);
+      selectEnvironment(result.environmentId);
     });
   }
   async function plan(operation: "DEPLOY" | "DESTROY") {
@@ -251,7 +267,7 @@ function Deployments({ projectId }: { projectId: string }) {
         (candidate) => candidate.id === artifact,
       );
       const inputs: unknown =
-        operation === "DEPLOY" ? JSON.parse(variables) : {};
+        operation === "DEPLOY" ? deploymentVariables() : {};
       await deploymentMutation(
         projectId,
         `/environments/${environment.id}/plan`,
@@ -281,9 +297,10 @@ function Deployments({ projectId }: { projectId: string }) {
         </Link>
         <div className={styles.heading}>
           <div>
-            <p className={styles.eyebrow}>AWS · Publicação</p>
-            <h1>Seu frontend no ar</h1>
-            <p>Conecte sua conta e publique o site com S3 e CloudFront.</p>
+            <h1>Deploys na AWS</h1>
+            <p>
+              Conecte sua conta, faça o deploy e acompanhe o resultado aqui.
+            </p>
           </div>
           <button
             className="btn btn-secondary"
@@ -483,18 +500,31 @@ function Deployments({ projectId }: { projectId: string }) {
                 <h2 id="publish-title">
                   {pending
                     ? pending.status === "AWAITING_APPROVAL"
-                      ? "Revise as alterações"
-                      : "Publicação em andamento"
-                    : latest?.siteUrl && latest.status === "SUCCEEDED"
-                      ? "Seu site está no ar"
-                      : "Pronto para publicar"}
+                      ? "Deploy aguardando revisão"
+                      : "Execução em andamento"
+                    : showingSite
+                      ? "Publicar site estático"
+                      : "Implantar infraestrutura"}
                 </h2>
                 <p className={styles.help}>
                   {pending
-                    ? "Você pode sair desta página. O deploy continua e o histórico fica salvo."
-                    : "O infrAI compila o frontend, prepara a infraestrutura e publica os arquivos automaticamente."}
+                    ? "A execução e os registros ficam salvos neste ambiente."
+                    : showingSite
+                      ? "O infrAI compila o site e publica os arquivos usando S3 e CloudFront."
+                      : "O infrAI prepara e aplica o Terraform validado do projeto."}
                 </p>
               </div>
+              {succeeded ? (
+                <p role="status" className={styles.progress}>
+                  <Check size={18} aria-hidden="true" />
+                  Deploy concluído com sucesso em {environment?.name}.
+                </p>
+              ) : latest?.status === "FAILED" ? (
+                <p role="status" className={styles.error}>
+                  A execução falhou. Consulte os detalhes em{" "}
+                  <a href={`#run-${latest.id}`}>Histórico</a>.
+                </p>
+              ) : null}
               {latest?.siteUrl && latest.status === "SUCCEEDED" ? (
                 <a
                   className="btn btn-secondary"
@@ -512,10 +542,10 @@ function Deployments({ projectId }: { projectId: string }) {
                       Ambiente
                       <select
                         value={selected}
-                        onChange={(e) => setSelected(e.target.value)}
+                        onChange={(e) => selectEnvironment(e.target.value)}
                       >
                         <option value="" disabled>
-                          Escolha onde publicar
+                          Escolha o ambiente
                         </option>
                         {state.environments.map((env) => (
                           <option key={env.id} value={env.id}>
@@ -531,9 +561,11 @@ function Deployments({ projectId }: { projectId: string }) {
                       Conta AWS
                       <select
                         value={selectedConnectionId}
-                        onChange={(e) =>
-                          setSelectedConnectionId(e.target.value)
-                        }
+                        onChange={(e) => {
+                          setSelectedConnectionId(e.target.value);
+                          setInputValues({});
+                          setVariables("{}");
+                        }}
                       >
                         <option value="" disabled>
                           Escolha a conta
@@ -559,7 +591,7 @@ function Deployments({ projectId }: { projectId: string }) {
                               environment?.hasResources
                                 ? "Manter o valor salvo"
                                 : variable.type === "string"
-                                  ? "Valor necessário para publicar"
+                                  ? "Valor obrigatório"
                                   : `Valor ${variable.type} em JSON`
                             }
                             onChange={(event) =>
@@ -572,6 +604,12 @@ function Deployments({ projectId }: { projectId: string }) {
                         </label>
                       ))}
                     </div>
+                  ) : null}
+                  {connection ? (
+                    <p className={styles.help}>
+                      Destino: {environment?.name ?? "principal"} ·{" "}
+                      {connection.accountId} · {connection.region}
+                    </p>
                   ) : null}
                   <button
                     className="btn btn-primary"
@@ -586,168 +624,192 @@ function Deployments({ projectId }: { projectId: string }) {
                     <Rocket size={17} />{" "}
                     {busy
                       ? "Iniciando deploy…"
-                      : latest?.siteUrl
-                        ? "Publicar atualização"
-                        : "Publicar site"}
+                      : succeeded
+                        ? "Fazer novo deploy"
+                        : "Fazer deploy"}
                   </button>
                   {!connection ? (
                     <p className={styles.help}>
-                      Conecte uma conta AWS para habilitar a publicação.
+                      {state.environments.length > 1 && !environment
+                        ? "Escolha o ambiente para continuar."
+                        : "Conecte uma conta AWS para habilitar o deploy."}
                     </p>
                   ) : !artifact ? (
                     <p className={styles.help}>
-                      Gere e valide o pacote S3 e CloudFront no projeto para
-                      publicar.
+                      {showingSite
+                        ? "Gere e valide o pacote S3 e CloudFront no projeto para publicar."
+                        : "Gere e valide o Terraform no consultor para habilitar o deploy."}
                     </p>
                   ) : (
                     <p className={styles.help}>
-                      Ao publicar, você autoriza o build no CodeBuild e a
-                      criação ou atualização dos recursos na conta acima. Há
-                      cobrança AWS por uso. Exclusões exigem revisão.
+                      Ao clicar em Fazer deploy, você autoriza a criação ou
+                      atualização de recursos{" "}
+                      {showingSite ? "e o build no CodeBuild " : ""}na conta
+                      acima. A AWS cobra pelo uso. Exclusões e substituições
+                      exigem revisão.
                     </p>
                   )}
                 </>
               ) : (
                 <div role="status" className={styles.progress}>
-                  {pending.status !== "AWAITING_APPROVAL" ? (
+                  {pending.status === "PLANNING" ||
+                  pending.status === "APPLYING" ? (
                     <LoaderCircle className={styles.spinning} size={18} />
                   ) : null}
                   <div>
-                    <strong>
-                      {pending.status === "PLANNING"
-                        ? "Preparando seu site"
-                        : pending.status === "APPLYING"
-                          ? "Publicando na AWS"
-                          : deploymentStatus(pending.status)}
-                    </strong>
+                    <strong>{deploymentStatus(pending.status)}</strong>
                     <p>
                       {pending.logs.at(-1) ??
                         "Aguardando o worker de implantação."}
                     </p>
                     <Elapsed since={pending.createdAt} />
+                    {pending.status === "AWAITING_APPROVAL" ? (
+                      <p>
+                        <a href={`#run-${pending.id}`}>Revisar plano</a>
+                      </p>
+                    ) : null}
                   </div>
                 </div>
               )}
               <details className={styles.buildOptions}>
-                <summary>Opções de build</summary>
-                <p className={styles.help}>
-                  Na primeira publicação, detectamos a configuração. Nas
-                  próximas, reutilizamos a do ambiente. Altere os campos abaixo
-                  para substituí-la.
-                </p>
-                <div className={styles.form}>
-                  <label>
-                    Pasta do frontend
-                    <input
-                      value={rootDirectory}
-                      onChange={(e) => {
-                        setRootDirectory(e.target.value);
-                        setBuildChanged(true);
-                      }}
-                      placeholder=". ou apps/web"
-                    />
-                  </label>
-                  <label>
-                    Pasta de saída
-                    <input
-                      value={outputDirectory}
-                      onChange={(e) => {
-                        setOutputDirectory(e.target.value);
-                        setBuildChanged(true);
-                      }}
-                      placeholder="Detectar automaticamente"
-                    />
-                  </label>
-                  <label className={styles.wide}>
-                    Comando de build
-                    <input
-                      value={buildCommand}
-                      onChange={(e) => {
-                        setBuildCommand(e.target.value);
-                        setBuildChanged(true);
-                      }}
-                      placeholder="Detectar automaticamente"
-                    />
-                  </label>
+                <summary>Opções avançadas</summary>
+                <div
+                  className={styles.tabs}
+                  role="group"
+                  aria-label="Tipo de deploy"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={!showingSite}
+                    onClick={() => setWorkflow("infrastructure")}
+                  >
+                    Infraestrutura
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={showingSite}
+                    onClick={() => setWorkflow("site")}
+                  >
+                    Site estático
+                  </button>
                 </div>
+                {showingSite ? (
+                  <>
+                    <p className={styles.help}>
+                      Na primeira publicação, detectamos a configuração. Nas
+                      próximas, reutilizamos a do ambiente. Altere os campos
+                      abaixo para substituí-la.
+                    </p>
+                    <div className={styles.form}>
+                      <label>
+                        Pasta do frontend
+                        <input
+                          value={rootDirectory}
+                          onChange={(e) => {
+                            setRootDirectory(e.target.value);
+                            setBuildChanged(true);
+                          }}
+                          placeholder=". ou apps/web"
+                        />
+                      </label>
+                      <label>
+                        Pasta de saída
+                        <input
+                          value={outputDirectory}
+                          onChange={(e) => {
+                            setOutputDirectory(e.target.value);
+                            setBuildChanged(true);
+                          }}
+                          placeholder="Detectar automaticamente"
+                        />
+                      </label>
+                      <label className={styles.wide}>
+                        Comando de build
+                        <input
+                          value={buildCommand}
+                          onChange={(e) => {
+                            setBuildCommand(e.target.value);
+                            setBuildChanged(true);
+                          }}
+                          placeholder="Detectar automaticamente"
+                        />
+                      </label>
+                    </div>
+                  </>
+                ) : null}
               </details>
             </section>
-            <details className={styles.advanced}>
-              <summary>Opções avançadas · ambientes e infraestrutura</summary>
-              <section
-                className={styles.section}
-                aria-labelledby="environments"
-              >
-                <h2 id="environments">Ambientes</h2>
-                {!state.environments.length ? (
-                  <p className={styles.help}>
-                    Crie um ambiente após verificar a conexão. Cada ambiente
-                    mantém seu próprio estado e histórico.
-                  </p>
-                ) : (
-                  <div
-                    className={styles.tabs}
-                    role="group"
-                    aria-label="Selecionar ambiente"
-                  >
-                    {state.environments.map((env) => (
-                      <button
-                        key={env.id}
-                        type="button"
-                        aria-pressed={selected === env.id}
-                        onClick={() => setSelected(env.id)}
-                      >
-                        {env.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <details
-                  open={
-                    !state.environments.length &&
-                    state.connections.some(usableConnection)
-                  }
+            <details className={styles.section}>
+              <summary>Gerenciar ambientes</summary>
+              {!state.environments.length ? (
+                <p className={styles.help}>
+                  Crie um ambiente após verificar a conexão. Cada ambiente
+                  mantém seu próprio estado e histórico.
+                </p>
+              ) : (
+                <div
+                  className={styles.tabs}
+                  role="group"
+                  aria-label="Selecionar ambiente"
                 >
-                  <summary>Criar ambiente</summary>
-                  <form
-                    className={styles.form}
-                    onSubmit={(event) => void createEnvironment(event)}
-                  >
-                    <label>
-                      Nome do ambiente
-                      <input
-                        name="name"
-                        required
-                        maxLength={80}
-                        placeholder="Ex.: desenvolvimento"
-                      />
-                    </label>
-                    <label>
-                      Conexão AWS
-                      <select name="connectionId" required defaultValue="">
-                        <option value="" disabled>
-                          Selecione uma conexão verificada
-                        </option>
-                        {state.connections
-                          .filter(usableConnection)
-                          .map((connection) => (
-                            <option key={connection.id} value={connection.id}>
-                              {connection.accountId} · {connection.region}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
+                  {state.environments.map((env) => (
                     <button
-                      className="btn btn-primary"
-                      disabled={
-                        busy || !state.connections.some(usableConnection)
-                      }
+                      key={env.id}
+                      type="button"
+                      aria-pressed={selected === env.id}
+                      onClick={() => selectEnvironment(env.id)}
                     >
-                      Criar ambiente
+                      {env.name}
                     </button>
-                  </form>
-                </details>
-              </section>
+                  ))}
+                </div>
+              )}
+              <details
+                open={
+                  !showingSite &&
+                  !state.environments.length &&
+                  state.connections.some(usableConnection)
+                    ? true
+                    : undefined
+                }
+              >
+                <summary>Criar ambiente</summary>
+                <form
+                  className={styles.form}
+                  onSubmit={(event) => void createEnvironment(event)}
+                >
+                  <label>
+                    Nome do ambiente
+                    <input
+                      name="name"
+                      required
+                      maxLength={80}
+                      placeholder="Ex.: desenvolvimento"
+                    />
+                  </label>
+                  <label>
+                    Conexão AWS
+                    <select name="connectionId" required defaultValue="">
+                      <option value="" disabled>
+                        Selecione uma conexão verificada
+                      </option>
+                      {state.connections
+                        .filter(usableConnection)
+                        .map((connection) => (
+                          <option key={connection.id} value={connection.id}>
+                            {connection.accountId} · {connection.region}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <button
+                    className="btn btn-primary"
+                    disabled={busy || !state.connections.some(usableConnection)}
+                  >
+                    Criar ambiente
+                  </button>
+                </form>
+              </details>
             </details>
             {environment ? (
               <section
@@ -782,6 +844,10 @@ function Deployments({ projectId }: { projectId: string }) {
                       Configurar pacote e variáveis da infraestrutura
                     </summary>
                     <div className={styles.deployForm}>
+                      <p className={styles.help}>
+                        Revise o plano antes de aplicar o Terraform na conta AWS
+                        deste ambiente.
+                      </p>
                       <label>
                         Pacote Terraform validado
                         <select
@@ -829,7 +895,7 @@ function Deployments({ projectId }: { projectId: string }) {
                           disabled={busy || !artifact}
                           onClick={() => void plan("DEPLOY")}
                         >
-                          <Rocket size={16} /> Planejar implantação
+                          <Rocket size={16} /> Gerar plano para revisão manual
                         </button>
                         {environment.hasResources || environment.needsReview ? (
                           <button
@@ -856,8 +922,7 @@ function Deployments({ projectId }: { projectId: string }) {
                 </h3>
                 {!environment.runs.length ? (
                   <p className={styles.help}>
-                    O primeiro plano aparecerá aqui, antes de qualquer alteração
-                    nos recursos.
+                    Nenhuma execução neste ambiente.
                   </p>
                 ) : (
                   environment.runs.map((run) => (
@@ -958,10 +1023,16 @@ function RunDetails({
   const expired =
     !!run.planExpiresAt && new Date(run.planExpiresAt).getTime() <= Date.now();
   return (
-    <article className={styles.run}>
+    <article className={styles.run} id={`run-${run.id}`}>
       <div className={styles.sectionHeading}>
         <div>
-          <h3>{run.operation === "DESTROY" ? "Destruição" : "Implantação"}</h3>
+          <h3>
+            {run.operation === "DESTROY"
+              ? "Destruição"
+              : run.siteUrl
+                ? "Publicação de site"
+                : "Implantação"}
+          </h3>
           <time dateTime={run.createdAt}>
             {new Date(run.createdAt).toLocaleString("pt-BR")}
           </time>
@@ -1050,10 +1121,10 @@ function RunDetails({
           </p>
           {run.operation === "DESTROY" ? (
             <p>
-              O site ficará indisponível. A confirmação autoriza remover
-              permanentemente os recursos e as versões dos arquivos enumeradas
-              nos logs deste plano. O bucket privado de estado e a conexão AWS
-              serão preservados.
+              A confirmação autoriza remover permanentemente os recursos
+              listados no plano. Serviços que dependem deles podem ficar
+              indisponíveis. Se o plano inclui um inventário de arquivos,
+              confira nos logs as versões que serão removidas.
             </p>
           ) : null}
           {destructive ? (

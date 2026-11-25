@@ -141,6 +141,7 @@ export class DeploymentWorker {
         id,
         execution.phase,
         result.report,
+        key,
       );
       if (nextJob) await this.jobs?.dispatchAfterCommit(nextJob);
       logEvent("info", "deployment.execution_finished", {

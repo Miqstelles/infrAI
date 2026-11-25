@@ -56,9 +56,14 @@ export async function handleDemoDeployments({
   };
   if (!action) return respond(200, state);
   if (action === "/deploy") {
-    let env =
-      state.environments.find((item) => item.id === body.environmentId) ??
-      state.environments[0];
+    const publishSite = body.kind !== "infrastructure";
+    let env = state.environments.find((item) =>
+      body.environmentId
+        ? item.id === body.environmentId
+        : !body.connectionId || item.connection.id === body.connectionId,
+    );
+    if (body.environmentId && !env)
+      return respond(404, { message: "Ambiente não encontrado." });
     if (!env) {
       const connection =
         state.connections.find(
@@ -66,7 +71,7 @@ export async function handleDemoDeployments({
         ) ?? state.connections.find((c) => c.verifiedAt);
       if (!connection)
         return respond(409, {
-          message: "Conecte uma conta AWS para publicar.",
+          message: "Conecte uma conta AWS para fazer o deploy.",
         });
       env = {
         id: randomUUID(),
@@ -101,7 +106,11 @@ export async function handleDemoDeployments({
           actions: [env.hasResources ? "update" : "create"],
         },
       ],
-      logs: ["Demonstração: compilando o frontend, sem acessar a AWS."],
+      logs: [
+        publishSite
+          ? "Demonstração: compilando o frontend, sem acessar a AWS."
+          : "Demonstração: preparando o plano Terraform, sem acessar a AWS.",
+      ],
       errorCode: null,
       createdAt: new Date().toISOString(),
       approvedAt: null,
@@ -115,13 +124,19 @@ export async function handleDemoDeployments({
       run.phase = "apply";
       run.approvedAt = new Date().toISOString();
       run.logs.push(
-        "Demonstração: publicando o site no S3 e atualizando o CloudFront.",
+        publishSite
+          ? "Demonstração: publicando o site no S3 e atualizando o CloudFront."
+          : "Demonstração: aplicando o plano Terraform.",
       );
     }, 3000).unref();
     setTimeout(() => {
       run.status = "SUCCEEDED";
-      run.siteUrl = "https://demo.cloudfront.net/";
-      run.logs.push("Demonstração: site publicado. Esta URL é ilustrativa.");
+      if (publishSite) run.siteUrl = "https://demo.cloudfront.net/";
+      run.logs.push(
+        publishSite
+          ? "Demonstração: site publicado. Esta URL é ilustrativa."
+          : "Demonstração: implantação de infraestrutura concluída.",
+      );
       env.hasResources = true;
     }, 9000).unref();
     return respond(201, { id: run.id, environmentId: env.id });
