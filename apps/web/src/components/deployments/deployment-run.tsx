@@ -52,11 +52,19 @@ export function Elapsed({ since }: { since: string }) {
 }
 
 /** Three-stage progress bar for the run that is in flight. */
-export function PublishSteps({ run }: { run: DeploymentRun }) {
+export function PublishSteps({
+  run,
+  site,
+}: {
+  run: DeploymentRun;
+  site: boolean;
+}) {
   const labels =
     run.operation === "DESTROY"
       ? ["Planejar remoção", "Remover recursos", "Concluído"]
-      : ["Compilar e planejar", "Publicar na AWS", "No ar"];
+      : site
+        ? ["Compilar e planejar", "Publicar na AWS", "No ar"]
+        : ["Planejar", "Aplicar na AWS", "Concluído"];
   const current =
     run.status === "PLANNING"
       ? 0
@@ -148,11 +156,7 @@ export function RunHistory({
   ...actions
 }: RunActions & { runs: DeploymentRun[]; environmentName: string }) {
   if (!runs.length)
-    return (
-      <p className={styles.help}>
-        As publicações aparecem aqui, com o plano e os registros de cada uma.
-      </p>
-    );
+    return <p className={styles.help}>Nenhuma execução neste ambiente.</p>;
   return (
     <ul className={styles.history}>
       {runs.map((run) => (
@@ -161,7 +165,11 @@ export function RunHistory({
             <summary>
               <RunIcon run={run} />
               <span className={styles.historyTitle}>
-                {run.operation === "DESTROY" ? "Remoção" : "Publicação"}
+                {run.operation === "DESTROY"
+                  ? "Remoção"
+                  : run.siteUrl
+                    ? "Publicação de site"
+                    : "Deploy"}
                 <time dateTime={run.createdAt}>
                   {new Date(run.createdAt).toLocaleString("pt-BR", {
                     dateStyle: "short",
@@ -287,10 +295,10 @@ export function RunBody({
           </p>
           {run.operation === "DESTROY" ? (
             <p>
-              O site ficará indisponível. A confirmação autoriza remover
-              permanentemente os recursos e as versões dos arquivos enumeradas
-              nos logs deste plano. O bucket privado de estado e a conexão AWS
-              serão preservados.
+              A confirmação autoriza remover permanentemente os recursos
+              listados no plano. Serviços que dependem deles podem ficar
+              indisponíveis. Se o plano inclui um inventário de arquivos,
+              confira nos logs as versões que serão removidas.
             </p>
           ) : null}
           {destructive ? (

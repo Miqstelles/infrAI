@@ -114,6 +114,32 @@ export type UnpricedPlan = z.infer<typeof unpricedPlanSchema>;
 // Reuse the approved proposal contracts; application architecture lives in ArchitectureIR.
 export type InfrastructurePlan = Plan | UnpricedPlan;
 export const proposalSchema = z.union([planSchema, unpricedPlanSchema]);
+
+const MAX_QUESTION_LENGTH = 500;
+
+function trimQuestionLine(line: string): string {
+  return line.trim().replace(/^(?:[-*]|\d+[.)])\s*/, "");
+}
+
+export function firstQuestion(text: string): string | undefined {
+  return text
+    .split(/(?<=[.!?])\s+|\n/)
+    .map(trimQuestionLine)
+    .find((line) => line.endsWith("?") && /\p{L}/u.test(line));
+}
+
+function normalizeQuestion(text: string): string {
+  if (text.indexOf("?") === text.length - 1) return text;
+  const question = firstQuestion(text.replace(/\?{2,}(?=\s|$)/g, "?"));
+  if (question) return question;
+  const line = text
+    .split("\n")
+    .map(trimQuestionLine)
+    .find((value) => /\p{L}/u.test(value))!;
+  const prompt = line.replace(/[.!]+$/, "").trimEnd();
+  return prompt.length < MAX_QUESTION_LENGTH ? `${prompt}?` : prompt;
+}
+
 export const toolSchemas = {
   consultar_projeto: z.strictObject({}),
   buscar_codigo: z.strictObject({
@@ -130,13 +156,12 @@ export const toolSchemas = {
     question: z
       .string()
       .trim()
-      .min(10)
-      .max(500)
-      .refine(
-        (value) =>
-          value.endsWith("?") && (value.match(/\?/g)?.length ?? 0) === 1,
-        "Faça somente uma pergunta objetiva por vez, terminada por interrogação.",
-      ),
+      .min(1)
+      .max(MAX_QUESTION_LENGTH)
+      .refine((value) => /\p{L}/u.test(value), {
+        params: { rule: "invalid_format" },
+      })
+      .transform(normalizeQuestion),
     summary: z.string().trim().max(3000).default(""),
   }),
   buscar_catalogo: z.strictObject({

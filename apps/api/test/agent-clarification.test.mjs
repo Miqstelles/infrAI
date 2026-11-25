@@ -105,6 +105,72 @@ test("should end a turn after one question without proposing resources", async (
   );
 });
 
+for (const malformed of [
+  "Quantas pessoas usarão a aplicação ao mesmo tempo",
+  "Quantas pessoas usarão a aplicação ao mesmo tempo??",
+  "Quantas pessoas usarão a aplicação ao mesmo tempo? Você já possui um domínio?",
+  "Quantas pessoas usarão a aplicação ao mesmo tempo? Responda com uma estimativa.",
+])
+  test(`should recover a clarification at the first call from ${malformed}`, async (t) => {
+    // Arrange
+    const { target, provider } = fixture(t, [
+      response([
+        call("perguntar_ao_usuario", { ...question, question: malformed }),
+      ]),
+    ]);
+
+    // Act
+    const result = await run(target, true);
+
+    // Assert
+    assert.equal(result.stopReason, "final_answer");
+    assert.equal(result.answer, question.question);
+    assert.equal(result.draft, undefined);
+    assert.deepEqual(result.calls[0].result, question);
+    assert.equal(provider.complete.mock.callCount(), 1);
+  });
+
+test("should recover an explicit question in prose after invalid clarification arguments", async (t) => {
+  // Arrange
+  const { target } = fixture(t, [
+    response([call("perguntar_ao_usuario", { question: null })]),
+    response(undefined, question.question),
+  ]);
+
+  // Act
+  const result = await run(target, true);
+
+  // Assert
+  assert.equal(result.stopReason, "final_answer");
+  assert.equal(result.answer, question.question);
+  assert.equal(result.draft, undefined);
+  assert.equal(result.calls[0].result.issues[0].field, "question");
+  assert.deepEqual(result.calls[1].result, {
+    question: question.question,
+    summary: "",
+  });
+});
+
+test("should identify an unrecoverable clarification without claiming a proposal was rejected", async (t) => {
+  // Arrange
+  const { target } = fixture(t, [
+    response([call("perguntar_ao_usuario", { question: "---" })]),
+    response(undefined, "Preciso de mais informações."),
+  ]);
+
+  // Act
+  const result = await run(target, true);
+
+  // Assert
+  assert.equal(result.stopReason, "TOOL_INPUT_INVALID");
+  assert.equal(
+    result.answer,
+    "Não consegui preparar a próxima pergunta. Conte mais sobre o que a infraestrutura precisa atender para continuarmos.",
+  );
+  assert.equal(result.draft, undefined);
+  assert.equal(result.calls.length, 1);
+});
+
 for (const reverse of [false, true])
   test(`should discard a proposal batched with a pending question (${reverse ? "question last" : "question first"})`, async (t) => {
     // Arrange
@@ -174,6 +240,26 @@ test("should withdraw a draft when the final answer still asks an unanswered que
   assert.equal(result.draft, undefined);
   assert.equal(result.answer, "Você já possui um domínio?");
   assert.equal(result.calls.at(-1).name, "perguntar_ao_usuario");
+});
+
+test("should keep the draft when the final answer includes a link with a query string", async (t) => {
+  // Arrange
+  const answer =
+    "Revise a proposta. A documentação está em https://example.com/docs?service=ec2.";
+  const { target } = fixture(t, [
+    response([call("propor_arquitetura_sem_custo", plan)]),
+    response(undefined, answer),
+  ]);
+
+  // Act
+  const result = await run(target, true);
+
+  // Assert
+  assert.equal(result.stopReason, "final_answer");
+  assert.equal(result.answer, answer);
+  assert.deepEqual(result.draft.plan.resources, [
+    { ...plan.resources[0], dependsOn: [] },
+  ]);
 });
 
 test("should show only the first question when the model replies with a list", async (t) => {

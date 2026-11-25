@@ -13,6 +13,7 @@ import {
   ArrowLeft,
   Check,
   ExternalLink,
+  FileCode2,
   RefreshCw,
   Rocket,
   Settings,
@@ -68,6 +69,7 @@ function Deployments({ projectId }: { projectId: string }) {
   );
   const [reconnect, setReconnect] = useState<AwsConnection | null>(null);
   const [state, setState] = useState<DeploymentState | null>(null);
+  const [workflow, setWorkflow] = useState<"infrastructure" | "site">();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -222,19 +224,32 @@ function Deployments({ projectId }: { projectId: string }) {
         ].includes(v.name),
     ) ?? [];
   const latest = environment?.runs[0];
+  const showingSite =
+    (workflow ?? (latest?.siteUrl ? "site" : "infrastructure")) === "site";
+  function deploymentVariables() {
+    const values = JSON.parse(variables) as Record<string, unknown>;
+    if (!values || typeof values !== "object" || Array.isArray(values))
+      throw new Error("Informe as variáveis do Terraform em um objeto JSON.");
+    for (const variable of requiredVariables) {
+      const value = inputValues[variable.name];
+      if (value === undefined || value === "") continue;
+      values[variable.name] =
+        variable.type === "string" ? value : JSON.parse(value);
+    }
+    return values;
+  }
+  function selectEnvironment(id: string) {
+    setSelected(id);
+    setInputValues({});
+    setVariables("{}");
+  }
   async function deploy() {
     await act(async () => {
-      const values = JSON.parse(variables) as Record<string, unknown>;
-      for (const variable of requiredVariables) {
-        const value = inputValues[variable.name];
-        if (value === undefined || value === "") continue;
-        values[variable.name] =
-          variable.type === "string" ? value : JSON.parse(value);
-      }
       const result = await deploymentMutation<{
         id: string;
         environmentId: string;
       }>(projectId, "/deploy", {
+        kind: showingSite ? "site" : "infrastructure",
         ...(environment ? { environmentId: environment.id } : {}),
         ...(connection ? { connectionId: connection.id } : {}),
         ...(selectedArtifact
@@ -243,8 +258,8 @@ function Deployments({ projectId }: { projectId: string }) {
               sourceKind: selectedArtifact.sourceKind,
             }
           : {}),
-        variables: values,
-        ...(buildChanged
+        variables: deploymentVariables(),
+        ...(showingSite && buildChanged
           ? {
               site: {
                 rootDirectory,
@@ -258,7 +273,7 @@ function Deployments({ projectId }: { projectId: string }) {
             }
           : {}),
       });
-      setSelected(result.environmentId);
+      selectEnvironment(result.environmentId);
     });
   }
   async function plan(operation: "DEPLOY" | "DESTROY") {
@@ -268,7 +283,7 @@ function Deployments({ projectId }: { projectId: string }) {
         (candidate) => candidate.id === artifact,
       );
       const inputs: unknown =
-        operation === "DEPLOY" ? JSON.parse(variables) : {};
+        operation === "DEPLOY" ? deploymentVariables() : {};
       await deploymentMutation(
         projectId,
         `/environments/${environment.id}/plan`,
@@ -314,11 +329,11 @@ function Deployments({ projectId }: { projectId: string }) {
           pending.status === "PLANNING"
             ? pending.operation === "DESTROY"
               ? "Planejando a remoção"
-              : "Preparando a publicação"
+              : "Preparando o deploy"
             : pending.status === "APPLYING"
               ? pending.operation === "DESTROY"
-                ? "Removendo o site"
-                : "Publicando na AWS"
+                ? "Removendo os recursos"
+                : "Aplicando na AWS"
               : pending.status === "AWAITING_APPROVAL"
                 ? "Aguardando sua revisão"
                 : deploymentStatus(pending.status),
@@ -326,7 +341,7 @@ function Deployments({ projectId }: { projectId: string }) {
     : latest?.status === "FAILED"
       ? {
           tone: "error",
-          label: `${latest.operation === "DESTROY" ? "A remoção" : "A última publicação"} falhou · ${timeAgo(latest.createdAt)}`,
+          label: `${latest.operation === "DESTROY" ? "A remoção" : "O último deploy"} falhou · ${timeAgo(latest.createdAt)}`,
         }
       : siteUrl && lastSuccess
         ? {
@@ -334,8 +349,13 @@ function Deployments({ projectId }: { projectId: string }) {
             label: `No ar · publicado ${timeAgo(lastSuccess.createdAt)}`,
           }
         : lastSuccess?.operation === "DESTROY"
-          ? { tone: "idle", label: "Site removido" }
-          : { tone: "idle", label: "Ainda não publicado" };
+          ? { tone: "idle", label: "Recursos removidos" }
+          : lastSuccess
+            ? {
+                tone: "ok",
+                label: `Infraestrutura implantada · ${timeAgo(lastSuccess.createdAt)}`,
+              }
+            : { tone: "idle", label: "Nenhum deploy ainda" };
   const consoleConnection = (
     <ConsoleConnection
       key={consoleResume?.id ?? "console-new"}
@@ -377,8 +397,13 @@ function Deployments({ projectId }: { projectId: string }) {
         </Link>
         <div className={styles.heading}>
           <div>
-            <h1>{state?.project.name ?? "Publicar site"}</h1>
-            <p>Publicação na AWS com S3 e CloudFront</p>
+            <h1>{state?.project.name ?? "Deploys na AWS"}</h1>
+            <p>
+              Deploys na AWS ·{" "}
+              {showingSite
+                ? "site estático com S3 e CloudFront"
+                : "infraestrutura Terraform"}
+            </p>
           </div>
           <div className={styles.headingActions}>
             {accountLabel ? (
@@ -427,7 +452,7 @@ function Deployments({ projectId }: { projectId: string }) {
               para conectar contas e criar ambientes.
             </p>
           </section>
-        ) : state && !connections.length ? (
+        ) : state && selectedArtifact && !connections.length ? (
           <section className={styles.connectFirst} aria-label="Conectar AWS">
             {consoleConnection}
             {state.connections
@@ -483,19 +508,32 @@ function Deployments({ projectId }: { projectId: string }) {
                         <ExternalLink size={18} aria-hidden />
                       </a>
                     ) : pending ? (
-                      "Seu site está a caminho"
+                      "Deploy em andamento"
+                    ) : !selectedArtifact ? (
+                      "Preparar Terraform"
+                    ) : showingSite ? (
+                      "Publicar site estático"
                     ) : (
-                      "Coloque seu site no ar"
+                      "Implantar infraestrutura"
                     )}
                   </h2>
                 </div>
-                {!pending ? (
+                {!pending && !selectedArtifact ? (
+                  <Link
+                    className={`btn btn-primary ${styles.publishButton}`}
+                    href={{
+                      pathname: "/",
+                      query: { projeto: projectId, entrega: "terraform" },
+                    }}
+                  >
+                    <FileCode2 size={17} aria-hidden /> Gerar Terraform
+                  </Link>
+                ) : !pending ? (
                   <button
                     className={`btn btn-primary ${styles.publishButton}`}
                     disabled={
                       busy ||
                       !connection ||
-                      !artifact ||
                       (state.environments.length > 1 && !environment)
                     }
                     onClick={() => void deploy()}
@@ -503,15 +541,15 @@ function Deployments({ projectId }: { projectId: string }) {
                     <Rocket size={17} />{" "}
                     {busy
                       ? "Iniciando…"
-                      : siteUrl
-                        ? "Publicar atualização"
-                        : "Publicar site"}
+                      : lastSuccess?.operation === "DEPLOY"
+                        ? "Fazer novo deploy"
+                        : "Fazer deploy"}
                   </button>
                 ) : null}
               </div>
               {pending ? (
                 <div role="status" className={styles.progress}>
-                  <PublishSteps run={pending} />
+                  <PublishSteps run={pending} site={showingSite} />
                   <p className={styles.progressLog}>
                     {pending.logs.at(-1) ?? "Aguardando o executor."}
                     <Elapsed since={pending.createdAt} />
@@ -534,10 +572,10 @@ function Deployments({ projectId }: { projectId: string }) {
                           Ambiente
                           <select
                             value={selected}
-                            onChange={(e) => setSelected(e.target.value)}
+                            onChange={(e) => selectEnvironment(e.target.value)}
                           >
                             <option value="" disabled>
-                              Escolha onde publicar
+                              Escolha o ambiente
                             </option>
                             {state.environments.map((env) => (
                               <option key={env.id} value={env.id}>
@@ -553,9 +591,11 @@ function Deployments({ projectId }: { projectId: string }) {
                           Conta AWS
                           <select
                             value={selectedConnectionId}
-                            onChange={(e) =>
-                              setSelectedConnectionId(e.target.value)
-                            }
+                            onChange={(e) => {
+                              setSelectedConnectionId(e.target.value);
+                              setInputValues({});
+                              setVariables("{}");
+                            }}
                           >
                             <option value="" disabled>
                               Escolha a conta
@@ -579,7 +619,7 @@ function Deployments({ projectId }: { projectId: string }) {
                               environment?.hasResources
                                 ? "Manter o valor salvo"
                                 : variable.type === "string"
-                                  ? "Valor necessário para publicar"
+                                  ? "Valor obrigatório"
                                   : `Valor ${variable.type} em JSON`
                             }
                             onChange={(event) =>
@@ -609,11 +649,13 @@ function Deployments({ projectId }: { projectId: string }) {
                     </p>
                   ) : null}
                   <p className={styles.footnote}>
-                    {!artifact
-                      ? "Gere e valide o pacote S3 e CloudFront no projeto para publicar."
-                      : buildChanged
-                        ? "Esta publicação usará o build personalizado das configurações. Há cobrança AWS por uso."
-                        : "Compilamos o frontend no CodeBuild e publicamos na conta acima. Há cobrança AWS por uso."}
+                    {!selectedArtifact
+                      ? "Gere e valide o Terraform do projeto para liberar o deploy."
+                      : !connection
+                        ? state.environments.length > 1 && !environment
+                          ? "Escolha o ambiente para continuar."
+                          : "Conecte uma conta AWS para habilitar o deploy."
+                        : `Ao fazer deploy, você autoriza a criação ou atualização de recursos ${showingSite ? "e o build no CodeBuild " : ""}na conta acima${showingSite && buildChanged ? ", com o build personalizado das configurações" : ""}. A AWS cobra pelo uso. Exclusões e substituições exigem revisão.`}
                   </p>
                 </>
               )}
@@ -624,7 +666,7 @@ function Deployments({ projectId }: { projectId: string }) {
                 aria-labelledby="history"
               >
                 <h2 id="history">
-                  Publicações
+                  Execuções
                   {state.environments.length > 1 ? (
                     <span> · {environment.name}</span>
                   ) : null}
@@ -683,7 +725,9 @@ function Deployments({ projectId }: { projectId: string }) {
             onTemplate={(c) => void act(() => downloadTemplate(c.id))}
             onManualConnect={(event) => void connect(event)}
             selected={selected}
-            onSelect={setSelected}
+            onSelect={selectEnvironment}
+            workflow={showingSite ? "site" : "infrastructure"}
+            onWorkflowChange={setWorkflow}
             onCreateEnvironment={(event) => void createEnvironment(event)}
             artifact={artifact}
             onArtifactChange={setArtifact}

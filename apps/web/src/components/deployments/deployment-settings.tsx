@@ -44,6 +44,8 @@ export function DeploymentSettings({
   onManualConnect,
   selected,
   onSelect,
+  workflow,
+  onWorkflowChange,
   onCreateEnvironment,
   artifact,
   onArtifactChange,
@@ -71,6 +73,8 @@ export function DeploymentSettings({
   onManualConnect: (event: FormEvent<HTMLFormElement>) => void;
   selected: string;
   onSelect: (id: string) => void;
+  workflow: "infrastructure" | "site";
+  onWorkflowChange: (next: "infrastructure" | "site") => void;
   onCreateEnvironment: (event: FormEvent<HTMLFormElement>) => void;
   artifact: string;
   onArtifactChange: (id: string) => void;
@@ -103,7 +107,7 @@ export function DeploymentSettings({
     >
       <div className={styles.sheetContent}>
         <header className={styles.sheetHeader}>
-          <h2 id="settings-title">Configurações da publicação</h2>
+          <h2 id="settings-title">Configurações do deploy</h2>
           <button
             type="button"
             className="icon-btn icon-btn-sm icon-btn-ghost"
@@ -116,43 +120,69 @@ export function DeploymentSettings({
         {alerts}
 
         <section id="settings-build" className={styles.sheetSection}>
-          <h3>Build</h3>
-          <p className={styles.help}>
-            Na primeira publicação, detectamos a configuração. Nas próximas,
-            reutilizamos a do ambiente. Preencha só o que quiser substituir.
-          </p>
-          <div className={styles.form}>
-            <label>
-              Pasta do frontend
-              <input
-                value={build.rootDirectory}
-                onChange={(e) =>
-                  onBuildChange({ rootDirectory: e.target.value })
-                }
-                placeholder=". ou apps/web"
-              />
-            </label>
-            <label>
-              Pasta de saída
-              <input
-                value={build.outputDirectory}
-                onChange={(e) =>
-                  onBuildChange({ outputDirectory: e.target.value })
-                }
-                placeholder="Detectar automaticamente"
-              />
-            </label>
-            <label className={styles.wide}>
-              Comando de build
-              <input
-                value={build.buildCommand}
-                onChange={(e) =>
-                  onBuildChange({ buildCommand: e.target.value })
-                }
-                placeholder="Detectar automaticamente"
-              />
-            </label>
+          <h3>Tipo de deploy</h3>
+          <div className={styles.tabs} role="group" aria-label="Tipo de deploy">
+            <button
+              type="button"
+              aria-pressed={workflow === "infrastructure"}
+              onClick={() => onWorkflowChange("infrastructure")}
+            >
+              Infraestrutura
+            </button>
+            <button
+              type="button"
+              aria-pressed={workflow === "site"}
+              onClick={() => onWorkflowChange("site")}
+            >
+              Site estático
+            </button>
           </div>
+          {workflow === "site" ? (
+            <>
+              <h3>Build do site</h3>
+              <p className={styles.help}>
+                Na primeira publicação, detectamos a configuração. Nas próximas,
+                reutilizamos a do ambiente. Preencha só o que quiser substituir.
+              </p>
+              <div className={styles.form}>
+                <label>
+                  Pasta do frontend
+                  <input
+                    value={build.rootDirectory}
+                    onChange={(e) =>
+                      onBuildChange({ rootDirectory: e.target.value })
+                    }
+                    placeholder=". ou apps/web"
+                  />
+                </label>
+                <label>
+                  Pasta de saída
+                  <input
+                    value={build.outputDirectory}
+                    onChange={(e) =>
+                      onBuildChange({ outputDirectory: e.target.value })
+                    }
+                    placeholder="Detectar automaticamente"
+                  />
+                </label>
+                <label className={styles.wide}>
+                  Comando de build
+                  <input
+                    value={build.buildCommand}
+                    onChange={(e) =>
+                      onBuildChange({ buildCommand: e.target.value })
+                    }
+                    placeholder="Detectar automaticamente"
+                  />
+                </label>
+              </div>
+            </>
+          ) : (
+            <p className={styles.help}>
+              Aplica o Terraform validado do projeto. Para compilar e publicar
+              um frontend com S3 e CloudFront, escolha Site estático.
+            </p>
+          )}
         </section>
 
         <section id="settings-connections" className={styles.sheetSection}>
@@ -378,7 +408,7 @@ export function DeploymentSettings({
                 disabled={busy || !artifact}
                 onClick={() => onPlan("DEPLOY")}
               >
-                Planejar implantação
+                Gerar plano para revisão manual
               </button>
             </div>
             {environment.hasResources || environment.needsReview ? (

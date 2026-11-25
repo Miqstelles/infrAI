@@ -4,6 +4,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { createMaintenanceContext } from "../dist/database/maintenance-context.js";
+import {
+  sealSnapshot,
+  snapshotHash,
+} from "../dist/deployments/deployment.contracts.js";
 
 const url = process.env.AGENT_TEST_DATABASE_URL;
 assert.equal(
@@ -127,6 +131,116 @@ test("should pause an automatic deployment when its saved plan contains a replac
   assert.equal(saved.phase, "plan");
   assert.equal(saved.approvedBy, null);
   assert.equal(saved.queueJobId, run.queueJobId);
+});
+
+for (const [actions, status, applyJobs] of [
+  [["update"], "APPLYING", 1],
+  [["delete", "create"], "AWAITING_APPROVAL", 0],
+  [["forget"], "AWAITING_APPROVAL", 0],
+]) {
+  test(`should transition a one-click infrastructure plan with ${actions.join(" + ")} to ${status}`, async () => {
+    // Given a pinned Terraform package and the owner's authorization.
+    const f = await fixture();
+    const key = Buffer.alloc(32, 9);
+    const snapshot = {
+      files: [
+        { path: "infra/terraform/main.tf", content: "terraform {}" },
+        { path: "infra/terraform/.terraform.lock.hcl", content: "# fixture" },
+      ],
+      variables: {},
+      artifactId: randomUUID(),
+      sourceKind: "terraform",
+    };
+    const run = await f.createRun({
+      autoDeployBy: f.ownerId,
+      snapshot: sealSnapshot(snapshot, key, f.env.id),
+      contentHash: snapshotHash(snapshot),
+    });
+    const report = {
+      runId: run.id,
+      phase: "plan",
+      contentHash: run.contentHash,
+      success: true,
+      planHash: "b".repeat(64),
+      changes: [{ address: "aws_ecs_service.api", actions }],
+      logs: ["Plan saved"],
+    };
+
+    // When the worker and reconciler try to register the same plan.
+    const results = await Promise.all([
+      r.deployments.finish(run.id, "plan", report, key),
+      r.deployments.finish(run.id, "plan", report, key),
+    ]);
+
+    // Then only a plan with no deletions or state removals can enqueue apply.
+    const saved = await r.deployments.run(f.ownerId, f.project.id, run.id);
+    assert.equal(saved.status, status);
+    assert.equal(saved.planHash, report.planHash);
+    assert.equal(saved.siteBuildHash, null);
+    assert.equal(saved.approvedBy, applyJobs ? f.ownerId : null);
+    assert.equal(results.filter(Boolean).length, applyJobs);
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT count(*)::int AS count FROM public.queue_outbox WHERE entity_id=$1 AND id<>$2",
+          [run.id, run.queueJobId],
+        )
+      ).rows[0].count,
+      applyJobs,
+    );
+  });
+}
+
+test("should reject a site plan that has no build hash even with valid infrastructure changes", async () => {
+  // Given a site publication whose source is pinned in the encrypted snapshot.
+  const f = await fixture();
+  const key = Buffer.alloc(32, 9);
+  const snapshot = {
+    files: [
+      { path: "infra/terraform/main.tf", content: "terraform {}" },
+      { path: "infra/terraform/.terraform.lock.hcl", content: "# fixture" },
+    ],
+    variables: {},
+    artifactId: randomUUID(),
+    sourceKind: "terraform",
+    site: {
+      kind: "github",
+      connectionId: randomUUID(),
+      repositoryId: "1",
+      commitSha: "a".repeat(40),
+      settings: { rootDirectory: "." },
+    },
+  };
+  const run = await f.createRun({
+    autoDeployBy: f.ownerId,
+    snapshot: sealSnapshot(snapshot, key, f.env.id),
+    contentHash: snapshotHash(snapshot),
+  });
+
+  // When the executor reports a successful plan without recording the build.
+  await assert.rejects(
+    r.deployments.finish(
+      run.id,
+      "plan",
+      {
+        runId: run.id,
+        phase: "plan",
+        contentHash: run.contentHash,
+        success: true,
+        planHash: "b".repeat(64),
+        changes: [{ address: "aws_s3_bucket.app", actions: ["create"] }],
+        logs: ["Plan saved"],
+      },
+      key,
+    ),
+    /INVALID_SITE_BUILD_REPORT/,
+  );
+
+  // Then no plan was approved or queued to apply.
+  const saved = await r.deployments.run(f.ownerId, f.project.id, run.id);
+  assert.equal(saved.status, "PLANNING");
+  assert.equal(saved.queueJobId, run.queueJobId);
+  assert.equal(saved.approvedBy, null);
 });
 
 test("should serialize concurrent plans for the same environment", async () => {

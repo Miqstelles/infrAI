@@ -7,8 +7,10 @@ import { PrismaService } from "../database/prisma.service.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import {
   ACTIVE_RUNS,
+  openSnapshot,
   resultSchema,
   requiresDataLossApproval,
+  snapshotHash,
 } from "./deployment.contracts.js";
 import type { z } from "zod";
 import { randomUUID } from "node:crypto";
@@ -152,7 +154,7 @@ export class DeploymentsRepository {
       });
       if (!connection)
         throw new ConflictException(
-          "Conecte e autorize a conta AWS antes de publicar.",
+          "Conecte e autorize a conta AWS antes do deploy.",
         );
       const existing = await tx.deploymentEnvironment.findMany({
         where: { projectId, connectionId },
@@ -420,6 +422,7 @@ export class DeploymentsRepository {
     id: string,
     phase: string,
     report: z.infer<typeof resultSchema> | null,
+    snapshotKey?: Buffer,
   ) {
     return this.db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM public.deployment_runs WHERE id = ${id}::uuid FOR UPDATE`;
@@ -439,8 +442,20 @@ export class DeploymentsRepository {
         throw new Error("INVALID_RUN_REPORT");
       const success = report?.success === true;
       const awaiting = phase === "plan" && success && !!report?.planHash;
-      if (awaiting && run.autoDeployBy && !report?.siteBuildHash)
-        throw new Error("INVALID_SITE_BUILD_REPORT");
+      if (phase === "plan" && success && !awaiting)
+        throw new Error("INVALID_RUN_REPORT");
+      if (awaiting && run.autoDeployBy && !report?.siteBuildHash) {
+        // Only the pinned infrastructure snapshot can authorize apply without a build.
+        if (!snapshotKey) throw new Error("INVALID_SITE_BUILD_REPORT");
+        const snapshot = openSnapshot(
+          run.snapshot,
+          snapshotKey,
+          run.environmentId,
+        );
+        if (snapshotHash(snapshot) !== run.contentHash)
+          throw new Error("INVALID_RUN_REPORT");
+        if (snapshot.site) throw new Error("INVALID_SITE_BUILD_REPORT");
+      }
       const automatic =
         awaiting &&
         !!run.autoDeployBy &&
@@ -490,7 +505,7 @@ export class DeploymentsRepository {
                 approvedBy: run.autoDeployBy,
                 logs: [
                   ...report!.logs,
-                  "Deploy autorizado pelo botão Publicar site. Aguardando a aplicação do plano salvo.",
+                  "Deploy autorizado pelo usuário. Aguardando a aplicação do plano salvo.",
                 ],
               }
             : {}),

@@ -85,7 +85,7 @@ type ApprovalScreenProps = {
   projectId: string;
   correctionCode?: string | undefined;
   embedded?: boolean | undefined;
-  initialDelivery?: boolean | undefined;
+  initialDelivery?: "codebase" | "terraform" | undefined;
   onNew?: (() => void) | undefined;
   preface?: Array<{ role: "user" | "assistant"; text: string }> | undefined;
 };
@@ -220,6 +220,7 @@ function Approval({
   const endRef = useRef<HTMLDivElement>(null);
   const reviewRef = useRef<HTMLDivElement>(null);
   const deliveryRef = useRef<HTMLDivElement>(null);
+  const codebaseRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setShowCodebase(!!initialDelivery);
   }, [initialDelivery]);
@@ -344,6 +345,22 @@ function Approval({
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [turns.length, pending]);
+
+  const generationEntry = initialDelivery === "terraform";
+  const deliveryReady = !!project && !!proposal && session !== undefined;
+  useEffect(() => {
+    if (!embedded || !generationEntry || !deliveryReady) return;
+    const target = !approved ? reviewRef : isCode ? deliveryRef : codebaseRef;
+    target.current?.scrollIntoView({ block: approved ? "start" : "end" });
+    target.current?.focus({ preventScroll: true });
+  }, [
+    approved,
+    deliveryReady,
+    embedded,
+    generationEntry,
+    isCode,
+    showCodebase,
+  ]);
 
   async function send(raw: string, kickoff = false) {
     const message = raw.trim();
@@ -953,18 +970,27 @@ function Approval({
             <div
               ref={reviewRef}
               className={styles.artifact}
+              tabIndex={generationEntry ? -1 : undefined}
               style={expanded ? { minHeight: panelHeight } : undefined}
             >
               {review}
             </div>
           ) : null}
           {embedded && approved ? (
-            <div ref={deliveryRef} className={styles.artifact}>
+            <div
+              ref={deliveryRef}
+              className={styles.artifact}
+              tabIndex={generationEntry ? -1 : undefined}
+            >
               {deliveryView}
             </div>
           ) : null}
           {embedded && showCodebase && approved && !isCode ? (
-            <div className={styles.artifact}>
+            <div
+              ref={codebaseRef}
+              className={styles.artifact}
+              tabIndex={generationEntry ? -1 : undefined}
+            >
               <CodebaseScreen
                 key={confirmedId ?? projectId}
                 projectId={projectId}
