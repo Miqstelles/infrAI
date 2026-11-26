@@ -380,6 +380,13 @@ function Deployments({ projectId }: { projectId: string }) {
       ) : null}
     </>
   );
+  // Full-page onboarding only before any environment exists: once there are
+  // runs, losing the connection must not hide their approve/cancel controls.
+  const connectFirst =
+    !!state &&
+    !!selectedArtifact &&
+    !connections.length &&
+    !state.environments.length;
   const accountLabel = connection
     ? `AWS ${connection.accountId} · ${connection.region}`
     : connections.length
@@ -413,6 +420,15 @@ function Deployments({ projectId }: { projectId: string }) {
                 onClick={() => openSettings("connections")}
               >
                 <Check size={14} aria-hidden /> {accountLabel}
+              </button>
+            ) : state?.enabled && !connectFirst ? (
+              <button
+                type="button"
+                className={styles.accountChip}
+                data-tone="warn"
+                onClick={() => openSettings("connections")}
+              >
+                Conectar conta AWS
               </button>
             ) : null}
             <button
@@ -452,7 +468,7 @@ function Deployments({ projectId }: { projectId: string }) {
               para conectar contas e criar ambientes.
             </p>
           </section>
-        ) : state && selectedArtifact && !connections.length ? (
+        ) : state && connectFirst ? (
           <section className={styles.connectFirst} aria-label="Conectar AWS">
             {consoleConnection}
             {state.connections
@@ -554,6 +570,13 @@ function Deployments({ projectId }: { projectId: string }) {
                     {pending.logs.at(-1) ?? "Aguardando o executor."}
                     <Elapsed since={pending.createdAt} />
                   </p>
+                  {pending.status === "RECOVERY_REQUIRED" ? (
+                    <p className={styles.heroError}>
+                      O resultado da execução ainda não foi confirmado. O
+                      ambiente permanece bloqueado para evitar execução
+                      duplicada.
+                    </p>
+                  ) : null}
                   <RunBody
                     key={pending.id}
                     run={pending}
@@ -649,13 +672,26 @@ function Deployments({ projectId }: { projectId: string }) {
                     </p>
                   ) : null}
                   <p className={styles.footnote}>
-                    {!selectedArtifact
-                      ? "Gere e valide o Terraform do projeto para liberar o deploy."
-                      : !connection
-                        ? state.environments.length > 1 && !environment
-                          ? "Escolha o ambiente para continuar."
-                          : "Conecte uma conta AWS para habilitar o deploy."
-                        : `Ao fazer deploy, você autoriza a criação ou atualização de recursos ${showingSite ? "e o build no CodeBuild " : ""}na conta acima${showingSite && buildChanged ? ", com o build personalizado das configurações" : ""}. A AWS cobra pelo uso. Exclusões e substituições exigem revisão.`}
+                    {!selectedArtifact ? (
+                      "Gere e valide o Terraform do projeto para liberar o deploy."
+                    ) : !connection ? (
+                      state.environments.length > 1 && !environment ? (
+                        "Escolha o ambiente para continuar."
+                      ) : (
+                        <>
+                          Conecte uma conta AWS para habilitar o deploy.{" "}
+                          <button
+                            type="button"
+                            className={styles.linkButton}
+                            onClick={() => openSettings("connections")}
+                          >
+                            Conectar conta
+                          </button>
+                        </>
+                      )
+                    ) : (
+                      `Ao fazer deploy, você autoriza a criação ou atualização de recursos ${showingSite ? "e o build no CodeBuild " : ""}na conta acima${showingSite && buildChanged ? ", com o build personalizado das configurações" : ""}. A AWS cobra pelo uso. Exclusões e substituições exigem revisão.`
+                    )}
                   </p>
                 </>
               )}
@@ -689,6 +725,7 @@ function Deployments({ projectId }: { projectId: string }) {
             state={state}
             environment={environment}
             busy={busy}
+            pending={!!pending}
             build={{ rootDirectory, buildCommand, outputDirectory }}
             onBuildChange={(next) => {
               if (next.rootDirectory !== undefined)
@@ -699,7 +736,7 @@ function Deployments({ projectId }: { projectId: string }) {
                 setOutputDirectory(next.outputDirectory);
               setBuildChanged(true);
             }}
-            consoleConnection={connections.length ? consoleConnection : null}
+            consoleConnection={connectFirst ? null : consoleConnection}
             ssoConnection={
               <SsoConnection
                 key={reconnect?.id ?? "new"}

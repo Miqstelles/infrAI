@@ -31,6 +31,7 @@ export function DeploymentSettings({
   state,
   environment,
   busy,
+  pending,
   build,
   onBuildChange,
   consoleConnection,
@@ -60,6 +61,8 @@ export function DeploymentSettings({
   state: DeploymentState;
   environment: DeploymentEnvironment | undefined;
   busy: boolean;
+  /** An operation is in flight; the API rejects new plans until it ends. */
+  pending: boolean;
   build: BuildSettings;
   onBuildChange: (next: Partial<BuildSettings>) => void;
   consoleConnection: ReactNode;
@@ -245,7 +248,11 @@ export function DeploymentSettings({
           ))}
           {consoleConnection ? (
             <details open={resuming ? true : undefined}>
-              <summary>Conectar outra conta pelo login da AWS</summary>
+              <summary>
+                {usable.length
+                  ? "Conectar outra conta pelo login da AWS"
+                  : "Conectar pelo login da AWS"}
+              </summary>
               {consoleConnection}
             </details>
           ) : null}
@@ -403,9 +410,15 @@ export function DeploymentSettings({
                 conexão. Os valores são criptografados e não aparecem no
                 histórico.
               </p>
+              {pending ? (
+                <p className={styles.help}>
+                  Há uma execução em andamento neste ambiente. Conclua ou
+                  cancele antes de gerar outro plano.
+                </p>
+              ) : null}
               <button
                 className="btn btn-secondary"
-                disabled={busy || !artifact}
+                disabled={busy || pending || !artifact}
                 onClick={() => onPlan("DEPLOY")}
               >
                 Gerar plano para revisão manual
@@ -422,7 +435,7 @@ export function DeploymentSettings({
                 </div>
                 <button
                   className={`btn btn-secondary ${styles.danger}`}
-                  disabled={busy}
+                  disabled={busy || pending}
                   onClick={() => onPlan("DESTROY")}
                 >
                   Planejar remoção
