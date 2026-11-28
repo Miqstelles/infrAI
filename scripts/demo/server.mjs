@@ -780,6 +780,7 @@ function generationView(generation) {
   ];
   const base = {
     id: generation.id,
+    recommendationId: generation.recommendationId,
     baseCommitSha: "a1b2c3d4e5f60718",
     baseBranch: "main",
     headBranch: `infrai/terraform-${generation.id.slice(0, 8)}`,
@@ -925,12 +926,31 @@ async function handleApi(req, res, url, origin) {
     const project = projects.get(match[1]);
     if (!project)
       return send(res, 404, { message: "Projeto não encontrado." }, origin);
+    const generation = generations.get(project.id);
+    const codebase = codebases.get(project.id);
+    const artifacts = [];
+    if (generation && generationView(generation).valid)
+      artifacts.push({
+        id: generation.id,
+        sourceKind: "terraform",
+        createdAt: new Date(generation.startedAt).toISOString(),
+      });
+    if (
+      codebase?.terraformIncluded &&
+      ["READY", "PUBLISHED"].includes(codebase.status)
+    )
+      artifacts.push({
+        id: codebase.id,
+        sourceKind: "codebase",
+        createdAt: new Date(codebase.startedAt).toISOString(),
+      });
     if (
       await handleDemoDeployments({
         req,
         res,
         path,
         project,
+        artifacts,
         origin,
         send,
         readBody,
@@ -1429,9 +1449,11 @@ async function handleApi(req, res, url, origin) {
       );
     if (rest === "prepare") {
       const project = projects.get(projectId);
+      const { recommendationId } = await readBody(req);
       const files = terraformFiles(project);
       const generation = {
         id: randomUUID(),
+        recommendationId,
         startedAt: Date.now(),
         files,
         contentHash: randomUUID()

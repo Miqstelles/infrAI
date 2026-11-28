@@ -155,9 +155,11 @@ test("should bind explicit error acceptance to the reviewed bytes and authentica
 });
 
 function terraformFixture(t) {
+  const recommendationId = randomUUID();
   const state = {
     id,
     status: "PROCESSANDO",
+    infrastructurePlan: { alternative: { recommendationId } },
     leaseId: "worker-lease",
     sourceSnapshotId: "snapshot",
     validationReport: { repairDraft: draft() },
@@ -231,6 +233,7 @@ function terraformFixture(t) {
   return {
     target,
     state,
+    recommendationId,
     mockRepository,
     mockSources,
     mockGithub,
@@ -240,7 +243,8 @@ function terraformFixture(t) {
 
 test("should finalize a reviewed draft without claiming validation succeeded and publish its exact bytes", async (t) => {
   // Arrange
-  const { target, mockRepository, mockPublisher } = terraformFixture(t);
+  const { target, mockRepository, mockPublisher, recommendationId } =
+    terraformFixture(t);
   // Act
   const artifact = await target.continueWithErrors(
     ownerId,
@@ -250,6 +254,7 @@ test("should finalize a reviewed draft without claiming validation succeeded and
   );
   await target.publish(ownerId, projectId, id, artifact.contentHash);
   // Assert
+  assert.equal(artifact.recommendationId, recommendationId);
   assert.equal(artifact.valid, false);
   assert.equal(artifact.acceptedWithErrors, true);
   assert.equal(artifact.stage, "COMPLETED_WITH_ERRORS");

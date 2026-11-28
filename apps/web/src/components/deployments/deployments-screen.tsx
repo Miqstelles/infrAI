@@ -53,16 +53,24 @@ import {
 } from "./deployment-settings";
 import styles from "./deployments.module.css";
 
-export function DeploymentsScreen({ projectId }: { projectId: string }) {
+type DeploymentsProps = {
+  projectId: string;
+  requestedArtifactId?: string | undefined;
+};
+
+export function DeploymentsScreen(props: DeploymentsProps) {
   const session = useRequiredSession();
   return session ? (
-    <Deployments key={projectId} projectId={projectId} />
+    <Deployments
+      key={`${props.projectId}:${props.requestedArtifactId ?? ""}`}
+      {...props}
+    />
   ) : (
     <FullScreenStatus />
   );
 }
 
-function Deployments({ projectId }: { projectId: string }) {
+function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
   const router = useRouter();
   const [consoleResume, setConsoleResume] = useState<AwsConnection | null>(
     null,
@@ -105,13 +113,17 @@ function Deployments({ projectId }: { projectId: string }) {
             ? next.environments[0]!.id
             : "",
       );
-      setArtifact((current) =>
-        next.artifacts.some((item) => item.id === current)
-          ? current
-          : (next.artifacts[0]?.id ?? ""),
-      );
+      setArtifact((current) => {
+        if (next.artifacts.some((item) => item.id === current)) return current;
+        if (requestedArtifactId)
+          return (
+            next.artifacts.find((item) => item.id === requestedArtifactId)
+              ?.id ?? ""
+          );
+        return next.artifacts[0]?.id ?? "";
+      });
     },
-    [projectId],
+    [projectId, requestedArtifactId],
   );
   useEffect(() => {
     const controller = new AbortController();

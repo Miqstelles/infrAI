@@ -188,9 +188,12 @@ export class TerraformService {
   }
   async get(ownerId: string, projectId: string, id: string) {
     const generation = await this.repository.get(ownerId, projectId, id);
+    const recommendationId =
+      generation.infrastructurePlan.alternative.recommendationId;
     if (generation.status && generation.status !== "CONCLUIDA")
       return {
         id: generation.id,
+        recommendationId,
         valid: false,
         acceptedWithErrors: false,
         contentHash: "",
@@ -220,6 +223,7 @@ export class TerraformService {
       );
     return {
       id: generation.id,
+      recommendationId,
       generationStatus: "CONCLUIDA",
       stage: parsed.data.valid ? "COMPLETED" : "COMPLETED_WITH_ERRORS",
       ...parsed.data,

@@ -15,6 +15,7 @@ import type {
 
 export type TerraformArtifact = {
   id: string;
+  recommendationId: string;
   contentHash: string;
   files: Array<{ path: string; content: string }>;
   baseCommitSha: string;

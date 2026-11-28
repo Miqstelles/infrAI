@@ -461,6 +461,7 @@ test("should reject a different reviewed hash before any GitHub write", async (t
     {
       get: async () => ({
         id,
+        infrastructurePlan: { alternative: { recommendationId: "rec" } },
         validationReport: {
           valid: true,
           contentHash: digest(storedFiles),

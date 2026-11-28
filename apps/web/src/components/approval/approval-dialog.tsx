@@ -30,6 +30,7 @@ import styles from "./approval.module.css";
 import type { TerraformDelivery } from "./use-terraform-delivery";
 import { RepairChoice, ValidationIssues } from "./repair-choice";
 import { CostEstimatePanel } from "./cost-estimate-panel";
+import { DeployLink } from "../deployments/deploy-link";
 
 type CheckState = "done" | "running" | "pending" | "error" | "warn";
 
@@ -82,6 +83,7 @@ type ApprovalDialogProps = Readonly<{
   proposal: Proposal;
   repository: string | null;
   delivery: TerraformDelivery;
+  deployArtifactId?: string | undefined;
   hasExistingTerraform: boolean;
   canGenerate: boolean;
   onGenerate: () => void;
@@ -102,6 +104,7 @@ export function ApprovalDialog({
   proposal,
   repository,
   delivery,
+  deployArtifactId,
   hasExistingTerraform,
   canGenerate,
   onGenerate,
@@ -109,6 +112,8 @@ export function ApprovalDialog({
   onRequestCorrection,
 }: ApprovalDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const observedGeneration = useRef(false);
   const [consent, setConsent] = useState(false);
   const [doneMessage, setDoneMessage] = useState<ReactNode>(null);
 
@@ -139,6 +144,17 @@ export function ApprovalDialog({
     delivery.busy === "prepare" ||
     delivery.generating ||
     delivery.waitingPrevious;
+  useEffect(() => {
+    if (!inline || !open) {
+      observedGeneration.current = false;
+      return;
+    }
+    if (running) observedGeneration.current = true;
+    if (deployArtifactId && observedGeneration.current) {
+      observedGeneration.current = false;
+      actionsRef.current?.scrollIntoView({ block: "end" });
+    }
+  }, [deployArtifactId, inline, open, running]);
   const pullRequestUrl = artifact?.pullRequestUrl ?? null;
   const fileCount = artifact?.files.length ?? 0;
   const directory = commonDirectory(
@@ -355,11 +371,6 @@ export function ApprovalDialog({
               onEstimate={delivery.estimateCost}
             />
           ) : null}
-          {delivery.error && origin === "code" ? (
-            <p className="notice notice-error" role="alert">
-              {delivery.error}
-            </p>
-          ) : null}
           {doneMessage ? (
             <p
               className={`notice notice-success ${styles.doneMessage}`}
@@ -410,7 +421,7 @@ export function ApprovalDialog({
             </>
           ) : null}
 
-          <div className={modal.actions}>
+          <div ref={actionsRef} className={modal.actions}>
             {origin === "code" ? (
               <>
                 <button
@@ -461,6 +472,12 @@ export function ApprovalDialog({
                     Abrir pull request
                   </button>
                 )}
+                {deployArtifactId ? (
+                  <DeployLink
+                    projectId={projectId}
+                    artifactId={deployArtifactId}
+                  />
+                ) : null}
               </>
             ) : (
               <>
@@ -499,6 +516,11 @@ export function ApprovalDialog({
               </>
             )}
           </div>
+          {delivery.error && origin === "code" ? (
+            <p className="notice notice-error" role="alert">
+              {delivery.error}
+            </p>
+          ) : null}
           <button
             type="button"
             className={`text-link ${styles.homeLink}`}

@@ -9,6 +9,7 @@ export async function handleDemoDeployments({
   res,
   path,
   project,
+  artifacts,
   origin,
   send,
   readBody,
@@ -48,6 +49,7 @@ export async function handleDemoDeployments({
     });
   }
   const state = states.get(project.id);
+  if (artifacts.length) state.artifacts = artifacts;
   const action = path.slice(prefix.length);
   const body = req.method === "POST" ? await readBody(req) : {};
   const respond = (status, value) => {

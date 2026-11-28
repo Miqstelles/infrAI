@@ -405,6 +405,9 @@ export class TerraformRepository {
         repositoryDelivery: true,
         sourceSnapshot: true,
         artifact: true,
+        infrastructurePlan: {
+          select: { alternative: { select: { recommendationId: true } } },
+        },
       },
     });
     if (!generation) throw new NotFoundException("Artefato não encontrado.");

@@ -219,6 +219,7 @@ function Approval({
   const abort = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const reviewRef = useRef<HTMLDivElement>(null);
+  const shownProposalId = useRef<string | null>(null);
   const deliveryRef = useRef<HTMLDivElement>(null);
   const codebaseRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -273,7 +274,8 @@ function Approval({
     session?.confirmedRecommendationId ??
     (recommendation?.status === "CONCLUIDA" ? recommendation.id : null);
   const awaiting = !!session?.draft && !session.confirmedRecommendationId;
-  const approved = !!proposal && !awaiting && !!confirmedId;
+  const approved =
+    session !== undefined && !!proposal && !awaiting && !!confirmedId;
   const locked = !pending && sessionLocked;
   const inspectionReady =
     inspection.job?.status === "CONCLUIDA" && !!inspection.snapshot;
@@ -342,16 +344,32 @@ function Approval({
     setFocusCorrection(false);
   }, [focusCorrection, modalOpen, project]);
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
-  }, [turns.length, pending]);
-
   const generationEntry = initialDelivery === "terraform";
+  const proposalId =
+    proposal && session !== undefined
+      ? (session?.draftId ?? recommendation?.id ?? null)
+      : null;
+  useEffect(() => {
+    if (
+      embedded &&
+      proposalId &&
+      proposalId !== shownProposalId.current &&
+      reviewRef.current
+    ) {
+      shownProposalId.current = proposalId;
+      setTab("diagram");
+      if (!generationEntry)
+        reviewRef.current.scrollIntoView({ block: "start" });
+      return;
+    }
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [embedded, generationEntry, proposalId, turns.length, pending]);
+
   const deliveryReady = !!project && !!proposal && session !== undefined;
   useEffect(() => {
     if (!embedded || !generationEntry || !deliveryReady) return;
     const target = !approved ? reviewRef : isCode ? deliveryRef : codebaseRef;
-    target.current?.scrollIntoView({ block: approved ? "start" : "end" });
+    target.current?.scrollIntoView({ block: "start" });
     target.current?.focus({ preventScroll: true });
   }, [
     approved,
@@ -361,6 +379,10 @@ function Approval({
     isCode,
     showCodebase,
   ]);
+  useEffect(() => {
+    if (embedded && approved && modalOpen)
+      deliveryRef.current?.scrollIntoView({ block: "start" });
+  }, [embedded, approved, modalOpen]);
 
   async function send(raw: string, kickoff = false) {
     const message = raw.trim();
@@ -774,6 +796,14 @@ function Approval({
       proposal={proposal}
       repository={inspection.job?.repository ?? null}
       delivery={delivery}
+      deployArtifactId={
+        approved &&
+        delivery.artifact?.valid &&
+        delivery.artifact.recommendationId === confirmedId &&
+        !delivery.generating
+          ? delivery.artifact.id
+          : undefined
+      }
       hasExistingTerraform={hasExistingTerraform}
       canGenerate={!!confirmedId && inspectionReady && !hasExistingTerraform}
       onGenerate={() => generate(confirmedId, true)}
@@ -804,12 +834,6 @@ function Approval({
           <span className={styles.projectName} title={project.name}>
             {project.name}
           </span>
-          <Link
-            href={`/projetos/${project.id}/deploys`}
-            className="btn btn-secondary btn-sm"
-          >
-            Deploys
-          </Link>
           <ThemeToggle size="sm" />
         </header>
 

@@ -41,6 +41,7 @@ import { createZip, downloadBlob } from "../../lib/zip";
 import styles from "./codebase.module.css";
 import { RepairChoice, ValidationIssues } from "../approval/repair-choice";
 import { CostEstimatePanel } from "../approval/cost-estimate-panel";
+import { DeployLink } from "../deployments/deploy-link";
 import { AutomaticCostEstimates } from "../../lib/cost-estimate";
 import {
   CODEBASE_STACK_CHOICES as CHOICES,
@@ -124,6 +125,8 @@ function Codebase({
   const deliverySequence = useRef(0);
   const automaticCosts = useRef(new AutomaticCostEstimates());
   const container = useRef<HTMLDivElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const observedGeneration = useRef(false);
   useEffect(() => {
     if (!embedded || !loaded) return;
     const frame = window.requestAnimationFrame(() =>
@@ -476,6 +479,24 @@ function Codebase({
     ? generationCorrection(artifact?.errorCode)
     : null;
   const publishing = artifact?.status === "PUBLISHING" && !artifact.canRetry;
+  const deployArtifactId =
+    artifact?.terraformIncluded &&
+    !artifact.acceptedWithErrors &&
+    artifact.recommendationId === approvedRecommendation?.id &&
+    (artifact.status === "READY" || artifact.status === "PUBLISHED")
+      ? artifact.id
+      : null;
+  useEffect(() => {
+    if (!embedded) return;
+    if (generating) observedGeneration.current = true;
+    if (deployArtifactId && observedGeneration.current && actionsRef.current) {
+      observedGeneration.current = false;
+      actionsRef.current.scrollIntoView({ block: "end" });
+    }
+  }, [deployArtifactId, embedded, generating]);
+  const deployLink = deployArtifactId ? (
+    <DeployLink projectId={projectId} artifactId={deployArtifactId} />
+  ) : null;
   const guidedStarting =
     guided &&
     !artifact &&
@@ -901,6 +922,7 @@ function Codebase({
                     ? "Ver pull request"
                     : "Ver no GitHub"}
                 </a>
+                {deployLink}
                 {!artifact.terraformIncluded ? (
                   <button
                     type="button"
@@ -961,7 +983,7 @@ function Codebase({
                     repositório {artifact.private ? "privado" : "público"}.
                   </span>
                 </label>
-                <div className={styles.actions}>
+                <div ref={actionsRef} className={styles.actions}>
                   <button
                     className="btn btn-primary"
                     disabled={!consent || !!busy}
@@ -978,6 +1000,7 @@ function Codebase({
                         ? "Autorizar e retomar publicação"
                         : "Autorizar e publicar no GitHub"}
                   </button>
+                  {deployLink}
                   <p className={styles.help}>
                     O GitHub confirma a conta antes de publicar.
                   </p>
