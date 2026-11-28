@@ -10,6 +10,7 @@ import { RunnerInputError } from "./deployment-runner-protocol.js";
 import {
   InvalidAwsConfiguration,
   validateAwsDeploymentPlan,
+  validateCloudFrontResponseHeadersPolicies,
 } from "./aws-deployment-inputs.js";
 import {
   prepareSiteDestruction,
@@ -166,6 +167,8 @@ export async function terraformCommand(
 }
 
 export function terraformFailure(output: string) {
+  if (/NoSuchResponseHeadersPolicy/.test(output))
+    return "O CloudFront recusou uma política de cabeçalhos inexistente. Confira response_headers_policy_id no plano Terraform.";
   if (/BucketAlreadyExists/.test(output))
     return "O nome de um bucket S3 já está ocupado. Use o nome automático ou escolha outro nome.";
   if (/InvalidTag/.test(output))
@@ -200,7 +203,14 @@ export function planChanges(json: unknown) {
         .array(
           z.object({
             address: z.string(),
-            change: z.object({ actions: z.array(z.string()) }),
+            change: z.object({
+              actions: z.array(z.string()),
+              before: z.record(z.string(), z.unknown()).nullish(),
+              after: z.record(z.string(), z.unknown()).nullish(),
+              after_unknown: z.record(z.string(), z.unknown()).nullish(),
+              before_sensitive: z.record(z.string(), z.unknown()).nullish(),
+              after_sensitive: z.record(z.string(), z.unknown()).nullish(),
+            }),
           }),
         )
         .default([]),
@@ -219,7 +229,32 @@ export function planChanges(json: unknown) {
             (action) => action === "no-op" || action === "read",
           ),
       )
-      .map((item) => ({ address: item.address, actions: item.change.actions })),
+      .map(({ address, change }) => {
+        const attributes = [
+          ...new Set([
+            ...Object.keys(change.before ?? {}),
+            ...Object.keys(change.after ?? {}),
+            ...Object.keys(change.after_unknown ?? {}),
+          ]),
+        ]
+          .filter(
+            (key) =>
+              /^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/.test(key) &&
+              !/password|secret|token|private_key|credentials/i.test(key) &&
+              change.before_sensitive?.[key] !== true &&
+              change.after_sensitive?.[key] !== true &&
+              (change.after_unknown?.[key] === true ||
+                JSON.stringify(change.before?.[key]) !==
+                  JSON.stringify(change.after?.[key])),
+          )
+          .sort()
+          .slice(0, 24);
+        return {
+          address,
+          actions: change.actions,
+          ...(attributes.length ? { attributes } : {}),
+        };
+      }),
   );
 }
 
@@ -474,9 +509,15 @@ export async function executeDeployment(
       );
       if (show.code !== 0) throw new Error("TERRAFORM_FAILED");
       const evaluatedPlan = JSON.parse(show.stdout);
-      if (input.operation === "DEPLOY")
-        validateAwsDeploymentPlan(evaluatedPlan);
       result.changes = planChanges(evaluatedPlan);
+      if (input.operation === "DEPLOY") {
+        validateAwsDeploymentPlan(evaluatedPlan);
+        await validateCloudFrontResponseHeadersPolicies(
+          evaluatedPlan,
+          input.credentials,
+          progress,
+        );
+      }
       if (destruction) {
         const target = validateDestructionPlan(
           evaluatedPlan,

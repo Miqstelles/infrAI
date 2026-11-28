@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  CloudFrontClient,
+  GetResponseHeadersPolicyCommand,
+} from "@aws-sdk/client-cloudfront";
 import { sha256 } from "./deployment.contracts.js";
 import type { inspectDeploymentFiles } from "../terraform/hcl-policy.js";
 
@@ -71,6 +75,7 @@ const plannedResources = z.object({
           before: z.record(z.string(), z.unknown()).nullish(),
           after: z.record(z.string(), z.unknown()).nullish(),
           after_unknown: z.record(z.string(), z.unknown()).nullish(),
+          actions: z.array(z.string()).optional(),
         }),
       }),
     )
@@ -133,5 +138,66 @@ export function validateAwsDeploymentPlan(plan: unknown) {
       throw new InvalidAwsConfiguration(
         "Informe um domínio público completo, como exemplo.com.br, para configurar o DNS e o certificado.",
       );
+  }
+}
+
+export async function validateCloudFrontResponseHeadersPolicies(
+  plan: unknown,
+  credentials: {
+    accessKeyId: string;
+    secretAccessKey: string;
+    sessionToken: string;
+  },
+  onWarning: (message: string) => Promise<void>,
+) {
+  const { resource_changes: changes } = plannedResources.parse(plan);
+  const ids = new Set<string>();
+  for (const { type, change } of changes) {
+    if (
+      type !== "aws_cloudfront_distribution" ||
+      !change.actions?.some(
+        (action) => action === "create" || action === "update",
+      )
+    )
+      continue;
+    for (const key of ["default_cache_behavior", "ordered_cache_behavior"]) {
+      const behaviors: unknown = change.after?.[key];
+      if (!Array.isArray(behaviors)) continue;
+      for (const behavior of behaviors) {
+        const id = z
+          .object({ response_headers_policy_id: z.string() })
+          .safeParse(behavior);
+        if (id.success && id.data.response_headers_policy_id)
+          ids.add(id.data.response_headers_policy_id);
+      }
+    }
+  }
+  if (!ids.size) return;
+  const cloudFront = new CloudFrontClient({
+    region: "us-east-1",
+    credentials,
+    maxAttempts: 2,
+    requestHandler: { connectionTimeout: 5000, requestTimeout: 10000 },
+  });
+  try {
+    for (const id of ids) {
+      try {
+        await cloudFront.send(new GetResponseHeadersPolicyCommand({ Id: id }));
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          error.name === "NoSuchResponseHeadersPolicy"
+        )
+          throw new InvalidAwsConfiguration(
+            "O CloudFront não encontrou a política de cabeçalhos do Terraform. Confira response_headers_policy_id e gere um novo pacote.",
+          );
+        await onWarning(
+          "A AWS não confirmou a política de cabeçalhos do CloudFront durante o plano. Confira response_headers_policy_id antes de aplicar.",
+        );
+        break;
+      }
+    }
+  } finally {
+    cloudFront.destroy();
   }
 }

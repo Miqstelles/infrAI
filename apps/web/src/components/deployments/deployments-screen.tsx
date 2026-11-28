@@ -255,7 +255,7 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
     setInputValues({});
     setVariables("{}");
   }
-  async function deploy(connectionId = connection?.id) {
+  async function deploy(connectionId = connection?.id, reviewPlan = false) {
     if (!selectedArtifact || !connectionId) return;
     await act(async () => {
       const result = await deploymentMutation<{
@@ -267,6 +267,7 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
         connectionId,
         artifactId: selectedArtifact.id,
         sourceKind: selectedArtifact.sourceKind,
+        ...(reviewPlan ? { reviewPlan: true } : {}),
         variables: deploymentVariables(),
         ...(showingSite && buildChanged
           ? {
@@ -381,6 +382,11 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
       onChanged={() => reload()}
       onDone={() => setConsoleResume(null)}
       onDeploy={connectFirst && !requiredVariables.length ? deploy : undefined}
+      onReviewPlan={
+        connectFirst && !requiredVariables.length
+          ? (id) => deploy(id, true)
+          : undefined
+      }
     />
   );
   const alerts = (
@@ -679,6 +685,24 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
                       >
                         Revisar o estado
                       </button>
+                    </p>
+                  ) : null}
+                  {selectedArtifact && connection ? (
+                    <p className={styles.footnote}>
+                      <button
+                        type="button"
+                        className={styles.linkButton}
+                        disabled={
+                          busy ||
+                          (state.environments.length > 1 && !environment)
+                        }
+                        onClick={() => void deploy(connection.id, true)}
+                      >
+                        Gerar plano Terraform
+                      </button>
+                      {showingSite
+                        ? " A prévia inclui a compilação no CodeBuild, que pode gerar cobrança."
+                        : null}
                     </p>
                   ) : null}
                   <p className={styles.footnote}>

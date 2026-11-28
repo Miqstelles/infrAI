@@ -253,6 +253,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
     automatic?: {
       settings?: z.infer<typeof siteSettingsSchema>;
       projectName: string;
+      reviewPlan?: boolean;
     },
   ) {
     const { key } = this.cloud.settings();
@@ -398,7 +399,9 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         operation: input.operation,
         contentHash: snapshotHash(snapshot),
         snapshot: sealSnapshot(snapshot, key, env.id),
-        ...(automatic ? { autoDeployBy: ownerId } : {}),
+        ...(automatic && !automatic.reviewPlan
+          ? { autoDeployBy: ownerId }
+          : {}),
       },
     );
     await this.jobs.dispatchAfterCommit(run.queueJobId);
@@ -487,7 +490,11 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         sourceKind: artifact.sourceKind,
         variables: input.variables,
       },
-      { ...(settings ? { settings } : {}), projectName: state.project.name },
+      {
+        ...(settings ? { settings } : {}),
+        ...(input.reviewPlan ? { reviewPlan: true } : {}),
+        projectName: state.project.name,
+      },
     );
     return { ...run, environmentId };
   }

@@ -228,6 +228,33 @@ test("should authorize infrastructure deployment without a site build and reuse 
   assert.equal(f.mockJobs.dispatchAfterCommit.mock.callCount(), 1);
 });
 
+test("should prepare the selected package for review instead of authorizing apply", async () => {
+  // Arrange
+  const f = fixture();
+  f.mockRepository.list = async () => ({
+    project: { name: "Minha API" },
+    connections: [f.env.connection],
+  });
+  // Act
+  await f.target.deploy(
+    f.ownerId,
+    f.projectId,
+    deployInput.parse({
+      kind: "infrastructure",
+      environmentId: f.environmentId,
+      artifactId: f.artifactId,
+      reviewPlan: true,
+    }),
+  );
+  // Assert
+  const saved = f.mockRepository.createRun.mock.calls[0].arguments[3];
+  const snapshot = openSnapshot(saved.snapshot, key, f.environmentId);
+  assert.equal(saved.autoDeployBy, undefined);
+  assert.equal(snapshot.artifactId, f.artifactId);
+  assert.equal(saved.contentHash, snapshotHash(snapshot));
+  assert.equal(f.mockJobs.dispatchAfterCommit.mock.callCount(), 1);
+});
+
 function s3Fixture() {
   const f = fixture();
   f.files[1].content +=
@@ -496,6 +523,35 @@ test("should not execute an expired or concurrently approved plan", async () => 
     /expirou/,
   );
   assert.equal(f.mockJobs.dispatchAfterCommit.mock.callCount(), 0);
+});
+
+test("should list changed Terraform attributes without exposing the values", () => {
+  // Arrange
+  const changes = [
+    {
+      address: "aws_cloudfront_distribution.site",
+      change: {
+        actions: ["update"],
+        before: {
+          enabled: true,
+          default_cache_behavior: [{ token: "OLD-SECRET" }],
+        },
+        after: {
+          enabled: true,
+          default_cache_behavior: [{ token: "NEW-SECRET" }],
+        },
+        after_unknown: { domain_name: true },
+      },
+    },
+  ];
+  // Act / Assert
+  assert.deepEqual(planChanges({ resource_changes: changes }), [
+    {
+      address: "aws_cloudfront_distribution.site",
+      actions: ["update"],
+      attributes: ["default_cache_behavior", "domain_name"],
+    },
+  ]);
 });
 
 test("should summarize resource changes without exposing plan values", () => {

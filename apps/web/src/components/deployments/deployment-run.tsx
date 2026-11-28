@@ -236,11 +236,14 @@ export function RunBody({
           </a>
         </p>
       ) : null}
-      {run.changes ? (
+      {run.changes && (run.planHash || run.changes.length > 0) ? (
         <details open={run.status === "AWAITING_APPROVAL"}>
-          <summary>
-            Alterações previstas · {run.changes.length} recurso(s)
-          </summary>
+          <summary>Terraform plan · {run.changes.length} recurso(s)</summary>
+          {run.changes.some((change) => change.attributes?.length) ? (
+            <p className={styles.help}>
+              Ações e atributos previstos. Os valores são ocultados.
+            </p>
+          ) : null}
           {run.changes.length ? (
             <div className={styles.tableWrap}>
               <table>
@@ -255,6 +258,11 @@ export function RunBody({
                     <tr key={change.address}>
                       <td>
                         <code>{change.address}</code>
+                        {change.attributes?.length ? (
+                          <p className={styles.help}>
+                            {change.attributes.join(", ")}
+                          </p>
+                        ) : null}
                       </td>
                       <td>
                         {change.actions

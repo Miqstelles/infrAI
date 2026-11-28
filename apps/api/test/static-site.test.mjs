@@ -31,6 +31,7 @@ import {
   deployInput,
 } from "../dist/deployments/deployment.contracts.js";
 import { terraformFailure } from "../dist/deployments/deployment-runner.js";
+import { validateCloudFrontResponseHeadersPolicies } from "../dist/deployments/aws-deployment-inputs.js";
 
 const files = (values) =>
   Object.fromEntries(Object.entries(values).map(([p, v]) => [p, strToU8(v)]));
@@ -534,6 +535,45 @@ test("should select the latest validated package and authorize one automatic dep
     { settings: { rootDirectory: "." }, projectName: "My site" },
   ]);
 });
+test("should stop before apply when CloudFront rejects the response headers policy", async (t) => {
+  // Arrange
+  const id = randomUUID();
+  const credentials = {
+    accessKeyId: "local-test",
+    secretAccessKey: "local-test",
+    sessionToken: "local-test",
+  };
+  const send = t.mock.method(CloudFrontClient.prototype, "send", async () => {
+    throw Object.assign(new Error("AWS detail must not be returned"), {
+      name: "NoSuchResponseHeadersPolicy",
+    });
+  });
+  const target = {
+    resource_changes: [
+      {
+        type: "aws_cloudfront_distribution",
+        change: {
+          actions: ["create"],
+          after: {
+            default_cache_behavior: [{ response_headers_policy_id: id }],
+          },
+        },
+      },
+    ],
+  };
+  // Act / Assert
+  await assert.rejects(
+    validateCloudFrontResponseHeadersPolicies(
+      target,
+      credentials,
+      async () => {},
+    ),
+    /não encontrou a política de cabeçalhos/,
+  );
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(send.mock.calls[0].arguments[0].input.Id, id);
+});
+
 test("should redact arbitrary provider diagnostics into an actionable category", () => {
   // Arrange
   const diagnostic =

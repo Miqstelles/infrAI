@@ -106,6 +106,7 @@ export async function handleDemoDeployments({
         {
           address: "aws_s3_bucket.app",
           actions: [env.hasResources ? "update" : "create"],
+          attributes: ["bucket", "tags"],
         },
       ],
       logs: [
@@ -118,9 +119,18 @@ export async function handleDemoDeployments({
       approvedAt: null,
       planExpiresAt: null,
       siteUrl: null,
-      autoDeployBy: "demo",
+      autoDeployBy: body.reviewPlan ? null : "demo",
     };
     env.runs.unshift(run);
+    if (body.reviewPlan) {
+      if (publishSite) run.publishSite = true;
+      setTimeout(() => {
+        run.status = "AWAITING_APPROVAL";
+        run.planExpiresAt = new Date(Date.now() + 900000).toISOString();
+        run.logs.push("Plano salvo. Aguardando aprovação.");
+      }, 3000).unref();
+      return respond(201, { id: run.id, environmentId: env.id });
+    }
     setTimeout(() => {
       run.status = "APPLYING";
       run.phase = "apply";
@@ -397,7 +407,9 @@ export async function handleDemoDeployments({
     )
       return respond(409, { message: "Revise a confirmação do plano." });
     run.status = "SUCCEEDED";
+    run.phase = "apply";
     run.approvedAt = new Date().toISOString();
+    if (run.publishSite) run.siteUrl = "https://demo.cloudfront.net/";
     run.logs.push("Demonstração: execução simulada concluída.");
     env.hasResources = run.operation !== "DESTROY";
   }

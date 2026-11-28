@@ -54,6 +54,7 @@ export const siteSettingsSchema = z.strictObject({
 export const deployInput = z
   .strictObject({
     kind: z.enum(["infrastructure", "site"]).default("site"),
+    reviewPlan: z.boolean().default(false),
     connectionId: z.uuid().optional(),
     environmentId: z.uuid().optional(),
     artifactId: z.uuid().optional(),
@@ -112,6 +113,10 @@ export const changesSchema = z
           z.enum(["no-op", "create", "read", "update", "delete", "forget"]),
         )
         .max(3),
+      attributes: z
+        .array(z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/))
+        .max(24)
+        .optional(),
     }),
   )
   .max(1000);

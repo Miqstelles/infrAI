@@ -27,6 +27,7 @@ export function ConsoleConnection({
   onChanged,
   onDone,
   onDeploy,
+  onReviewPlan,
 }: {
   projectId: string;
   resume: AwsConnection | null;
@@ -34,6 +35,7 @@ export function ConsoleConnection({
   onChanged: () => Promise<void>;
   onDone: () => void;
   onDeploy?: ((connectionId: string) => Promise<void>) | undefined;
+  onReviewPlan?: ((connectionId: string) => Promise<void>) | undefined;
 }) {
   const [login, setLogin] = useState<Login | null>(null),
     [identity, setIdentity] = useState<Identity | null>(null);
@@ -148,6 +150,14 @@ export function ConsoleConnection({
   async function connect(event: FormEvent) {
     event.preventDefault();
     if (!login || !identity || !executionPolicyArn) return;
+    const review =
+      (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
+      "review-plan";
+    const startDeployment = firstDeploy
+      ? review
+        ? onReviewPlan
+        : onDeploy
+      : undefined;
     await act(async () => {
       try {
         const connection = await post<{ id: string; verified: boolean }>(
@@ -165,7 +175,7 @@ export function ConsoleConnection({
         );
         if (!connection.verified)
           throw new Error("A AWS ainda não confirmou a conexão.");
-        if (firstDeploy) await onDeploy(connection.id);
+        if (startDeployment) await startDeployment(connection.id);
         setLogin(null);
         setIdentity(null);
         onDone();
@@ -360,8 +370,8 @@ export function ConsoleConnection({
           </p>
           {firstDeploy ? (
             <p className={styles.help}>
-              O deploy também começa ao confirmar. Exclusões e substituições
-              exigem revisão do plano.
+              Você pode iniciar o deploy ou gerar um plano para revisar antes de
+              aplicar. Exclusões e substituições exigem revisão do plano.
             </p>
           ) : null}
           <button
@@ -378,6 +388,16 @@ export function ConsoleConnection({
                   ? "Autorizar acesso administrativo"
                   : "Autorizar conexão"}
           </button>
+          {firstDeploy && onReviewPlan ? (
+            <button
+              type="submit"
+              value="review-plan"
+              className="btn btn-secondary"
+              disabled={busy || !region.trim()}
+            >
+              Autorizar acesso administrativo e gerar plano Terraform
+            </button>
+          ) : null}
         </form>
       ) : null}
       {login ? (

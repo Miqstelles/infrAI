@@ -22,7 +22,11 @@ export type DeploymentRun = {
   operation: "DEPLOY" | "DESTROY";
   status: string;
   planHash: string | null;
-  changes: Array<{ address: string; actions: string[] }> | null;
+  changes: Array<{
+    address: string;
+    actions: string[];
+    attributes?: string[];
+  }> | null;
   logs: string[];
   errorCode: string | null;
   createdAt: string;
