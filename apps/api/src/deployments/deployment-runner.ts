@@ -8,6 +8,10 @@ import { buildStaticSite, publishStaticSite } from "./site-publisher.js";
 import { SiteError } from "./site-assets.js";
 import { RunnerInputError } from "./deployment-runner-protocol.js";
 import {
+  InvalidAwsConfiguration,
+  validateAwsDeploymentPlan,
+} from "./aws-deployment-inputs.js";
+import {
   prepareSiteDestruction,
   validateDestructionPlan,
   removeApprovedSiteVersions,
@@ -162,6 +166,12 @@ export async function terraformCommand(
 }
 
 export function terraformFailure(output: string) {
+  if (/BucketAlreadyExists/.test(output))
+    return "O nome de um bucket S3 já está ocupado. Use o nome automático ou escolha outro nome.";
+  if (/InvalidTag/.test(output))
+    return "A AWS recusou uma tag. Revise os caracteres das chaves e dos valores no Terraform.";
+  if (/InvalidDomainName/.test(output))
+    return "A AWS recusou o domínio. Confira se o nome está completo e se corresponde ao domínio que você controla.";
   if (/Invalid backend configuration argument/.test(output))
     return "A configuração do backend contém um argumento incompatível com a versão do Terraform.";
   if (
@@ -463,10 +473,13 @@ export async function executeDeployment(
         60000,
       );
       if (show.code !== 0) throw new Error("TERRAFORM_FAILED");
-      result.changes = planChanges(JSON.parse(show.stdout));
+      const evaluatedPlan = JSON.parse(show.stdout);
+      if (input.operation === "DEPLOY")
+        validateAwsDeploymentPlan(evaluatedPlan);
+      result.changes = planChanges(evaluatedPlan);
       if (destruction) {
         const target = validateDestructionPlan(
-          JSON.parse(show.stdout),
+          evaluatedPlan,
           input,
           destruction.hash,
         );
@@ -477,13 +490,13 @@ export async function executeDeployment(
           );
       }
       if (input.site && input.operation === "DEPLOY") {
-        const plan = JSON.parse(show.stdout) as {
+        const { resource_changes } = evaluatedPlan as {
           resource_changes?: Array<{
             type?: string;
             change: { actions: string[] };
           }>;
         };
-        const resources = (plan.resource_changes ?? []).filter(
+        const resources = (resource_changes ?? []).filter(
           (r) => !r.change.actions.every((a) => a === "delete"),
         );
         if (
@@ -606,10 +619,13 @@ export async function executeDeployment(
     result.errorCode =
       error instanceof SiteError
         ? error.code
-        : error instanceof Error && error.message === "PLAN_MISMATCH"
-          ? "PLAN_MISMATCH"
-          : "TERRAFORM_FAILED";
-    if (error instanceof SiteError) logs.push(error.message.slice(0, 500));
+        : error instanceof InvalidAwsConfiguration
+          ? "AWS_CONFIGURATION_INVALID"
+          : error instanceof Error && error.message === "PLAN_MISMATCH"
+            ? "PLAN_MISMATCH"
+            : "TERRAFORM_FAILED";
+    if (error instanceof SiteError || error instanceof InvalidAwsConfiguration)
+      logs.push(error.message.slice(0, 500));
     if (input.phase === "apply" && input.planHash && !result.planHash)
       result.planHash = input.planHash;
     logs.push(

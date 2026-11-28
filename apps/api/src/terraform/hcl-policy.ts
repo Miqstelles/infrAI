@@ -32,30 +32,80 @@ const deniedAttributes = new Set([
 export async function requiredDeploymentVariables(
   files: Array<{ path: string; content: string }>,
 ) {
+  return (await inspectDeploymentFiles(files)).requiredVariables;
+}
+
+export async function inspectDeploymentFiles(
+  files: ArtifactFile[],
+  normalizeTags = false,
+) {
   const grammar = await loadLanguage();
   const parser = new Parser();
   parser.setLanguage(grammar);
-  const result: Array<{ name: string; type: string; sensitive: boolean }> = [];
+  const requiredVariables: Array<{
+    name: string;
+    type: string;
+    sensitive: boolean;
+  }> = [];
+  const bucketVariables = new Map<string, string[]>();
+  const normalized: ArtifactFile[] = [];
+  const invalidTagCharacters = JSON.stringify(
+    "/[^\\p{L}\\p{N}\\p{Z}_.:/=+@-]/",
+  );
   try {
-    for (const file of files.filter((f) => f.path.endsWith(".tf"))) {
+    for (const file of files) {
+      if (!file.path.endsWith(".tf")) {
+        normalized.push(file);
+        continue;
+      }
       const tree = parser.parse(file.content);
       if (!tree || tree.rootNode.hasError) {
         tree?.delete();
         throw new Error("HCL_PARSE_ERROR");
       }
       try {
+        const edits: Array<{ start: number; end: number; text: string }> = [];
         for (const block of topLevelBlocksOf(tree)) {
-          if (child(block, "identifier")?.text !== "variable") continue;
-          const label = children(block).find((n) => n.type === "string_lit");
-          const name = label && (JSON.parse(label.text) as string);
           const attrs = attributes(block);
-          if (name && !attrs.has("default"))
-            result.push({
-              name,
-              type: attrs.get("type")?.text ?? "string",
-              sensitive: attrs.get("sensitive")?.text === "true",
+          if (child(block, "identifier")?.text === "variable") {
+            const label = children(block).find((n) => n.type === "string_lit");
+            const name = label && (JSON.parse(label.text) as string);
+            if (name && !attrs.has("default"))
+              requiredVariables.push({
+                name,
+                type: attrs.get("type")?.text ?? "string",
+                sensitive: attrs.get("sensitive")?.text === "true",
+              });
+          }
+          const resource = resourceIdentity(block);
+          if (resource?.type !== "aws_s3_bucket") continue;
+          const name = attrs.get("bucket")?.text;
+          const variable =
+            name?.match(/^var\.([a-zA-Z_][a-zA-Z0-9_]*)$/)?.[1] ??
+            name?.match(/^"\$\{\s*var\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\}"$/)?.[1];
+          if (
+            variable &&
+            !attrs.has("for_each") &&
+            (!attrs.has("count") || attrs.get("count")?.text === "1")
+          ) {
+            const addresses = bucketVariables.get(variable) ?? [];
+            addresses.push(`${resource.type}.${resource.name}`);
+            bucketVariables.set(variable, addresses);
+          }
+          const tags = attrs.get("tags");
+          if (normalizeTags && tags) {
+            edits.push({
+              start: tags.startIndex,
+              end: tags.endIndex,
+              text: `[for infrai_tags in [(${tags.text})] : infrai_tags == null ? null : { for infrai_tag_key, infrai_tag_value in infrai_tags : infrai_tag_key => infrai_tag_value == null ? null : substr(replace(tostring(infrai_tag_value), ${invalidTagCharacters}, "-"), 0, 256) }][0]`,
             });
+          }
         }
+        let content = file.content;
+        for (const edit of edits.sort((a, b) => b.start - a.start))
+          content =
+            content.slice(0, edit.start) + edit.text + content.slice(edit.end);
+        normalized.push({ ...file, content });
       } finally {
         tree.delete();
       }
@@ -63,7 +113,7 @@ export async function requiredDeploymentVariables(
   } finally {
     parser.delete();
   }
-  return result;
+  return { files: normalized, requiredVariables, bucketVariables };
 }
 const knownSecret =
   /-----BEGIN .*PRIVATE KEY|\bAKIA[A-Z0-9]{16}\b|\bgh[pousr]_[A-Za-z0-9_]{16,}\b|\bgithub_pat_[A-Za-z0-9_]+/;

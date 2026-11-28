@@ -137,6 +137,7 @@ export const resultSchema = z.strictObject({
   errorCode: z
     .enum([
       "TERRAFORM_FAILED",
+      "AWS_CONFIGURATION_INVALID",
       "RUNNER_FAILED",
       "RUNNER_INPUT_INVALID",
       "RUNNER_MANIFEST_UNAVAILABLE",

@@ -26,7 +26,12 @@ import {
   siteSettingsSchema,
 } from "./deployment.contracts.js";
 import { SiteSourceService } from "./site-source.service.js";
-import { requiredDeploymentVariables } from "../terraform/hcl-policy.js";
+import { inspectDeploymentFiles } from "../terraform/hcl-policy.js";
+import {
+  automaticBucketVariables,
+  fillBucketNames,
+  InvalidAwsConfiguration,
+} from "./aws-deployment-inputs.js";
 import { Optional } from "@nestjs/common";
 import { digest } from "../terraform/aws-template.js";
 import { validArtifactFiles } from "../terraform/artifact-files.js";
@@ -35,6 +40,18 @@ import { checkedBundle } from "../codebase/terraform-bundle.js";
 import { ProjectsRepository } from "../projects/projects.repository.js";
 import { logEvent } from "../observability/logging.js";
 import type { z } from "zod";
+
+async function requiredUserVariables(
+  files: Array<{ path: string; content: string }>,
+) {
+  const configuration = await inspectDeploymentFiles(files);
+  const automatic = new Set(
+    automaticBucketVariables(configuration).map((variable) => variable.name),
+  );
+  return configuration.requiredVariables.filter(
+    (variable) => !automatic.has(variable.name),
+  );
+}
 
 @Injectable()
 export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
@@ -119,7 +136,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
           id: candidate.id,
           sourceKind: "terraform",
           createdAt: candidate.createdAt,
-          requiredVariables: await requiredDeploymentVariables(report.files),
+          requiredVariables: await requiredUserVariables(report.files),
         });
     }
     const codebase = candidates.codebase;
@@ -134,7 +151,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
             id: codebase.id,
             sourceKind: "codebase",
             createdAt: codebase.createdAt,
-            requiredVariables: await requiredDeploymentVariables(
+            requiredVariables: await requiredUserVariables(
               codebase.files as Array<{ path: string; content: string }>,
             ),
           });
@@ -312,20 +329,23 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
             file.path === "infra/terraform/.terraform.lock.hcl",
         )
         .filter((file) => file.path.startsWith("infra/terraform/"));
-      snapshot = snapshotSchema.parse({
-        files: tfFiles,
-        variables: {
-          ...(automatic && env.lastSnapshot
-            ? openSnapshot(env.lastSnapshot, key, env.id).variables
-            : {}),
-          ...input.variables,
-          aws_region: env.connection.region,
-        },
-        artifactId: input.artifactId,
-        sourceKind: input.sourceKind,
-      });
+      const configuration = await inspectDeploymentFiles(tfFiles, true);
+      const previous = env.lastSnapshot
+        ? openSnapshot(env.lastSnapshot, key, env.id).variables
+        : {};
+      const variables: Record<string, unknown> = {
+        ...(automatic ? previous : {}),
+        ...input.variables,
+        aws_region: env.connection.region,
+      };
+      try {
+        fillBucketNames(configuration, env, variables, previous);
+      } catch (error) {
+        if (error instanceof InvalidAwsConfiguration)
+          throw new ConflictException(error.message);
+        throw error;
+      }
       if (automatic) {
-        const required = await requiredDeploymentVariables(tfFiles);
         const slug = (value: string) =>
           value
             .normalize("NFD")
@@ -339,20 +359,23 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
           environment: slug(env.name),
           environment_name: slug(env.name),
         };
-        for (const variable of required)
-          if (
-            !Object.hasOwn(snapshot.variables, variable.name) &&
-            known[variable.name]
-          )
-            snapshot.variables[variable.name] = known[variable.name]!;
-        const missing = required.filter(
-          (v) => !Object.hasOwn(snapshot.variables, v.name),
+        for (const variable of configuration.requiredVariables)
+          if (!Object.hasOwn(variables, variable.name) && known[variable.name])
+            variables[variable.name] = known[variable.name]!;
+        const missing = configuration.requiredVariables.filter(
+          (v) => !Object.hasOwn(variables, v.name),
         );
         if (missing.length)
           throw new ConflictException(
             `Preencha as variáveis obrigatórias para fazer o deploy: ${missing.map((v) => v.name).join(", ")}.`,
           );
       }
+      snapshot = snapshotSchema.parse({
+        files: configuration.files,
+        variables,
+        artifactId: input.artifactId,
+        sourceKind: input.sourceKind,
+      });
       if (automatic?.settings) {
         if (!this.source)
           throw new ConflictException(

@@ -31,6 +31,7 @@ import {
 import { awsBootstrap } from "../dist/deployments/aws-bootstrap.js";
 import { PROVIDER_HCL } from "../dist/terraform/dynamic-files.js";
 import { digest } from "../dist/terraform/aws-template.js";
+import { validateAwsDeploymentPlan } from "../dist/deployments/aws-deployment-inputs.js";
 
 const key = Buffer.alloc(32, 7);
 const issuer = "https://infrai.example.test/v1/deployments/oidc";
@@ -225,6 +226,141 @@ test("should authorize infrastructure deployment without a site build and reuse 
   });
   assert.equal(saved.contentHash, snapshotHash(snapshot));
   assert.equal(f.mockJobs.dispatchAfterCommit.mock.callCount(), 1);
+});
+
+function s3Fixture() {
+  const f = fixture();
+  f.files[1].content +=
+    '\nvariable "site_bucket_name" { type = string }\nvariable "logs_bucket_name" { type = string }\nvariable "domain_name" { type = string }';
+  f.files.push({
+    path: "infra/terraform/s3.tf",
+    content:
+      'resource "aws_s3_bucket" "site" {\n bucket = var.site_bucket_name\n tags = merge({}, { Description = "Página (com logs)" })\n}\nresource "aws_s3_bucket" "logs" { bucket = "${var.logs_bucket_name}" }',
+  });
+  f.mockRepository.list = async () => ({
+    project: { name: "Site" },
+    connections: [f.env.connection],
+    environments: [f.env],
+  });
+  const plan = (variables) =>
+    f.target.plan(
+      f.ownerId,
+      f.projectId,
+      f.environmentId,
+      {
+        operation: "DEPLOY",
+        artifactId: f.artifactId,
+        sourceKind: "terraform",
+        variables,
+      },
+      { projectName: "Site" },
+    );
+  return { ...f, plan };
+}
+
+test("should request the domain and assign distinct stable bucket names while pinning normalized S3 tags", async () => {
+  // Arrange
+  const f = s3Fixture();
+  const variables = { domain_name: "example.com" };
+  // Act
+  const state = await f.target.status(f.ownerId, f.projectId);
+  await f.plan(variables);
+  await f.plan(variables);
+  // Assert
+  assert.deepEqual(
+    state.artifacts[0].requiredVariables.map(({ name }) => name),
+    ["aws_region", "domain_name"],
+  );
+  const saved = f.mockRepository.createRun.mock.calls.map(
+    (call) => call.arguments[3],
+  );
+  const [first, second] = saved.map((run) =>
+    openSnapshot(run.snapshot, key, f.environmentId),
+  );
+  assert.match(first.variables.site_bucket_name, /^infrai-s3-[a-f0-9]{24}$/);
+  assert.match(first.variables.logs_bucket_name, /^infrai-s3-[a-f0-9]{24}$/);
+  assert.notEqual(
+    first.variables.site_bucket_name,
+    first.variables.logs_bucket_name,
+  );
+  assert.deepEqual(second.variables, first.variables);
+  assert.match(
+    first.files.find(({ path }) => path.endsWith("/s3.tf")).content,
+    /replace\(tostring\(infrai_tag_value\)/,
+  );
+  assert.equal(saved[0].contentHash, snapshotHash(first));
+});
+
+test("should preserve an existing bucket name and reject aliases before queuing a deployment", async () => {
+  // Arrange
+  const f = s3Fixture();
+  f.env.lastSnapshot = sealSnapshot(
+    {
+      ...f.snapshot,
+      variables: { ...f.snapshot.variables, site_bucket_name: "existing-site" },
+    },
+    key,
+    f.environmentId,
+  );
+  // Act
+  await f.plan({ domain_name: "example.com" });
+  await assert.rejects(
+    f.plan({ domain_name: "example.com", logs_bucket_name: "existing-site" }),
+    /mesmo nome de bucket/,
+  );
+  // Assert
+  assert.equal(f.mockRepository.createRun.mock.callCount(), 1);
+  const [saved] = f.mockRepository.createRun.mock.calls;
+  assert.equal(
+    openSnapshot(saved.arguments[3].snapshot, key, f.environmentId).variables
+      .site_bucket_name,
+    "existing-site",
+  );
+});
+
+test("should refuse a plan that could replace an already shared physical bucket", () => {
+  // Arrange
+  const plan = {
+    resource_changes: [
+      {
+        type: "aws_s3_bucket",
+        change: {
+          before: { bucket: "shared-bucket" },
+          after: { bucket: "new-site" },
+        },
+      },
+      {
+        type: "aws_s3_bucket",
+        change: {
+          before: { bucket: "shared-bucket" },
+          after: { bucket: "shared-bucket" },
+        },
+      },
+    ],
+  };
+  // Act / Assert
+  assert.throws(() => validateAwsDeploymentPlan(plan), /estado já vincula/);
+});
+
+test("should decline duplicate evaluated bucket names and incomplete public domains", () => {
+  // Arrange
+  const bucket = {
+    type: "aws_s3_bucket",
+    change: { after: { bucket: "duplicate-bucket" } },
+  };
+  const dns = {
+    type: "aws_route53_zone",
+    change: { after: { name: "bluecaneta", vpc: [] } },
+  };
+  // Act / Assert
+  assert.throws(
+    () => validateAwsDeploymentPlan({ resource_changes: [bucket, bucket] }),
+    /mesmo nome em dois buckets/,
+  );
+  assert.throws(
+    () => validateAwsDeploymentPlan({ resource_changes: [dns] }),
+    /domínio público completo/,
+  );
 });
 
 test("should refuse unvalidated artifacts before starting any cloud operation", async () => {
