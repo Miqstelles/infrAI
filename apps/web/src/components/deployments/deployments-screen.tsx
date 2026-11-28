@@ -255,7 +255,8 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
     setInputValues({});
     setVariables("{}");
   }
-  async function deploy() {
+  async function deploy(connectionId = connection?.id) {
+    if (!selectedArtifact || !connectionId) return;
     await act(async () => {
       const result = await deploymentMutation<{
         id: string;
@@ -263,13 +264,9 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
       }>(projectId, "/deploy", {
         kind: showingSite ? "site" : "infrastructure",
         ...(environment ? { environmentId: environment.id } : {}),
-        ...(connection ? { connectionId: connection.id } : {}),
-        ...(selectedArtifact
-          ? {
-              artifactId: selectedArtifact.id,
-              sourceKind: selectedArtifact.sourceKind,
-            }
-          : {}),
+        connectionId,
+        artifactId: selectedArtifact.id,
+        sourceKind: selectedArtifact.sourceKind,
         variables: deploymentVariables(),
         ...(showingSite && buildChanged
           ? {
@@ -368,6 +365,13 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
                 label: `Infraestrutura implantada · ${timeAgo(lastSuccess.createdAt)}`,
               }
             : { tone: "idle", label: "Nenhum deploy ainda" };
+  // Full-page onboarding only before any environment exists: once there are
+  // runs, losing the connection must not hide their approve/cancel controls.
+  const connectFirst =
+    !!state &&
+    !!selectedArtifact &&
+    !connections.length &&
+    !state.environments.length;
   const consoleConnection = (
     <ConsoleConnection
       key={consoleResume?.id ?? "console-new"}
@@ -376,6 +380,7 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
       demo={state?.demo ?? false}
       onChanged={() => reload()}
       onDone={() => setConsoleResume(null)}
+      onDeploy={connectFirst && !requiredVariables.length ? deploy : undefined}
     />
   );
   const alerts = (
@@ -392,13 +397,6 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
       ) : null}
     </>
   );
-  // Full-page onboarding only before any environment exists: once there are
-  // runs, losing the connection must not hide their approve/cancel controls.
-  const connectFirst =
-    !!state &&
-    !!selectedArtifact &&
-    !connections.length &&
-    !state.environments.length;
   const accountLabel = connection
     ? `AWS ${connection.accountId} · ${connection.region}`
     : connections.length

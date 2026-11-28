@@ -202,6 +202,12 @@ export async function handleDemoDeployments({
     if (action.endsWith("/connect")) {
       if (!body.confirmDelegation)
         return respond(400, { message: "Confirme a delegação." });
+      if (
+        body.executionPolicyArn ===
+          "arn:aws:iam::aws:policy/AdministratorAccess" &&
+        body.confirmAdministratorAccess !== true
+      )
+        return respond(400, { message: "Confirme o acesso administrativo." });
       let connection = state.connections.find(
         (c) => c.id === auth.connectionId,
       );

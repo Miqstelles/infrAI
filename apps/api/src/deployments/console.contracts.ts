@@ -11,6 +11,8 @@ import { awsRegion } from "./sso.contracts.js";
 export const CONSOLE_CLIENT_ID = "arn:aws:signin:::devtools/cross-device";
 export const CONSOLE_AUTH_REGION = "us-east-1";
 export const CONSOLE_BASE = "https://us-east-1.signin.aws.amazon.com";
+export const ADMINISTRATOR_ACCESS_ARN =
+  "arn:aws:iam::aws:policy/AdministratorAccess";
 export const consoleStartInput = z.strictObject({
   connectionId: z.uuid().optional(),
 });
@@ -27,7 +29,9 @@ export const consoleConnectInput = z.strictObject({
     .regex(/^arn:aws:iam::(?:aws|\d{12}):policy\/[\w+=,.@/\-]+$/),
   region: awsRegion,
   confirmDelegation: z.literal(true),
+  confirmAdministratorAccess: z.literal(true).optional(),
 });
+export type ConsoleConnectInput = z.infer<typeof consoleConnectInput>;
 const pendingSchema = z.strictObject({
   stage: z.literal("PENDING"),
   verifier: z.string(),

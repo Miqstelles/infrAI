@@ -24,6 +24,7 @@ import {
   parseConsoleCode,
   CONSOLE_CLIENT_ID,
   CONSOLE_BASE,
+  ADMINISTRATOR_ACCESS_ARN,
   ConsoleCodeError,
 } from "../dist/deployments/console.contracts.js";
 
@@ -488,6 +489,21 @@ test("should require explicit delegation consent before any IAM setup", async (t
   );
   assert.equal(send.mock.callCount(), 0);
 });
+test("should require account-wide access consent before attaching the administrator preset", async (t) => {
+  // Arrange
+  const { target, ownerId, projectId, id } = fixture("GRANTED");
+  const send = t.mock.method(IAMClient.prototype, "send");
+  // Act / Assert
+  await assert.rejects(
+    target.connect(ownerId, projectId, id, {
+      executionPolicyArn: ADMINISTRATOR_ACCESS_ARN,
+      region: "sa-east-1",
+      confirmDelegation: true,
+    }),
+    { status: 400 },
+  );
+  assert.equal(send.mock.callCount(), 0);
+});
 test("should refuse policies belonging to a different AWS account", async (t) => {
   const f = fixture("GRANTED");
   const send = t.mock.method(IAMClient.prototype, "send");
@@ -504,7 +520,7 @@ test("should refuse policies belonging to a different AWS account", async (t) =>
 test("should prepare only the consented OIDC role and state then erase console access", async (t) => {
   const f = fixture("GRANTED"),
     calls = [],
-    policyArn = "arn:aws:iam::123456789012:policy/Deploy";
+    policyArn = ADMINISTRATOR_ACCESS_ARN;
   t.mock.method(IAMClient.prototype, "send", async (command) => {
     calls.push(command);
     switch (command.constructor.name) {
@@ -521,12 +537,20 @@ test("should prepare only the consented OIDC role and state then erase console a
     executionPolicyArn: policyArn,
     region: "sa-east-1",
     confirmDelegation: true,
+    confirmAdministratorAccess: true,
   });
   assert.equal(result.id, f.id);
   assert.equal(f.cloud.prepareState.mock.callCount(), 1);
   assert.equal(f.cloud.verify.mock.callCount(), 1);
   assert.equal(f.row.encryptedData, null);
   const role = calls.find((c) => c.constructor.name === "CreateRoleCommand");
+  const attach = calls.find(
+    (c) => c.constructor.name === "AttachRolePolicyCommand",
+  );
+  assert.deepEqual(attach.input, {
+    RoleName: `infrai-${f.id}`,
+    PolicyArn: policyArn,
+  });
   const trust = JSON.parse(role.input.AssumeRolePolicyDocument);
   assert.equal(trust.Statement[0].Action, "sts:AssumeRoleWithWebIdentity");
   assert.equal(

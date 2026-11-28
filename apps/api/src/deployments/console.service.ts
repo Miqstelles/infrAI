@@ -42,12 +42,14 @@ import {
   CONSOLE_BASE,
   CONSOLE_AUTH_REGION,
   CONSOLE_CLIENT_ID,
+  ADMINISTRATOR_ACCESS_ARN,
   ConsoleCodeError,
   consoleAuthorizationUrl,
   parseConsoleCode,
   sealConsole,
   openConsole,
   consoleContext,
+  type ConsoleConnectInput,
   type ConsoleData,
 } from "./console.contracts.js";
 
@@ -387,15 +389,18 @@ export class ConsoleService implements OnModuleInit, OnModuleDestroy {
     ownerId: string,
     projectId: string,
     id: string,
-    input: {
-      executionPolicyArn: string;
-      region: string;
-      confirmDelegation: true;
-    },
+    input: ConsoleConnectInput,
   ) {
     if (!input.confirmDelegation)
       throw new BadRequestException(
         "Confirme a criação da delegação e do estado AWS antes de continuar.",
+      );
+    if (
+      input.executionPolicyArn === ADMINISTRATOR_ACCESS_ARN &&
+      input.confirmAdministratorAccess !== true
+    )
+      throw new BadRequestException(
+        "Confirme o acesso administrativo à conta AWS antes de continuar.",
       );
     const previous = await this.repository.owned(ownerId, projectId, id);
     if (previous.status === "CONNECTED" && previous.connectionId) {

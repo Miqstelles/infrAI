@@ -18,18 +18,22 @@ type Login = {
 };
 type Identity = { accountId: string; identityArn: string; expiresAt: string };
 type Policy = { arn: string; name: string };
+const ADMINISTRATOR_ACCESS_ARN = "arn:aws:iam::aws:policy/AdministratorAccess";
+const DEFAULT_DEPLOY_REGION = "sa-east-1";
 export function ConsoleConnection({
   projectId,
   resume,
   demo,
   onChanged,
   onDone,
+  onDeploy,
 }: {
   projectId: string;
   resume: AwsConnection | null;
   demo: boolean;
   onChanged: () => Promise<void>;
   onDone: () => void;
+  onDeploy?: ((connectionId: string) => Promise<void>) | undefined;
 }) {
   const [login, setLogin] = useState<Login | null>(null),
     [identity, setIdentity] = useState<Identity | null>(null);
@@ -40,8 +44,14 @@ export function ConsoleConnection({
     [policies, setPolicies] = useState<Policy[]>([]),
     [marker, setMarker] = useState<string | null>(null);
   const [policy, setPolicy] = useState(resume?.executionPolicyArn ?? ""),
-    [region, setRegion] = useState(resume?.region ?? ""),
-    [confirmed, setConfirmed] = useState(false);
+    [region, setRegion] = useState(resume?.region ?? DEFAULT_DEPLOY_REGION);
+  const resumesCustomPolicy =
+    !!resume?.executionPolicyArn &&
+    resume.executionPolicyArn !== ADMINISTRATOR_ACCESS_ARN;
+  const [customPolicy, setCustomPolicy] = useState(resumesCustomPolicy);
+  const executionPolicyArn = customPolicy ? policy : ADMINISTRATOR_ACCESS_ARN;
+  const administratorAccess = executionPolicyArn === ADMINISTRATOR_ACCESS_ARN;
+  const firstDeploy = !!onDeploy && !customPolicy;
   const active = useRef(false);
   const post = <T,>(
     path: string,
@@ -97,8 +107,8 @@ export function ConsoleConnection({
       setPolicies([]);
       setMarker(null);
       setPolicy(resume?.executionPolicyArn ?? "");
-      setRegion(resume?.region ?? "");
-      setConfirmed(false);
+      setRegion(resume?.region ?? DEFAULT_DEPLOY_REGION);
+      setCustomPolicy(resumesCustomPolicy);
     });
   }
   async function exchange(event: FormEvent) {
@@ -113,7 +123,7 @@ export function ConsoleConnection({
     });
   }
   useEffect(() => {
-    if (!login || !identity) return;
+    if (!login || !identity || !customPolicy || resume) return;
     const controller = new AbortController();
     void post<{ policies: Policy[]; marker: string | null }>(
       `/${login.id}/policies`,
@@ -134,21 +144,30 @@ export function ConsoleConnection({
       });
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, login, identity, scope]);
+  }, [projectId, login, identity, scope, customPolicy, resume]);
   async function connect(event: FormEvent) {
     event.preventDefault();
-    if (!login) return;
+    if (!login || !identity || !executionPolicyArn) return;
     await act(async () => {
       try {
-        await post(
+        const connection = await post<{ id: string; verified: boolean }>(
           `/${login.id}/connect`,
-          { executionPolicyArn: policy, region, confirmDelegation: confirmed },
+          {
+            executionPolicyArn,
+            region,
+            confirmDelegation: true,
+            ...(administratorAccess
+              ? { confirmAdministratorAccess: true }
+              : {}),
+          },
           undefined,
           120000,
         );
+        if (!connection.verified)
+          throw new Error("A AWS ainda não confirmou a conexão.");
+        if (firstDeploy) await onDeploy(connection.id);
         setLogin(null);
         setIdentity(null);
-        setConfirmed(false);
         onDone();
       } finally {
         await onChanged();
@@ -235,108 +254,129 @@ export function ConsoleConnection({
           onSubmit={(event) => void connect(event)}
         >
           <p className={styles.notice}>
-            Conta descoberta: <strong>{identity.accountId}</strong>
+            Conta AWS: <strong>{identity.accountId}</strong>
             <br />
-            Identidade autenticada: <code>{identity.identityArn}</code>
+            Região dos recursos: <strong>{region || "A definir"}</strong>
           </p>
-          <label>
-            Permissões disponíveis
-            <select
-              value={scope}
-              disabled={!!resume}
-              onChange={(event) => {
-                setScope(event.target.value as "Local" | "AWS");
-                setPolicy("");
-                setPolicies([]);
-                setMarker(null);
-              }}
-            >
-              <option value="Local">Policies criadas nesta conta</option>
-              <option value="AWS">Policies gerenciadas pela AWS</option>
-            </select>
-          </label>
-          <label>
-            Policy para a role de implantação
-            <select
-              required
-              value={policy}
-              disabled={!!resume}
-              onChange={(event) => setPolicy(event.target.value)}
-            >
-              <option value="" disabled>
-                Escolha as permissões que deseja conceder
-              </option>
-              {resume?.executionPolicyArn &&
-              !policies.some((p) => p.arn === resume.executionPolicyArn) ? (
-                <option value={resume.executionPolicyArn}>
-                  {resume.executionPolicyArn.split("/").at(-1)}
-                </option>
+          <details open={resumesCustomPolicy || undefined}>
+            <summary>Configuração avançada</summary>
+            <div className={styles.deployForm}>
+              <p className={styles.help}>
+                Identidade autenticada: <code>{identity.identityArn}</code>
+              </p>
+              <label>
+                Região dos recursos
+                <input
+                  required
+                  placeholder="Ex.: sa-east-1"
+                  disabled={!!resume}
+                  value={region}
+                  onChange={(event) => setRegion(event.target.value)}
+                />
+              </label>
+              <label className={styles.checkbox}>
+                <input
+                  type="checkbox"
+                  checked={customPolicy}
+                  disabled={!!resume}
+                  onChange={(event) => {
+                    setCustomPolicy(event.target.checked);
+                    setError("");
+                  }}
+                />
+                Usar uma policy própria
+              </label>
+              {customPolicy ? (
+                <>
+                  <label>
+                    Permissões disponíveis
+                    <select
+                      value={scope}
+                      disabled={!!resume}
+                      onChange={(event) => {
+                        setScope(event.target.value as "Local" | "AWS");
+                        setPolicy("");
+                        setPolicies([]);
+                        setMarker(null);
+                      }}
+                    >
+                      <option value="Local">
+                        Policies criadas nesta conta
+                      </option>
+                      <option value="AWS">Policies gerenciadas pela AWS</option>
+                    </select>
+                  </label>
+                  <label>
+                    Policy para a role de implantação
+                    <select
+                      required
+                      value={policy}
+                      disabled={!!resume}
+                      onChange={(event) => setPolicy(event.target.value)}
+                    >
+                      <option value="" disabled>
+                        Escolha as permissões que deseja conceder
+                      </option>
+                      {resume?.executionPolicyArn ? (
+                        <option value={resume.executionPolicyArn}>
+                          {resume.executionPolicyArn.split("/").at(-1)}
+                        </option>
+                      ) : null}
+                      {policies.map((p) => (
+                        <option key={p.arn} value={p.arn}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {marker ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={busy}
+                      onClick={() =>
+                        void act(async () => {
+                          const page = await post<{
+                            policies: Policy[];
+                            marker: string | null;
+                          }>(`/${login.id}/policies`, { scope, marker });
+                          setPolicies((all) => [...all, ...page.policies]);
+                          setMarker(page.marker);
+                        })
+                      }
+                    >
+                      Carregar mais policies
+                    </button>
+                  ) : null}
+                </>
               ) : null}
-              {policies.map((p) => (
-                <option key={p.arn} value={p.arn}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {policies.length === 0 ? (
+            </div>
+          </details>
+          <p className={styles.help}>
+            {administratorAccess
+              ? "Ao confirmar, você concede ao infrAI acesso administrativo a toda esta conta AWS, inclusive ao IAM."
+              : "Ao confirmar, você autoriza a conexão com as permissões selecionadas."}{" "}
+            A conexão cria um bucket privado de estado. A AWS cobra pelo uso.
+          </p>
+          {firstDeploy ? (
             <p className={styles.help}>
-              Nenhuma policy encontrada nesta lista. Você pode consultar as
-              policies gerenciadas pela AWS ou preparar uma policy específica na
-              sua conta.
+              O deploy também começa ao confirmar. Exclusões e substituições
+              exigem revisão do plano.
             </p>
           ) : null}
-          {marker ? (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={busy}
-              onClick={() =>
-                void act(async () => {
-                  const page = await post<{
-                    policies: Policy[];
-                    marker: string | null;
-                  }>(`/${login.id}/policies`, { scope, marker });
-                  setPolicies((all) => [...all, ...page.policies]);
-                  setMarker(page.marker);
-                })
-              }
-            >
-              Carregar mais policies
-            </button>
-          ) : null}
-          <label>
-            Região dos recursos
-            <input
-              required
-              placeholder="Ex.: sa-east-1"
-              disabled={!!resume}
-              value={region}
-              onChange={(event) => setRegion(event.target.value)}
-            />
-          </label>
-          <label className={styles.checkbox}>
-            <input
-              type="checkbox"
-              required
-              checked={confirmed}
-              onChange={(event) => setConfirmed(event.target.checked)}
-            />
-            Autorizo configurar o provedor OIDC, criar uma role com a policy
-            escolhida e preparar um bucket privado de estado nessa conta. O
-            armazenamento gera cobrança conforme o uso.
-          </label>
-          <p className={styles.help}>
-            Depois de conectar a conta, clique em Fazer deploy no painel.
-            Exclusões e substituições exigem confirmar o plano.
-          </p>
           <button
             className="btn btn-primary"
-            disabled={busy || !policy || !confirmed}
+            disabled={busy || !executionPolicyArn || !region.trim()}
           >
             {busy
-              ? "Preparando autorização…"
-              : "Autorizar conexão e preparar estado"}
+              ? firstDeploy
+                ? "Preparando deploy…"
+                : "Preparando autorização…"
+              : firstDeploy
+                ? "Autorizar acesso administrativo e fazer deploy"
+                : administratorAccess
+                  ? "Autorizar acesso administrativo"
+                  : "Autorizar conexão"}
           </button>
         </form>
       ) : null}
