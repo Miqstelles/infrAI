@@ -40,6 +40,7 @@ import {
 } from "./deployment.contracts.js";
 import { SsoService, reauthenticate } from "./sso.service.js";
 import { DeploymentIdentity } from "./deployment-identity.js";
+import { LambdaArtifactBucket } from "./lambda-artifacts.js";
 
 export type CloudConnection = {
   id: string;
@@ -344,6 +345,23 @@ export class DeploymentCloud {
     credentials: Awaited<ReturnType<DeploymentCloud["assume"]>>,
   ) {
     return new S3Client({ region: connection.region, credentials });
+  }
+  async publishLambdaArtifact(
+    connection: CloudConnection,
+    environmentId: string,
+    zip: Uint8Array,
+    nodeHandlers: string[],
+  ) {
+    const credentials = await this.assume(connection);
+    const s3 = this.s3(connection, credentials);
+    try {
+      return await new LambdaArtifactBucket(s3, {
+        ...connection,
+        environmentId,
+      }).publish(zip, nodeHandlers);
+    } finally {
+      s3.destroy();
+    }
   }
   async prepare(
     connection: CloudConnection,

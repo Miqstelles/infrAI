@@ -25,7 +25,9 @@ export async function apiRequest<T>(
           : timeout
         : (init.signal ?? null),
       headers: {
-        "Content-Type": "application/json",
+        ...(init.body instanceof FormData
+          ? {}
+          : { "Content-Type": "application/json" }),
         ...init.headers,
         Authorization: `Bearer ${data.session.access_token}`,
       },

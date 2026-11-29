@@ -8,6 +8,11 @@ import { buildStaticSite, publishStaticSite } from "./site-publisher.js";
 import { SiteError } from "./site-assets.js";
 import { RunnerInputError } from "./deployment-runner-protocol.js";
 import {
+  InvalidLambdaArtifact,
+  lambdaBucketName,
+  verifyLambdaArtifact,
+} from "./lambda-artifacts.js";
+import {
   redactTerraformPlan,
   terraformApplyErrors,
 } from "./terraform-plan-log.js";
@@ -295,6 +300,7 @@ export function parseDeploymentManifest(manifest: unknown) {
     artifactId: input.artifactId,
     sourceKind: input.sourceKind,
     ...(input.site ? { site: input.site } : {}),
+    ...(input.lambdaArtifact ? { lambdaArtifact: input.lambdaArtifact } : {}),
   });
   if (
     input.contentHash !== snapshotHash(snapshot) ||
@@ -302,6 +308,15 @@ export function parseDeploymentManifest(manifest: unknown) {
     String(snapshot.variables.aws_region) !== input.region
   )
     throw new RunnerInputError("PLAN_MISMATCH", "snapshot");
+  if (input.lambdaArtifact) {
+    const environmentId = input.stateKey.split("/")[1]!;
+    if (
+      input.lambdaArtifact.bucket !==
+        lambdaBucketName({ ...input, environmentId }) ||
+      input.lambdaArtifact.key !== `packages/${input.lambdaArtifact.hash}.zip`
+    )
+      throw new RunnerInputError("PLAN_MISMATCH", "snapshot");
+  }
   return { input, snapshot };
 }
 
@@ -387,6 +402,17 @@ export async function executeDeployment(
   };
   let directory: string | undefined;
   try {
+    if (input.lambdaArtifact && input.operation === "DEPLOY") {
+      await progress("Verificando o ZIP da Lambda no bucket privado.");
+      try {
+        await verifyLambdaArtifact(s3, input.accountId, input.lambdaArtifact);
+      } catch (error) {
+        if (error instanceof InvalidLambdaArtifact) throw error;
+        throw new InvalidLambdaArtifact(
+          "O ZIP da Lambda não está acessível no bucket privado. Envie o pacote novamente antes de implantar.",
+        );
+      }
+    }
     if (input.site && input.operation === "DEPLOY" && input.phase === "plan") {
       if (
         !input.siteBuild ||
@@ -761,12 +787,18 @@ export async function executeDeployment(
     result.errorCode =
       error instanceof SiteError
         ? error.code
-        : error instanceof InvalidAwsConfiguration
-          ? "AWS_CONFIGURATION_INVALID"
-          : error instanceof Error && error.message === "PLAN_MISMATCH"
-            ? "PLAN_MISMATCH"
-            : "TERRAFORM_FAILED";
-    if (error instanceof SiteError || error instanceof InvalidAwsConfiguration)
+        : error instanceof InvalidLambdaArtifact
+          ? "LAMBDA_ARTIFACT_UNAVAILABLE"
+          : error instanceof InvalidAwsConfiguration
+            ? "AWS_CONFIGURATION_INVALID"
+            : error instanceof Error && error.message === "PLAN_MISMATCH"
+              ? "PLAN_MISMATCH"
+              : "TERRAFORM_FAILED";
+    if (
+      error instanceof SiteError ||
+      error instanceof InvalidAwsConfiguration ||
+      error instanceof InvalidLambdaArtifact
+    )
       logs.push(error.message.slice(0, 500));
     if (
       input.phase === "plan" &&

@@ -1,5 +1,6 @@
 import {
   Body,
+  BadRequestException,
   Controller,
   Get,
   Header,
@@ -7,7 +8,10 @@ import {
   ParseUUIDPipe,
   Post,
   UseGuards,
+  UseInterceptors,
+  UploadedFile,
 } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
 import { z } from "zod";
 import { SupabaseJwtGuard } from "../auth/supabase-jwt.guard.js";
 import {
@@ -23,20 +27,48 @@ import {
   planInput,
   deployInput,
 } from "./deployment.contracts.js";
+import { maxLambdaZipBytes } from "./lambda-artifacts.js";
 
 @Controller("projects/:projectId/deployments")
 @UseGuards(SupabaseJwtGuard)
 export class DeploymentsController {
   constructor(private readonly deployments: DeploymentsService) {}
-  @Post("deploy") deploy(
+  @Post("deploy")
+  @UseInterceptors(
+    FileInterceptor("lambdaZip", {
+      limits: {
+        fileSize: maxLambdaZipBytes,
+        files: 1,
+        fields: 1,
+        fieldSize: 250000,
+      },
+    }),
+  )
+  deploy(
     @CurrentUser() user: AuthenticatedUser,
     @Param("projectId", ParseUUIDPipe) projectId: string,
     @Body() body: unknown,
+    @UploadedFile() file?: { buffer: Buffer },
   ) {
+    let input = body;
+    if (file) {
+      const fields = parseInput(
+        z.strictObject({ deployment: z.string() }),
+        body,
+      );
+      try {
+        input = JSON.parse(fields.deployment);
+      } catch {
+        throw new BadRequestException(
+          "Os dados do deploy precisam ser JSON válido.",
+        );
+      }
+    }
     return this.deployments.deploy(
       user.id,
       projectId,
-      parseInput(deployInput, body),
+      parseInput(deployInput, input),
+      file?.buffer,
     );
   }
   @Get() status(

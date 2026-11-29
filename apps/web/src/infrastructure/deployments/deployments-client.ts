@@ -57,6 +57,11 @@ export type DeploymentState = {
     id: string;
     sourceKind: "terraform" | "codebase";
     createdAt: string;
+    lambdaArtifact?: {
+      bucketVariable: string;
+      keyVariable: string;
+      nodeHandlers: string[];
+    };
     requiredVariables?: Array<{
       name: string;
       type: string;
@@ -115,6 +120,6 @@ export function deploymentMutation<T = unknown>(
 ) {
   return apiRequest<T>(`${deploymentPath(projectId)}${path}`, {
     method: "POST",
-    body: JSON.stringify(body),
+    body: body instanceof FormData ? body : JSON.stringify(body),
   });
 }

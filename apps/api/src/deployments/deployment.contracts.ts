@@ -102,6 +102,13 @@ export const snapshotSchema = z.strictObject({
   artifactId: z.uuid(),
   sourceKind: z.enum(["terraform", "codebase"]),
   site: siteSourceSchema.optional(),
+  lambdaArtifact: z
+    .strictObject({
+      bucket: z.string().regex(/^infrai-lambda-\d{12}-[a-f0-9]{24}$/),
+      key: z.string().regex(/^packages\/[a-f0-9]{64}\.zip$/),
+      hash: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .optional(),
 });
 export type DeploymentSnapshot = z.infer<typeof snapshotSchema>;
 export const changesSchema = z
@@ -159,6 +166,7 @@ export const resultSchema = z.strictObject({
     .enum([
       "TERRAFORM_FAILED",
       "AWS_CONFIGURATION_INVALID",
+      "LAMBDA_ARTIFACT_UNAVAILABLE",
       "RUNNER_FAILED",
       "RUNNER_INPUT_INVALID",
       "RUNNER_MANIFEST_UNAVAILABLE",

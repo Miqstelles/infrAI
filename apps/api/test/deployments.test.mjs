@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID, generateKeyPairSync } from "node:crypto";
 import { decodeJwt, jwtVerify, createLocalJWKSet } from "jose";
 import { writeFile, readFile } from "node:fs/promises";
+import { strToU8, zipSync } from "fflate";
 import { join } from "node:path";
 import { S3Client } from "@aws-sdk/client-s3";
 import { DeploymentsService } from "../dist/deployments/deployments.service.js";
@@ -34,6 +35,10 @@ import { awsBootstrap } from "../dist/deployments/aws-bootstrap.js";
 import { PROVIDER_HCL } from "../dist/terraform/dynamic-files.js";
 import { digest } from "../dist/terraform/aws-template.js";
 import { validateAwsDeploymentPlan } from "../dist/deployments/aws-deployment-inputs.js";
+import {
+  LambdaArtifactBucket,
+  lambdaBucketName,
+} from "../dist/deployments/lambda-artifacts.js";
 
 const key = Buffer.alloc(32, 7);
 const issuer = "https://infrai.example.test/v1/deployments/oidc";
@@ -410,6 +415,118 @@ test("should refuse unvalidated artifacts before starting any cloud operation", 
   assert.equal(f.mockRepository.createRun.mock.callCount(), 0);
 });
 
+test("should stage an uploaded Lambda package and pin its bucket and key before queuing the plan", async () => {
+  const f = fixture();
+  f.files.push({
+    path: "infra/terraform/lambda.tf",
+    content: `variable "lambda_s3_bucket" { type = string }
+variable "lambda_s3_key" { type = string }
+resource "aws_lambda_function" "app" {
+  runtime = "nodejs22.x"
+  handler = "index.handler"
+  s3_bucket = var.lambda_s3_bucket
+  s3_key = var.lambda_s3_key
+}`,
+  });
+  const zip = zipSync({
+    "index.mjs": strToU8("export const handler = () => ({});"),
+  });
+  const hash = sha256(zip);
+  const artifact = {
+    bucket: lambdaBucketName({
+      ...f.env.connection,
+      environmentId: f.environmentId,
+    }),
+    key: `packages/${hash}.zip`,
+    hash,
+  };
+  f.mockCloud.publishLambdaArtifact = mock.fn(async () => artifact);
+  f.mockRepository.list = async () => ({ project: { name: "demo" } });
+  await f.target.deploy(
+    f.ownerId,
+    f.projectId,
+    {
+      kind: "infrastructure",
+      artifactId: f.artifactId,
+      sourceKind: "terraform",
+      environmentId: f.environmentId,
+      variables: {},
+      reviewPlan: true,
+    },
+    zip,
+  );
+  assert.deepEqual(f.mockCloud.publishLambdaArtifact.mock.calls[0].arguments, [
+    f.env.connection,
+    f.environmentId,
+    zip,
+    ["index.handler"],
+  ]);
+  const saved = f.mockRepository.createRun.mock.calls[0].arguments[3];
+  const snapshot = openSnapshot(saved.snapshot, key, f.environmentId);
+  assert.equal(snapshot.variables.lambda_s3_bucket, artifact.bucket);
+  assert.equal(snapshot.variables.lambda_s3_key, artifact.key);
+  assert.deepEqual(snapshot.lambdaArtifact, artifact);
+  assert.equal(saved.contentHash, snapshotHash(snapshot));
+  assert.equal(saved.autoDeployBy, undefined);
+});
+
+test("should provision private regional Lambda storage and avoid overwriting a staged ZIP", async () => {
+  const f = fixture();
+  const scope = { ...f.env.connection, environmentId: f.environmentId };
+  const zip = zipSync({
+    "index.mjs": strToU8("export const handler = () => ({});"),
+  });
+  const checksum = Buffer.from(sha256(zip), "hex").toString("base64");
+  let exists = false;
+  let stored = false;
+  const send = mock.fn(async (command) => {
+    switch (command.constructor.name) {
+      case "HeadBucketCommand":
+        if (!exists) throw { $metadata: { httpStatusCode: 404 } };
+        return { BucketRegion: "sa-east-1" };
+      case "CreateBucketCommand":
+        exists = true;
+        assert.equal(command.input.ObjectOwnership, "BucketOwnerEnforced");
+        assert.equal(
+          command.input.CreateBucketConfiguration.LocationConstraint,
+          "sa-east-1",
+        );
+        return {};
+      case "PutPublicAccessBlockCommand":
+        assert.ok(
+          Object.values(command.input.PublicAccessBlockConfiguration).every(
+            Boolean,
+          ),
+        );
+        return {};
+      case "PutObjectCommand":
+        assert.equal(command.input.ChecksumSHA256, checksum);
+        assert.equal(command.input.IfNoneMatch, "*");
+        if (stored) throw { $metadata: { httpStatusCode: 412 } };
+        stored = true;
+        return {};
+      case "HeadObjectCommand":
+        return { ChecksumSHA256: checksum };
+      default:
+        return {};
+    }
+  });
+  const bucket = new LambdaArtifactBucket({ send }, scope);
+  await assert.rejects(
+    bucket.publish(zip, ["missing.handler"]),
+    /não contém o módulo/,
+  );
+  assert.equal(send.mock.callCount(), 0);
+  const first = await bucket.publish(zip, ["index.handler"]);
+  assert.deepEqual(await bucket.publish(zip, ["index.handler"]), first);
+  assert.equal(
+    send.mock.calls.filter(
+      ({ arguments: [c] }) => c.constructor.name === "CreateBucketCommand",
+    ).length,
+    1,
+  );
+});
+
 test("should destroy from the saved environment snapshot rather than new client inputs", async () => {
   // Arrange
   const f = fixture();
@@ -723,6 +840,34 @@ function runnerFixture() {
   };
   return { ...f, input };
 }
+
+test("should stop before Terraform when the staged Lambda ZIP checksum changed", async (t) => {
+  const f = runnerFixture();
+  const hash = "b".repeat(64);
+  const artifact = {
+    bucket: lambdaBucketName({ ...f.input, environmentId: f.environmentId }),
+    key: `packages/${hash}.zip`,
+    hash,
+  };
+  f.snapshot.lambdaArtifact = artifact;
+  f.input.lambdaArtifact = artifact;
+  f.input.contentHash = snapshotHash(f.snapshot);
+  let report;
+  t.mock.method(S3Client.prototype, "send", async (command) => {
+    if (command.constructor.name === "HeadObjectCommand") {
+      assert.equal(command.input.Bucket, artifact.bucket);
+      assert.equal(command.input.Key, artifact.key);
+      return { ChecksumSHA256: "wrong" };
+    }
+    if (command.input.Key.endsWith("result.json"))
+      report = resultSchema.parse(JSON.parse(command.input.Body));
+    return {};
+  });
+  const command = mock.fn();
+  assert.equal(await executeDeployment(f.input, command), false);
+  assert.equal(command.mock.callCount(), 0);
+  assert.equal(report.errorCode, "LAMBDA_ARTIFACT_UNAVAILABLE");
+});
 
 test("should save a destruction plan without applying or leaking secret variables", async (t) => {
   // Arrange

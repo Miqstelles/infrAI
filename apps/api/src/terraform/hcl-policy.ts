@@ -48,6 +48,11 @@ export async function inspectDeploymentFiles(
     sensitive: boolean;
   }> = [];
   const bucketVariables = new Map<string, string[]>();
+  const lambdaCode: Array<{
+    bucketVariable: string;
+    keyVariable: string;
+    nodeHandler?: string | undefined;
+  }> = [];
   const normalized: ArtifactFile[] = [];
   const invalidTagCharacters = JSON.stringify(
     "/[^\\p{L}\\p{N}\\p{Z}_.:/=+@-]/",
@@ -78,11 +83,35 @@ export async function inspectDeploymentFiles(
               });
           }
           const resource = resourceIdentity(block);
+          if (
+            resource?.type === "aws_lambda_function" &&
+            !attrs.has("image_uri") &&
+            !attrs.has("s3_object_version") &&
+            (!attrs.has("package_type") ||
+              attrs.get("package_type")?.text === '"Zip"')
+          ) {
+            const bucketVariable = directVariable(attrs.get("s3_bucket")?.text);
+            const keyVariable = directVariable(attrs.get("s3_key")?.text);
+            if (
+              bucketVariable &&
+              keyVariable &&
+              bucketVariable !== keyVariable
+            ) {
+              const handler = attrs
+                .get("handler")
+                ?.text.match(/^"([\w./$-]+)"$/)?.[1];
+              lambdaCode.push({
+                bucketVariable,
+                keyVariable,
+                nodeHandler: attrs.get("runtime")?.text.startsWith('"nodejs')
+                  ? handler
+                  : undefined,
+              });
+            }
+          }
           if (resource?.type !== "aws_s3_bucket") continue;
           const name = attrs.get("bucket")?.text;
-          const variable =
-            name?.match(/^var\.([a-zA-Z_][a-zA-Z0-9_]*)$/)?.[1] ??
-            name?.match(/^"\$\{\s*var\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\}"$/)?.[1];
+          const variable = directVariable(name);
           if (
             variable &&
             !attrs.has("for_each") &&
@@ -113,7 +142,39 @@ export async function inspectDeploymentFiles(
   } finally {
     parser.delete();
   }
-  return { files: normalized, requiredVariables, bucketVariables };
+  const [firstCode] = lambdaCode;
+  const lambdaArtifact =
+    firstCode &&
+    !bucketVariables.has(firstCode.bucketVariable) &&
+    lambdaCode.every(
+      ({ bucketVariable, keyVariable }) =>
+        bucketVariable === firstCode.bucketVariable &&
+        keyVariable === firstCode.keyVariable,
+    )
+      ? {
+          bucketVariable: firstCode.bucketVariable,
+          keyVariable: firstCode.keyVariable,
+          nodeHandlers: [
+            ...new Set(
+              lambdaCode.flatMap(({ nodeHandler }) =>
+                nodeHandler ? [nodeHandler] : [],
+              ),
+            ),
+          ],
+        }
+      : undefined;
+  return {
+    files: normalized,
+    requiredVariables,
+    bucketVariables,
+    lambdaArtifact,
+  };
+}
+function directVariable(expression: string | undefined) {
+  return (
+    expression?.match(/^var\.([a-zA-Z_][a-zA-Z0-9_]*)$/)?.[1] ??
+    expression?.match(/^"\$\{\s*var\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\}"$/)?.[1]
+  );
 }
 const knownSecret =
   /-----BEGIN .*PRIVATE KEY|\bAKIA[A-Z0-9]{16}\b|\bgh[pousr]_[A-Za-z0-9_]{16,}\b|\bgithub_pat_[A-Za-z0-9_]+/;

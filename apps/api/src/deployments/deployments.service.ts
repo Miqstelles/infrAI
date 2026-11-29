@@ -39,18 +39,24 @@ import { validDynamicFiles } from "../terraform/dynamic-files.js";
 import { checkedBundle } from "../codebase/terraform-bundle.js";
 import { ProjectsRepository } from "../projects/projects.repository.js";
 import { logEvent } from "../observability/logging.js";
+import { InvalidLambdaArtifact } from "./lambda-artifacts.js";
 import type { z } from "zod";
 
-async function requiredUserVariables(
+async function deploymentArtifactInputs(
   files: Array<{ path: string; content: string }>,
 ) {
   const configuration = await inspectDeploymentFiles(files);
   const automatic = new Set(
     automaticBucketVariables(configuration).map((variable) => variable.name),
   );
-  return configuration.requiredVariables.filter(
-    (variable) => !automatic.has(variable.name),
-  );
+  return {
+    requiredVariables: configuration.requiredVariables.filter(
+      (variable) => !automatic.has(variable.name),
+    ),
+    ...(configuration.lambdaArtifact
+      ? { lambdaArtifact: configuration.lambdaArtifact }
+      : {}),
+  };
 }
 
 @Injectable()
@@ -124,6 +130,11 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         type: string;
         sensitive: boolean;
       }>;
+      lambdaArtifact?: {
+        bucketVariable: string;
+        keyVariable: string;
+        nodeHandlers: string[];
+      };
     }> = [];
     for (const candidate of candidates.terraform) {
       const report = candidate.validationReport as {
@@ -142,7 +153,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
           id: candidate.id,
           sourceKind: "terraform",
           createdAt: candidate.createdAt,
-          requiredVariables: await requiredUserVariables(report.files),
+          ...(await deploymentArtifactInputs(report.files)),
         });
     }
     const codebase = candidates.codebase;
@@ -157,9 +168,9 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
             id: codebase.id,
             sourceKind: "codebase",
             createdAt: codebase.createdAt,
-            requiredVariables: await requiredUserVariables(
+            ...(await deploymentArtifactInputs(
               codebase.files as Array<{ path: string; content: string }>,
-            ),
+            )),
           });
       } catch {
         /* Unvalidated bundles are not executable. */
@@ -260,6 +271,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
       settings?: z.infer<typeof siteSettingsSchema>;
       projectName: string;
       reviewPlan?: boolean;
+      lambdaZip?: Uint8Array;
     },
   ) {
     const { key } = this.cloud.settings();
@@ -337,14 +349,21 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         )
         .filter((file) => file.path.startsWith("infra/terraform/"));
       const configuration = await inspectDeploymentFiles(tfFiles, true);
-      const previous = env.lastSnapshot
-        ? openSnapshot(env.lastSnapshot, key, env.id).variables
-        : {};
+      const previousSnapshot = env.lastSnapshot
+        ? openSnapshot(env.lastSnapshot, key, env.id)
+        : undefined;
+      const previous = previousSnapshot?.variables ?? {};
       const variables: Record<string, unknown> = {
         ...(automatic ? previous : {}),
         ...input.variables,
         aws_region: env.connection.region,
       };
+      const lambdaCode = configuration.lambdaArtifact;
+      const lambdaZip = automatic?.lambdaZip;
+      if (lambdaZip && !lambdaCode)
+        throw new ConflictException(
+          "O Terraform selecionado precisa declarar o bucket e a chave da Lambda como variáveis de entrada.",
+        );
       try {
         fillBucketNames(configuration, env, variables, previous);
       } catch (error) {
@@ -370,30 +389,68 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
           if (!Object.hasOwn(variables, variable.name) && known[variable.name])
             variables[variable.name] = known[variable.name]!;
         const missing = configuration.requiredVariables.filter(
-          (v) => !Object.hasOwn(variables, v.name),
+          (v) =>
+            !Object.hasOwn(variables, v.name) &&
+            !(
+              lambdaZip &&
+              (v.name === lambdaCode?.bucketVariable ||
+                v.name === lambdaCode?.keyVariable)
+            ),
         );
         if (missing.length)
           throw new ConflictException(
             `Preencha as variáveis obrigatórias para fazer o deploy: ${missing.map((v) => v.name).join(", ")}.`,
           );
       }
+      let lambdaArtifact = previousSnapshot?.lambdaArtifact;
+      if (lambdaZip && lambdaCode) {
+        try {
+          lambdaArtifact = await this.cloud.publishLambdaArtifact(
+            env.connection,
+            env.id,
+            lambdaZip,
+            lambdaCode.nodeHandlers,
+          );
+        } catch (error) {
+          if (error instanceof InvalidLambdaArtifact)
+            throw new ConflictException(error.message);
+          logEvent("warn", "deployment.lambda_artifact_upload_failed", {
+            projectId,
+          });
+          throw new ConflictException(
+            "A AWS não conseguiu criar o bucket privado ou guardar o ZIP da Lambda. Confira as permissões S3 da conexão.",
+          );
+        }
+        variables[lambdaCode.bucketVariable] = lambdaArtifact.bucket;
+        variables[lambdaCode.keyVariable] = lambdaArtifact.key;
+      }
+      if (
+        !lambdaCode ||
+        variables[lambdaCode.bucketVariable] !== lambdaArtifact?.bucket ||
+        variables[lambdaCode.keyVariable] !== lambdaArtifact?.key
+      )
+        lambdaArtifact = undefined;
       snapshot = snapshotSchema.parse({
         files: configuration.files,
         variables,
         artifactId: input.artifactId,
         sourceKind: input.sourceKind,
+        ...(lambdaArtifact ? { lambdaArtifact } : {}),
       });
       if (automatic?.settings) {
         if (!this.source)
           throw new ConflictException(
             "A publicação do frontend ainda não está habilitada.",
           );
-        snapshot.site = await this.source.pin(
-          ownerId,
-          projectId,
-          automatic.settings,
-          input.sourceKind === "codebase" ? files : undefined,
-        );
+        snapshot = snapshotSchema.parse({
+          ...snapshot,
+          site: await this.source.pin(
+            ownerId,
+            projectId,
+            automatic.settings,
+            input.sourceKind === "codebase" ? files : undefined,
+          ),
+        });
       }
     }
     const run = await this.repository.createRun(
@@ -417,8 +474,13 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
     ownerId: string,
     projectId: string,
     input: z.infer<typeof deployInput>,
+    lambdaZip?: Uint8Array,
   ) {
     this.cloud.settings();
+    if (lambdaZip && input.kind !== "infrastructure")
+      throw new ConflictException(
+        "Envie o ZIP da Lambda no deploy de infraestrutura.",
+      );
     const state = await this.repository.list(ownerId, projectId);
     let environmentId = input.environmentId;
     if (!environmentId) {
@@ -500,6 +562,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         ...(settings ? { settings } : {}),
         ...(input.reviewPlan ? { reviewPlan: true } : {}),
         projectName: state.project.name,
+        ...(lambdaZip ? { lambdaZip } : {}),
       },
     );
     return { ...run, environmentId };
