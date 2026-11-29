@@ -18,6 +18,7 @@ import {
 import styles from "./deployments.module.css";
 
 const relative = new Intl.RelativeTimeFormat("pt-BR", { numeric: "auto" });
+const applyLogPrefix = "Terraform apply: ";
 
 export function timeAgo(date: string) {
   const seconds = Math.round((new Date(date).getTime() - Date.now()) / 1000);
@@ -138,6 +139,7 @@ export function failureMessage(run: DeploymentRun) {
       (line) =>
         !line.startsWith("Logs privados do build: ") &&
         !line.startsWith("Inventário privado da destruição: ") &&
+        !line.startsWith(applyLogPrefix) &&
         !line.startsWith("A operação não foi concluída."),
     ) ??
     "A operação falhou. Confira os registros da execução antes de tentar novamente."
@@ -266,12 +268,31 @@ export function RunBody({
   const expired =
     !!run.planExpiresAt && new Date(run.planExpiresAt).getTime() <= Date.now();
   const endpoint = deploymentEndpoint(run);
+  const applyLog = run.logs
+    .filter((line) => line.startsWith(applyLogPrefix))
+    .map((line) => line.slice(applyLogPrefix.length))
+    .join("");
+  const executionLogs = run.logs.filter(
+    (line) => !line.startsWith(applyLogPrefix),
+  );
   return (
     <div className={styles.runBody}>
       {run.errorCode ? (
         <p className={styles.error}>
           {failureMessage(run)} <small>Referência: {run.errorCode}</small>
         </p>
+      ) : null}
+      {applyLog ? (
+        <details open>
+          <summary>Detalhes da falha no Terraform apply</summary>
+          <pre
+            className={styles.planLog}
+            aria-label="Saída da falha no Terraform apply"
+            tabIndex={0}
+          >
+            {applyLog}
+          </pre>
+        </details>
       ) : null}
       {endpoint ? (
         <p className={styles.runEndpoint}>
@@ -338,9 +359,9 @@ export function RunBody({
           planSaved={!!run.planHash}
           visible={logsOpen && run.status !== "PLANNING"}
         />
-        {run.logs.length ? (
+        {executionLogs.length ? (
           <ol className={styles.logs}>
-            {run.logs.map((line, index) => (
+            {executionLogs.map((line, index) => (
               <li key={index}>
                 <DeploymentLog line={line} />
               </li>

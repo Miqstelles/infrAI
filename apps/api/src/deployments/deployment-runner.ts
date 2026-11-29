@@ -7,7 +7,10 @@ import { logEvent, errorFields } from "../observability/logging.js";
 import { buildStaticSite, publishStaticSite } from "./site-publisher.js";
 import { SiteError } from "./site-assets.js";
 import { RunnerInputError } from "./deployment-runner-protocol.js";
-import { redactTerraformPlan } from "./terraform-plan-log.js";
+import {
+  redactTerraformPlan,
+  terraformApplyErrors,
+} from "./terraform-plan-log.js";
 import {
   InvalidAwsConfiguration,
   validateAwsDeploymentPlan,
@@ -103,8 +106,8 @@ export async function terraformCommand(
   env: NodeJS.ProcessEnv,
   timeout = 40 * 60000,
   onProgress?: (message: string) => void,
-) {
-  return new Promise<{ code: number; stdout: string }>((resolve, reject) => {
+): Promise<{ code: number; stdout: string; stderr?: string }> {
+  return new Promise((resolve, reject) => {
     const child = spawn("terraform", args, {
       cwd: directory,
       env,
@@ -165,7 +168,7 @@ export async function terraformCommand(
       if (exceeded) reject(new Error("TERRAFORM_FAILED"));
       else {
         if (code !== 0) onProgress?.(terraformFailure(stderr + "\n" + stdout));
-        resolve({ code: code ?? 1, stdout });
+        resolve({ code: code ?? 1, stdout, stderr });
       }
     });
   });
@@ -691,7 +694,39 @@ export async function executeDeployment(
           void progress(message).catch(() => {});
         },
       );
-      if (applied.code !== 0) throw new Error("TERRAFORM_FAILED");
+      if (applied.code !== 0) {
+        const diagnostics = terraformApplyErrors(
+          applied.stdout,
+          applied.stderr ?? "",
+        );
+        if (diagnostics) {
+          try {
+            // The hash-checked plan supplies sensitive value masks for the error text.
+            const shown = await command(
+              directory,
+              ["show", "-json", "tfplan"],
+              env,
+              15000,
+            );
+            if (shown.code === 0) {
+              const safe = redactTerraformPlan(
+                diagnostics,
+                JSON.parse(shown.stdout),
+                input.credentials,
+              );
+              const excerpt =
+                safe.length > 12000
+                  ? `${safe.slice(0, 12000)}\n[Diagnóstico truncado]`
+                  : safe;
+              for (const part of excerpt.match(/[\s\S]{1,480}/g) ?? [])
+                logs.push(`Terraform apply: ${part}`);
+            }
+          } catch {
+            // The apply result still has its categorized failure when redaction fails.
+          }
+        }
+        throw new Error("TERRAFORM_FAILED");
+      }
       if (input.operation === "DEPLOY" && !input.site) {
         result.apiUrl = apiUrlFromApply(applied.stdout);
       } else if (input.operation === "DEPLOY" && input.site) {

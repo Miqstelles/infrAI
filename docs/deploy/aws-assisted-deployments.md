@@ -42,7 +42,7 @@ Uma policy sem IAM, como PowerUserAccess, não é suficiente para criar a role i
 
 ## Logs e travamentos
 
-O Railway recebe eventos de recebimento, início, etapa e conclusão com `runId`/IDs da fila. O painel acompanha progresso salvo no S3 e erros categorizados. stdout/stderr bruto do Terraform e do build não é publicado no painel ou Railway, pois pode conter segredos. Os logs completos do build ficam cifrados no bucket privado da própria conta, em `runs/<runId>/site/logs/`, com um link para o console S3 no histórico; seguem a expiração de sete dias dos artefatos. O backend S3 usa `allowed_account_ids`; o argumento incompatível `expected_bucket_owner` foi removido do comando Terraform (as chamadas SDK S3 continuam verificando `ExpectedBucketOwner`).
+O Railway recebe eventos de recebimento, início, etapa e conclusão com `runId`/IDs da fila. O painel acompanha progresso salvo no S3 e erros categorizados. Quando o `terraform apply` falha, a tela de deploy exibe os diagnósticos filtrados na execução, com os valores sensíveis do plano ocultados. A saída bruta do Terraform e do build pode conter segredos e fica fora do painel e do Railway. Os logs completos do build ficam cifrados no bucket privado da própria conta, em `runs/<runId>/site/logs/`, com um link para o console S3 no histórico; seguem a expiração de sete dias dos artefatos. O backend S3 usa `allowed_account_ids`; o argumento incompatível `expected_bucket_owner` foi removido do comando Terraform (as chamadas SDK S3 continuam verificando `ExpectedBucketOwner`).
 
 O pool PostgreSQL tem limites de conexão/consulta e TCP keepalive, evitando espera indefinida por conexão. Isso limita o travamento observado antes da claim, sem afirmar que a causa histórica da conexão presa foi provada.
 

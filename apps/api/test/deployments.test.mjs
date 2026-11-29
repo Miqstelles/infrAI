@@ -1114,6 +1114,68 @@ test("should report only the public API URL from a successful deploy", async (t)
   }
 });
 
+test("should save sanitized Terraform apply errors without source snippets or output values", async (t) => {
+  const f = runnerFixture();
+  f.input.phase = "apply";
+  f.input.prefix = `runs/${f.run.id}/apply`;
+  f.input.planHash = sha256("approved");
+  let report;
+  t.mock.method(S3Client.prototype, "send", async (command) => {
+    if (command.constructor.name === "GetObjectCommand")
+      return {
+        Body: { transformToByteArray: async () => Buffer.from("approved") },
+      };
+    if (command.input.Key.endsWith("result.json"))
+      report = resultSchema.parse(JSON.parse(command.input.Body));
+    return {};
+  });
+  const command = mock.fn(async (_directory, [action]) => {
+    if (action === "show")
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          variables: { pin: { value: 2035 } },
+          configuration: {
+            root_module: { variables: { pin: { sensitive: true } } },
+          },
+        }),
+      };
+    if (action !== "apply") return { code: 0, stdout: "" };
+    return {
+      code: 1,
+      stdout: [
+        { type: "outputs", outputs: { raw: "output-must-not-leak" } },
+        {
+          type: "diagnostic",
+          diagnostic: {
+            severity: "error",
+            summary: "creating S3 Bucket (example)",
+            detail:
+              "S3 CreateBucket: InvalidBucketName (request ID 123). PIN 2035, credential temporary-secret.",
+            snippet: { code: "snippet-must-not-leak" },
+          },
+        },
+      ]
+        .map(JSON.stringify)
+        .join("\n"),
+      stderr: "debug-must-not-leak",
+    };
+  });
+
+  assert.equal(await executeDeployment(f.input, command), false);
+  assert.equal(report.errorCode, "TERRAFORM_FAILED");
+  const logs = report.logs.join("\n");
+  assert.match(
+    logs,
+    /Terraform apply: creating S3 Bucket \(example\)\nS3 CreateBucket: InvalidBucketName/,
+  );
+  assert.doesNotMatch(logs, /2035|temporary-secret|must-not-leak/);
+  assert.deepEqual(
+    command.mock.calls.map((call) => call.arguments[1][0]),
+    ["init", "apply", "show"],
+  );
+});
+
 test("should reject an altered snapshot before contacting AWS or Terraform", async () => {
   // Arrange
   const f = runnerFixture();
