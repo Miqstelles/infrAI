@@ -32,6 +32,8 @@ import {
   planLogKey,
   planLogSchema,
   changesSchema,
+  apiUrlSchema,
+  resultSchema,
   type DeploymentSnapshot,
 } from "./deployment.contracts.js";
 
@@ -300,6 +302,30 @@ export function parseDeploymentManifest(manifest: unknown) {
   return { input, snapshot };
 }
 
+function apiUrlFromApply(stdout: string) {
+  // Apply emits a JSON object per line, with root outputs at the end.
+  for (const line of stdout.trimEnd().split("\n").reverse()) {
+    let event: unknown;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!event || typeof event !== "object" || !("type" in event)) continue;
+    if (event.type !== "outputs" || !("outputs" in event)) continue;
+    const outputs = event.outputs as Record<
+      string,
+      { sensitive?: unknown; value?: unknown } | undefined
+    > | null;
+    const output =
+      outputs?.api_url ?? outputs?.api_base_url ?? outputs?.api_endpoint;
+    if (output?.sensitive === false)
+      return apiUrlSchema.safeParse(output.value).data;
+    return undefined;
+  }
+  return undefined;
+}
+
 export async function executeDeployment(
   manifest: unknown,
   command = terraformCommand,
@@ -348,18 +374,7 @@ export async function executeDeployment(
       .then(() => {});
     return writes;
   };
-  const result: {
-    runId: string;
-    phase: "plan" | "apply";
-    success: boolean;
-    contentHash: string;
-    planHash?: string;
-    changes: z.infer<typeof changesSchema>;
-    logs: string[];
-    errorCode?: string;
-    siteUrl?: string;
-    siteBuildHash?: string;
-  } = {
+  const result: z.infer<typeof resultSchema> = {
     runId: input.runId,
     phase: input.phase,
     success: false,
@@ -677,7 +692,9 @@ export async function executeDeployment(
         },
       );
       if (applied.code !== 0) throw new Error("TERRAFORM_FAILED");
-      if (input.site && input.operation === "DEPLOY") {
+      if (input.operation === "DEPLOY" && !input.site) {
+        result.apiUrl = apiUrlFromApply(applied.stdout);
+      } else if (input.operation === "DEPLOY" && input.site) {
         const state = await command(directory, ["show", "-json"], env, 60000);
         if (state.code !== 0)
           throw new SiteError(

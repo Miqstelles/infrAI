@@ -33,6 +33,7 @@ export type DeploymentRun = {
   approvedAt: string | null;
   planExpiresAt: string | null;
   siteUrl?: string | null;
+  apiUrl?: string | null;
   autoDeployBy?: string | null;
   phase?: string;
   executionStartedAt?: string | null;
@@ -67,6 +68,12 @@ export const activeDeployment = (run: DeploymentRun) =>
   ["PLANNING", "APPLYING", "AWAITING_APPROVAL", "RECOVERY_REQUIRED"].includes(
     run.status,
   );
+export function deploymentEndpoint(run: DeploymentRun | undefined) {
+  if (run?.status !== "SUCCEEDED" || run.operation !== "DEPLOY") return null;
+  if (run.siteUrl) return { label: "URL do site", url: run.siteUrl };
+  if (run.apiUrl) return { label: "URL da API", url: run.apiUrl };
+  return null;
+}
 export function deploymentStatus(status: string) {
   return (
     (

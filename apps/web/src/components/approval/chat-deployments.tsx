@@ -6,6 +6,7 @@ import { Rocket } from "lucide-react";
 import { useApiResource } from "../../infrastructure/agent/use-api-resource";
 import {
   activeDeployment,
+  deploymentEndpoint,
   deploymentPath,
   deploymentStatus,
   type DeploymentState,
@@ -45,10 +46,8 @@ export function ChatDeployments({
           const latest = runs[0];
           if (!latest) return null;
           const deployed = runs.find((run) => run.status === "SUCCEEDED");
-          const siteUrl =
-            hasResources && !needsReview && deployed?.operation === "DEPLOY"
-              ? deployed.siteUrl
-              : null;
+          const endpoint =
+            hasResources && !needsReview ? deploymentEndpoint(deployed) : null;
           return (
             <li key={id} className={styles.check}>
               <Rocket size={16} aria-hidden="true" />
@@ -58,15 +57,18 @@ export function ChatDeployments({
                   · {name}
                 </strong>
                 <div>{deploymentStatus(latest.status)}</div>
-                {siteUrl ? (
-                  <a
-                    className="text-link"
-                    href={siteUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Abrir site publicado
-                  </a>
+                {endpoint ? (
+                  <div className={styles.deploymentEndpoint}>
+                    <div>{endpoint.label}</div>
+                    <a
+                      className="text-link"
+                      href={endpoint.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {endpoint.url}
+                    </a>
+                  </div>
                 ) : null}
               </div>
             </li>

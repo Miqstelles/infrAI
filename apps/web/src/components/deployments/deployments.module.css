@@ -391,6 +391,19 @@
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+.heroText h2 a span {
+  min-width: 0;
+}
+.endpointLabel {
+  display: block;
+  margin-bottom: 4px;
+  font: 600 13px/1.3 var(--font-body);
+  color: var(--ink-2);
+  letter-spacing: normal;
+}
+.runEndpoint {
+  overflow-wrap: anywhere;
+}
 .heroText h2 a svg {
   flex-shrink: 0;
   color: var(--ink-3);

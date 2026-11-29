@@ -992,6 +992,13 @@
   display: grid;
   gap: 12px;
 }
+.chatDeployments .check > div {
+  min-width: 0;
+}
+.deploymentEndpoint {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 860px) {
   .screen.embedded {
     height: 100%;

@@ -129,6 +129,12 @@ export const planLogSchema = z.strictObject({
   planHash: z.string().regex(/^[a-f0-9]{64}$/),
   text: z.string().min(1).max(planLogMaxBytes),
 });
+export const apiUrlSchema = z
+  .string()
+  .max(512)
+  .regex(/^https?:\/\/[^/?#@\s\\]+(?:\/[^?#\s\\]*)?$/)
+  .url();
+
 export const resultSchema = z.strictObject({
   runId: z.uuid(),
   phase: z.enum(["plan", "apply"]),
@@ -144,6 +150,7 @@ export const resultSchema = z.strictObject({
     .string()
     .regex(/^https:\/\/[a-z0-9-]+\.cloudfront\.net\/$/)
     .optional(),
+  apiUrl: apiUrlSchema.optional(),
   siteBuildHash: z
     .string()
     .regex(/^[a-f0-9]{64}$/)

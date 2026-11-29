@@ -28,6 +28,7 @@ import {
 import {
   getDeployments,
   deploymentMutation,
+  deploymentEndpoint,
   deploymentPath,
   activeDeployment,
   deploymentStatus,
@@ -330,8 +331,10 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
   const lastSuccess = environment?.runs.find(
     (run) => run.status === "SUCCEEDED",
   );
-  const siteUrl =
-    lastSuccess?.operation === "DEPLOY" ? lastSuccess.siteUrl : undefined;
+  const endpoint =
+    environment?.hasResources && !environment.needsReview
+      ? deploymentEndpoint(lastSuccess)
+      : null;
   const status = pending
     ? {
         tone: "busy",
@@ -353,7 +356,7 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
           tone: "error",
           label: `${latest.operation === "DESTROY" ? "A remoção" : "O último deploy"} falhou · ${timeAgo(latest.createdAt)}`,
         }
-      : siteUrl && lastSuccess
+      : endpoint && lastSuccess?.siteUrl
         ? {
             tone: "ok",
             label: `No ar · publicado ${timeAgo(lastSuccess.createdAt)}`,
@@ -363,7 +366,7 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
           : lastSuccess
             ? {
                 tone: "ok",
-                label: `Infraestrutura implantada · ${timeAgo(lastSuccess.createdAt)}`,
+                label: `${endpoint ? "API implantada" : "Infraestrutura implantada"} · ${timeAgo(lastSuccess.createdAt)}`,
               }
             : { tone: "idle", label: "Nenhum deploy ainda" };
   // Full-page onboarding only before any environment exists: once there are
@@ -530,15 +533,20 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
                     {status.label}
                   </p>
                   <h2 id="publish-title">
-                    {siteUrl ? (
-                      <a
-                        href={siteUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        {siteUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")}
-                        <ExternalLink size={18} aria-hidden />
-                      </a>
+                    {endpoint ? (
+                      <>
+                        <span className={styles.endpointLabel}>
+                          {endpoint.label}
+                        </span>
+                        <a
+                          href={endpoint.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <span>{endpoint.url}</span>
+                          <ExternalLink size={18} aria-hidden />
+                        </a>
+                      </>
                     ) : pending ? (
                       "Deploy em andamento"
                     ) : !selectedArtifact ? (

@@ -492,7 +492,12 @@ export class DeploymentsRepository {
             ? new Date(Date.now() + 15 * 60000)
             : run.planExpiresAt,
           completedAt: awaiting ? null : new Date(),
-          ...(report?.siteUrl ? { siteUrl: report.siteUrl } : {}),
+          ...(success && phase === "apply" && run.operation === "DEPLOY"
+            ? {
+                siteUrl: report?.siteUrl ?? null,
+                apiUrl: report?.apiUrl ?? null,
+              }
+            : {}),
           ...(phase === "plan" && report?.siteBuildHash
             ? { siteBuildHash: report.siteBuildHash }
             : {}),

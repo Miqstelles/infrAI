@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import {
   activeDeployment,
+  deploymentEndpoint,
   deploymentStatus,
   getDeploymentPlanLog,
   type DeploymentRun,
@@ -264,6 +265,7 @@ export function RunBody({
   };
   const expired =
     !!run.planExpiresAt && new Date(run.planExpiresAt).getTime() <= Date.now();
+  const endpoint = deploymentEndpoint(run);
   return (
     <div className={styles.runBody}>
       {run.errorCode ? (
@@ -271,10 +273,11 @@ export function RunBody({
           {failureMessage(run)} <small>Referência: {run.errorCode}</small>
         </p>
       ) : null}
-      {run.siteUrl && run.status === "SUCCEEDED" ? (
-        <p>
-          <a href={run.siteUrl} target="_blank" rel="noopener noreferrer">
-            {run.siteUrl} ↗
+      {endpoint ? (
+        <p className={styles.runEndpoint}>
+          <span className={styles.endpointLabel}>{endpoint.label}</span>
+          <a href={endpoint.url} target="_blank" rel="noopener noreferrer">
+            {endpoint.url}
           </a>
         </p>
       ) : null}

@@ -23,6 +23,7 @@ import {
   requiresDataLossApproval,
   planInput,
   deployInput,
+  resultSchema,
 } from "../dist/deployments/deployment.contracts.js";
 import {
   executeDeployment,
@@ -1028,6 +1029,89 @@ test("should apply only the exact saved plan with no implicit regeneration", asy
     "-lock-timeout=60s",
     "tfplan",
   ]);
+});
+
+test("should report only the public API URL from a successful deploy", async (t) => {
+  const apiUrl = "https://api.example.test/prod/v1";
+  const publicOutput = { sensitive: false, value: apiUrl };
+  const cases = [
+    { name: "canonical output", outputs: { api_url: publicOutput }, apiUrl },
+    {
+      name: "existing output",
+      outputs: { api_base_url: publicOutput },
+      apiUrl,
+    },
+    {
+      name: "sensitive output",
+      outputs: { api_url: { ...publicOutput, sensitive: true } },
+    },
+    { name: "private metadata", outputs: { database_url: publicOutput } },
+    {
+      name: "credentials in URL",
+      outputs: {
+        api_url: {
+          ...publicOutput,
+          value: "https://user:secret@api.example.test",
+        },
+      },
+    },
+    {
+      name: "query in URL",
+      outputs: {
+        api_url: { ...publicOutput, value: `${apiUrl}?token=secret` },
+      },
+    },
+    {
+      name: "unsafe scheme",
+      outputs: { api_url: { ...publicOutput, value: "javascript:alert(1)" } },
+    },
+    { name: "failed apply", outputs: { api_url: publicOutput }, code: 1 },
+    {
+      name: "destroy",
+      outputs: { api_url: publicOutput },
+      operation: "DESTROY",
+    },
+  ];
+  let report;
+  t.mock.method(S3Client.prototype, "send", async (command) => {
+    if (command.constructor.name === "GetObjectCommand")
+      return {
+        Body: { transformToByteArray: async () => Buffer.from("approved") },
+      };
+    if (command.input.Key.endsWith("result.json"))
+      report = resultSchema.parse(JSON.parse(command.input.Body));
+    return {};
+  });
+
+  for (const fixture of cases) {
+    const f = runnerFixture();
+    f.input.phase = "apply";
+    f.input.prefix = `runs/${f.run.id}/apply`;
+    f.input.planHash = sha256("approved");
+    f.input.operation = fixture.operation ?? "DEPLOY";
+    f.input.destroyApproved = fixture.operation === "DESTROY";
+    const command = async (_directory, [action]) => {
+      if (action !== "apply") return { code: 0, stdout: "" };
+      const stdout = [
+        JSON.stringify({ type: "change_summary" }),
+        JSON.stringify({ type: "outputs", outputs: fixture.outputs }),
+      ].join("\n");
+      return { code: fixture.code ?? 0, stdout };
+    };
+    report = undefined;
+    assert.equal(
+      await executeDeployment(f.input, command),
+      !fixture.code,
+      fixture.name,
+    );
+    assert.equal(report?.runId, f.run.id, fixture.name);
+    assert.equal(report.apiUrl, fixture.apiUrl, fixture.name);
+    assert.doesNotMatch(
+      JSON.stringify(report),
+      /secret|database_url/,
+      fixture.name,
+    );
+  }
 });
 
 test("should reject an altered snapshot before contacting AWS or Terraform", async () => {

@@ -113,6 +113,7 @@ model DeploymentRun {
   approvedAt         DateTime?             @map("approved_at") @db.Timestamptz(6)
   autoDeployBy       String?               @map("auto_deploy_by") @db.Uuid
   siteUrl            String?               @map("site_url") @db.VarChar(512)
+  apiUrl             String?               @map("api_url") @db.VarChar(512)
   siteBuildHash      String?               @map("site_build_hash") @db.Char(64)
   planExpiresAt      DateTime?             @map("plan_expires_at") @db.Timestamptz(6)
   createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
