@@ -8,6 +8,7 @@ import { strToU8, zipSync } from "fflate";
 import { join } from "node:path";
 import { S3Client } from "@aws-sdk/client-s3";
 import { DeploymentsService } from "../dist/deployments/deployments.service.js";
+import { DeploymentsRepository } from "../dist/deployments/deployments.repository.js";
 import { DeploymentCloud } from "../dist/deployments/deployment-cloud.js";
 import {
   DeploymentIdentity,
@@ -609,6 +610,70 @@ test("should provision private regional Lambda storage and avoid overwriting a s
     ).length,
     1,
   );
+});
+
+test("should release a recovered destroy plan for approval without a build report", async () => {
+  for (const workload of ["site", "lambda"]) {
+    const f = fixture();
+    const source = {
+      kind: "codebase",
+      files: [],
+      settings: { rootDirectory: "." },
+    };
+    const snapshot = {
+      ...f.snapshot,
+      ...(workload === "site"
+        ? { site: source }
+        : {
+            lambda: {
+              source,
+              bucket: lambdaBucketName({
+                ...f.env.connection,
+                environmentId: f.environmentId,
+              }),
+              key: `packages/${sha256(f.run.id)}.zip`,
+              nodeHandlers: ["index.handler"],
+            },
+          }),
+    };
+    const run = {
+      ...f.run,
+      operation: "DESTROY",
+      status: "RECOVERY_REQUIRED",
+      contentHash: snapshotHash(snapshot),
+      snapshot: sealSnapshot(snapshot, key, f.environmentId),
+    };
+    const report = {
+      runId: run.id,
+      phase: "plan",
+      success: true,
+      contentHash: run.contentHash,
+      planHash: "a".repeat(64),
+      changes: [{ address: "aws_lambda_function.app", actions: ["delete"] }],
+      logs: [],
+    };
+    const update = mock.fn(async () => {});
+    const tx = {
+      $queryRaw: async () => [],
+      deploymentRun: { findUniqueOrThrow: async () => run, update },
+    };
+    const repository = new DeploymentsRepository({
+      $transaction: (fn) => fn(tx),
+    });
+    assert.equal(await repository.finish(run.id, "plan", report, key), null);
+    const { data } = update.mock.calls[0].arguments[0];
+    assert.equal(data.status, "AWAITING_APPROVAL");
+    assert.equal(data.planHash, report.planHash);
+    assert.equal(data.approvedAt, undefined);
+    assert.equal(data.queueJobId, undefined);
+
+    run.operation = "DEPLOY";
+    await assert.rejects(
+      repository.finish(run.id, "plan", report, key),
+      /INVALID_SITE_BUILD_REPORT/,
+    );
+    assert.equal(update.mock.callCount(), 1);
+  }
 });
 
 test("should destroy from the saved environment snapshot rather than new client inputs", async () => {

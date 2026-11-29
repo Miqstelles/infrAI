@@ -450,10 +450,11 @@ export class DeploymentsRepository {
         throw new Error("INVALID_RUN_REPORT");
       if (
         awaiting &&
+        run.operation === "DEPLOY" &&
         (run.autoDeployBy || snapshotKey) &&
         !report?.siteBuildHash
       ) {
-        // Only the pinned infrastructure snapshot can authorize apply without a build.
+        // An infrastructure-only deploy can plan without building an application.
         if (!snapshotKey) throw new Error("INVALID_SITE_BUILD_REPORT");
         const snapshot = openSnapshot(
           run.snapshot,
