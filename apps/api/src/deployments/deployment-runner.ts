@@ -7,6 +7,7 @@ import { logEvent, errorFields } from "../observability/logging.js";
 import { buildStaticSite, publishStaticSite } from "./site-publisher.js";
 import { SiteError } from "./site-assets.js";
 import { RunnerInputError } from "./deployment-runner-protocol.js";
+import { redactTerraformPlan } from "./terraform-plan-log.js";
 import {
   InvalidAwsConfiguration,
   validateAwsDeploymentPlan,
@@ -28,6 +29,8 @@ import {
   snapshotSchema,
   snapshotHash,
   sha256,
+  planLogKey,
+  planLogSchema,
   changesSchema,
   type DeploymentSnapshot,
 } from "./deployment.contracts.js";
@@ -510,6 +513,38 @@ export async function executeDeployment(
       if (show.code !== 0) throw new Error("TERRAFORM_FAILED");
       const evaluatedPlan = JSON.parse(show.stdout);
       result.changes = planChanges(evaluatedPlan);
+      const saved = await readFile(join(directory, "tfplan"));
+      const planHash = sha256(saved);
+      try {
+        const rendered = await command(
+          directory,
+          ["show", "-no-color", "tfplan"],
+          env,
+          60000,
+        );
+        if (rendered.code !== 0) throw new Error("PLAN_LOG_RENDER_FAILED");
+        const log = planLogSchema.parse({
+          runId: input.runId,
+          contentHash: input.contentHash,
+          planHash,
+          text: redactTerraformPlan(
+            rendered.stdout,
+            evaluatedPlan,
+            input.credentials,
+          ),
+        });
+        await s3.send(
+          new PutObjectCommand({
+            ...base,
+            Key: planLogKey(input.runId),
+            Body: JSON.stringify(log),
+            ServerSideEncryption: "AES256",
+            ContentType: "application/json",
+          }),
+        );
+      } catch {
+        logs.push("A saída textual do plano não pôde ser registrada.");
+      }
       if (input.operation === "DEPLOY") {
         validateAwsDeploymentPlan(evaluatedPlan);
         await validateCloudFrontResponseHeadersPolicies(
@@ -550,8 +585,7 @@ export async function executeDeployment(
             "A publicação automática exige um pacote com um único bucket S3 e uma distribuição CloudFront.",
           );
       }
-      const saved = await readFile(join(directory, "tfplan"));
-      result.planHash = sha256(saved);
+      result.planHash = planHash;
       await s3.send(
         new PutObjectCommand({
           ...base,

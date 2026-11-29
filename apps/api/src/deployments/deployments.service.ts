@@ -107,6 +107,12 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
       throw error;
     }
   }
+  async planLog(ownerId: string, projectId: string, runId: string) {
+    const run = await this.repository.run(ownerId, projectId, runId);
+    return {
+      text: await this.cloud.readPlanLog(run.environment.connection, run),
+    };
+  }
   private async artifactOptions(ownerId: string, projectId: string) {
     const candidates = await this.repository.artifacts(ownerId, projectId);
     const result: Array<{

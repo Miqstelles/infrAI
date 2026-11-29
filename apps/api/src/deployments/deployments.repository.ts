@@ -373,7 +373,11 @@ export class DeploymentsRepository {
     if (claimed.count !== 1) return null;
     return this.db.deploymentRun.findUniqueOrThrow({
       where: { id },
-      include: { environment: { include: { connection: true } } },
+      include: {
+        environment: {
+          include: { connection: true, project: { select: { ownerId: true } } },
+        },
+      },
     });
   }
   heartbeat(id: string, executionId: string) {

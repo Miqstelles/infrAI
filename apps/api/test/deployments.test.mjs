@@ -19,6 +19,7 @@ import {
   sealSnapshot,
   snapshotHash,
   sha256,
+  planLogKey,
   requiresDataLossApproval,
   planInput,
   deployInput,
@@ -677,6 +678,12 @@ test("should save a destruction plan without applying or leaking secret variable
     assert.equal(env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI, undefined);
     if (args[0] === "plan")
       await writeFile(join(directory, "tfplan"), "saved-plan");
+    if (args[0] === "show" && args.includes("-no-color"))
+      return {
+        code: 0,
+        stdout:
+          '  # aws_s3_bucket.app will be destroyed\n  - resource "aws_s3_bucket" "app" {\n      - tags = {\n          - "Asset"   = "demo"\n        } -> null\n      - password = "secret-do-not-log" -> null\n    }\n\nPlan: 0 to add, 0 to change, 1 to destroy.\n',
+      };
     return {
       code: 0,
       stdout:
@@ -713,6 +720,13 @@ test("should save a destruction plan without applying or leaking secret variable
     { address: "aws_s3_bucket.app", actions: ["delete"] },
   ]);
   assert.equal(JSON.stringify(report).includes("secret-do-not-log"), false);
+  const log = JSON.parse(objects.get(planLogKey(f.input.runId)));
+  assert.equal(log.runId, f.input.runId);
+  assert.equal(log.contentHash, f.input.contentHash);
+  assert.equal(log.planHash, report.planHash);
+  assert.match(log.text, /          - "Asset"   = "demo"\n/);
+  assert.match(log.text, /\n\nPlan: 0 to add, 0 to change, 1 to destroy\.\n$/);
+  assert.equal(log.text.includes("secret-do-not-log"), false);
 });
 
 test("should plan and confirm a published site's destruction without applying publication validation", async (t) => {
@@ -1091,6 +1105,35 @@ test("should prepare a per-run S3 manifest for the Railway worker", async (t) =>
   assert.equal(manifest.credentials.accessKeyId, "temporary");
 });
 
+test("should read the run's native plan output only if its snapshot and plan match", async (t) => {
+  // Arrange
+  const f = cloudFixture();
+  f.target.assume = async () => ({
+    accessKeyId: "temporary",
+    secretAccessKey: "secret",
+    sessionToken: "session",
+  });
+  const text =
+    "  # aws_s3_bucket.site will be created\n\nPlan: 1 to add, 0 to change, 0 to destroy.\n";
+  const log = {
+    runId: f.run.id,
+    contentHash: f.run.contentHash,
+    planHash: f.run.planHash,
+    text,
+  };
+  const send = t.mock.method(S3Client.prototype, "send", async () => ({
+    Body: { transformToString: async () => JSON.stringify(log) },
+  }));
+  // Act / Assert
+  assert.equal(await f.target.readPlanLog(f.env.connection, f.run), text);
+  assert.equal(send.mock.calls[0].arguments[0].input.Key, planLogKey(f.run.id));
+  log.planHash = "b".repeat(64);
+  await assert.rejects(
+    f.target.readPlanLog(f.env.connection, f.run),
+    /PLAN_LOG_MISMATCH/,
+  );
+});
+
 test("should transmit destructive execution consent only after persisted approval", async (t) => {
   // Arrange
   const f = cloudFixture();
@@ -1172,6 +1215,9 @@ test("should serialize only credential fields after the AWS SDK annotates the so
     sessionToken: "session",
   });
   assert.equal(Object.hasOwn(credentials, "$source"), true);
+  f.run.autoDeployBy = null;
+  await target.prepare(f.env.connection, f.run, f.snapshot, f.ownerId);
+  assert.equal(mockSource.archive.mock.calls[1].arguments[0], f.ownerId);
 });
 
 test("should expose the disabled feature without requiring deployment tables", async () => {

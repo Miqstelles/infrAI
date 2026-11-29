@@ -54,7 +54,10 @@ function redactVariables(text: string): string {
 }
 
 /** Output only. Inputs, tool results and reasoning never enter this formatter. */
-export function redactAiText(value: string): string {
+export function redactAiText(
+  value: string,
+  preserveTerraformMask = false,
+): string {
   let text = value
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
     .replace(
@@ -94,7 +97,9 @@ export function redactAiText(value: string): string {
     /("(?:\\.|[^"\\])*")\s*([:=])/g,
     (match, key, separator) => {
       try {
-        return `${JSON.stringify(JSON.parse(key))}${separator}`;
+        const decoded = JSON.parse(key) as string;
+        if (preserveTerraformMask && !sensitiveKey.test(decoded)) return match;
+        return `${JSON.stringify(decoded)}${preserveTerraformMask ? match.slice(key.length, -1) : ""}${separator}`;
       } catch {
         return match;
       }
@@ -112,7 +117,12 @@ export function redactAiText(value: string): string {
   const assignment =
     /((?:^|[\s{,])["']?[\w.-]*(?:password|passwd|senha|secret|credential|private[_-]?key|api[_-]?key|access[_-]?key|authorization|cookie|token|database[_-]?url|connection[_-]?string|cpf|cnpj|card[_-]?number)[\w.-]*["']?\s*[:=])[^\r\n]*/gim;
   return text
-    .replace(assignment, `$1 ${marker}`)
+    .replace(assignment, (line, prefix: string) =>
+      preserveTerraformMask &&
+      line.slice(prefix.length).trim() === "(sensitive value)"
+        ? line
+        : `${prefix} ${marker}`,
+    )
     .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, marker);
 }
 

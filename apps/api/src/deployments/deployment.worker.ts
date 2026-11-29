@@ -123,6 +123,7 @@ export class DeploymentWorker {
         execution.environment.connection,
         execution,
         snapshot,
+        execution.environment.project?.ownerId,
       );
       if (controller.signal.aborted) throw new Error("WORKER_STOPPING");
       spawned = true;

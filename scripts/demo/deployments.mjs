@@ -398,6 +398,27 @@ export async function handleDemoDeployments({
   );
   const run = env?.runs.find((item) => item.id === runId);
   if (!run) return respond(404, { message: "Execução não encontrada." });
+  if (req.method === "GET" && action.endsWith("/plan-log")) {
+    const symbols = { create: "+", update: "~", delete: "-" };
+    const labels = {
+      create: "created",
+      update: "updated in-place",
+      delete: "destroyed",
+    };
+    const count = { create: 0, update: 0, delete: 0 };
+    const changes = (run.changes ?? []).map(({ address, actions }) => {
+      const action = actions[0];
+      count[action]++;
+      const [type, name] = address.split(".");
+      return `  # ${address} will be ${labels[action]}\n  ${symbols[action]} resource "${type}" "${name}" {\n      ${symbols[action]} bucket = "infrai-demo"\n    }`;
+    });
+    return respond(200, {
+      text:
+        run.status === "PLANNING"
+          ? null
+          : `Terraform will perform the following actions:\n\n${changes.join("\n\n")}\n\nPlan: ${count.create} to add, ${count.update} to change, ${count.delete} to destroy.\n`,
+    });
+  }
   if (action.endsWith("/approve")) {
     if (
       run.status !== "AWAITING_APPROVAL" ||

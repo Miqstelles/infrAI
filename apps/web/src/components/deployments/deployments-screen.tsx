@@ -596,6 +596,7 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
                   <RunBody
                     key={pending.id}
                     run={pending}
+                    projectId={projectId}
                     environmentName={environment!.name}
                     {...runActions}
                   />
@@ -742,6 +743,7 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
                   ) : null}
                 </h2>
                 <RunHistory
+                  projectId={projectId}
                   runs={environment.runs.filter((run) => run !== pending)}
                   environmentName={environment.name}
                   {...runActions}

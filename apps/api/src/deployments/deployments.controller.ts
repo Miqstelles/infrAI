@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Post,
@@ -105,6 +106,15 @@ export class DeploymentsController {
       id,
       parseInput(approvalInput, body),
     );
+  }
+  @Get("runs/:id/plan-log")
+  @Header("Cache-Control", "private, no-store")
+  planLog(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return this.deployments.planLog(user.id, projectId, id);
   }
   @Post("runs/:id/cancel") cancel(
     @CurrentUser() user: AuthenticatedUser,

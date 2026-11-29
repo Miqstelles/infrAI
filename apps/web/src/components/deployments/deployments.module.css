@@ -238,6 +238,19 @@
   font-size: 13px;
   line-height: 1.6;
 }
+.planLog {
+  margin: 12px 0;
+  max-height: 28rem;
+  max-width: 100%;
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 13px/1.5 var(--font-mono);
+  white-space: pre;
+}
 .danger {
   color: var(--danger, #b43635) !important;
 }

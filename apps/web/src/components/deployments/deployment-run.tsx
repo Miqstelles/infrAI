@@ -11,6 +11,7 @@ import {
 import {
   activeDeployment,
   deploymentStatus,
+  getDeploymentPlanLog,
   type DeploymentRun,
 } from "../../infrastructure/deployments/deployments-client";
 import styles from "./deployments.module.css";
@@ -153,8 +154,13 @@ type RunActions = {
 export function RunHistory({
   runs,
   environmentName,
+  projectId,
   ...actions
-}: RunActions & { runs: DeploymentRun[]; environmentName: string }) {
+}: RunActions & {
+  runs: DeploymentRun[];
+  environmentName: string;
+  projectId: string;
+}) {
   if (!runs.length)
     return <p className={styles.help}>Nenhuma execução neste ambiente.</p>;
   return (
@@ -186,6 +192,7 @@ export function RunHistory({
               <RunBody
                 run={run}
                 environmentName={environmentName}
+                projectId={projectId}
                 {...actions}
               />
             </div>
@@ -199,13 +206,25 @@ export function RunHistory({
 export function RunBody({
   run,
   environmentName,
+  projectId,
   busy,
   onApprove,
   onCancel,
   onRefresh,
-}: RunActions & { run: DeploymentRun; environmentName: string }) {
+}: RunActions & {
+  run: DeploymentRun;
+  environmentName: string;
+  projectId: string;
+}) {
   const [confirmation, setConfirmation] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
+  const [logsOpen, setLogsOpen] = useState(
+    run.status === "FAILED" || run.status === "AWAITING_APPROVAL",
+  );
+  useEffect(() => {
+    if (run.status === "FAILED" || run.status === "AWAITING_APPROVAL")
+      setLogsOpen(true);
+  }, [run.status]);
   const destructive =
     run.operation === "DESTROY" ||
     run.changes?.some(
@@ -355,8 +374,17 @@ export function RunBody({
           </div>
         </form>
       ) : null}
-      <details open={run.status === "FAILED"}>
+      <details
+        open={logsOpen}
+        onToggle={(event) => setLogsOpen(event.currentTarget.open)}
+      >
         <summary>Registros da execução</summary>
+        <TerraformPlanLog
+          key={run.id}
+          projectId={projectId}
+          runId={run.id}
+          visible={logsOpen && run.status !== "PLANNING"}
+        />
         {run.logs.length ? (
           <ol className={styles.logs}>
             {run.logs.map((line, index) => (
@@ -387,6 +415,51 @@ export function RunBody({
         </p>
       ) : null}
     </div>
+  );
+}
+
+function TerraformPlanLog({
+  projectId,
+  runId,
+  visible,
+}: {
+  projectId: string;
+  runId: string;
+  visible: boolean;
+}) {
+  const [text, setText] = useState<string | null>();
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    if (!visible || text !== undefined || error) return;
+    const controller = new AbortController();
+    void getDeploymentPlanLog(projectId, runId, controller.signal)
+      .then(({ text }) => {
+        if (!controller.signal.aborted) setText(text);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError(true);
+      });
+    return () => controller.abort();
+  }, [projectId, runId, visible, text, error]);
+  if (!visible) return null;
+  if (text)
+    return (
+      <pre
+        className={styles.planLog}
+        aria-label="Saída do Terraform plan"
+        tabIndex={0}
+      >
+        {text}
+      </pre>
+    );
+  return (
+    <p className={styles.help} role="status">
+      {error
+        ? "Não foi possível carregar a saída do Terraform plan."
+        : text === null
+          ? "A saída textual do plano está indisponível para esta execução."
+          : "Carregando a saída do Terraform plan…"}
+    </p>
   );
 }
 

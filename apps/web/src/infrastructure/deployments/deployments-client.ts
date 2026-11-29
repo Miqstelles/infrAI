@@ -85,6 +85,16 @@ export function deploymentStatus(status: string) {
 }
 export const deploymentPath = (projectId: string) =>
   `/projects/${encodeURIComponent(projectId)}/deployments`;
+export function getDeploymentPlanLog(
+  projectId: string,
+  runId: string,
+  signal: AbortSignal,
+) {
+  return apiRequest<{ text: string | null }>(
+    `${deploymentPath(projectId)}/runs/${encodeURIComponent(runId)}/plan-log`,
+    { signal },
+  );
+}
 export function getDeployments(projectId: string, signal?: AbortSignal) {
   return apiRequest<DeploymentState>(
     deploymentPath(projectId),
