@@ -10,6 +10,8 @@ Antes de planejar, o infrAI inclui a permissão `lambda:InvokeFunction` em integ
 
 Para pacotes ECS com uma tarefa, uma variável de imagem e um ECR declarado, o infrAI fixa o código da aplicação e prepara apenas o repositório ECR aprovado antes do build. O CodeBuild usa o Dockerfile da raiz ou gera um para um projeto Node.js com `package-lock.json` e scripts `build` e `start`. O build publica a imagem Linux x86-64 no ECR com uma role temporária limitada àquele repositório. O plano completo fixa a imagem pelo digest, que é conferido antes da aplicação. O destroy da infraestrutura inclui as imagens do repositório gerenciado quando o Terraform não definiu `force_delete` explicitamente.
 
+No plano de execução, o infrAI adapta as descrições de grupos e regras de segurança ao conjunto de caracteres aceito pela AWS. Para um serviço ECS gerenciado com referências diretas, o plano também pode incluir a policy de execução restrita ao repositório ECR e aos grupos de logs referenciados. Para sub-redes públicas declaradas por `count`, o plano associa as sub-redes à tabela pública da mesma VPC quando a topologia indica uma única rota pelo Internet Gateway. O serviço aguarda as dependências adicionadas e, por padrão, a estabilização das tarefas.
+
 ## Publicação de frontend estático
 
 `POST /v1/projects/:projectId/deployments/deploy` registra o proprietário que autorizou o deploy em `auto_deploy_by` e salva um snapshot cifrado. Para a opção de site estático, também fixa o commit do frontend. O worker prepara o código da conexão GitHub autorizada ou da codebase gerada. O código completo usado no build é diferente da inspeção seletiva/sanitizada utilizada pela IA. Nenhum build ocorre na API ou no worker com credenciais do infrAI.

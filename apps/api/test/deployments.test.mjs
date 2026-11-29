@@ -570,6 +570,70 @@ resource "aws_lb_target_group" "app" {
   health_check { path = "/" }
 }`;
 
+test("should complete the ECS execution topology in a saved Terraform snapshot", async () => {
+  const content = `variable "container_image" { type = string }
+resource "aws_ecr_repository" "app" { name = "demo-psi" }
+resource "aws_iam_role" "execution" {
+  name = "demo-psi-execution"
+  assume_role_policy = jsonencode({ Statement = [{ Principal = { Service = "ecs-tasks.amazonaws.com" } }] })
+}
+resource "aws_cloudwatch_log_group" "api" { name = "/ecs/demo-psi" }
+resource "aws_ecs_task_definition" "app" {
+  execution_role_arn = aws_iam_role.execution.arn
+  container_definitions = jsonencode([{ image = var.container_image, logConfiguration = { options = { awslogs-group = aws_cloudwatch_log_group.api.name } } }])
+}
+resource "aws_subnet" "public" {
+  count = 2
+  vpc_id = aws_vpc.main.id
+}
+resource "aws_internet_gateway" "igw" { vpc_id = aws_vpc.main.id }
+resource "aws_route_table" "public" {
+  vpc_id = aws_vpc.main.id
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.igw.id
+  }
+}
+resource "aws_security_group" "ecs" {
+  description = "Descrição do serviço"
+  ingress { description = "Tráfego do ALB na porta da API" }
+}
+resource "aws_lb" "alb" { subnets = aws_subnet.public[*].id }
+resource "aws_lb_listener" "app" {
+  default_action { target_group_arn = aws_lb_target_group.app.arn }
+}
+resource "aws_ecs_service" "app" {
+  task_definition = aws_ecs_task_definition.app.arn
+  network_configuration {
+    subnets = aws_subnet.public[*].id
+    assign_public_ip = true
+  }
+  load_balancer { target_group_arn = aws_lb_target_group.app.arn }
+  depends_on = [aws_lb.alb]
+}`;
+  const source = [{ path: "infra/terraform/ecs.tf", content }];
+  assert.deepEqual((await inspectDeploymentFiles(source)).files, source);
+  const cfg = await inspectDeploymentFiles(source, true);
+  const amended = cfg.files[0].content;
+  const additions = cfg.files[1].content;
+  assert.match(amended, /descricao do servico/i);
+  assert.match(amended, /Trafego do ALB/);
+  assert.match(amended, /wait_for_steady_state = true/);
+  assert.match(
+    amended,
+    /depends_on = \[aws_iam_role_policy\.[\w_]+, aws_lb_listener\.app, aws_route_table_association\.[\w_]+, aws_lb\.alb\]/,
+  );
+  assert.match(additions, /role = aws_iam_role\.execution\.name/);
+  assert.match(additions, /aws_ecr_repository\.app\.arn/);
+  assert.match(additions, /aws_cloudwatch_log_group\.api\.arn/);
+  assert.match(additions, /count = length\(aws_subnet\.public\)/);
+  assert.match(additions, /route_table_id = aws_route_table\.public\.id/);
+  assert.deepEqual(
+    (await inspectDeploymentFiles(cfg.files, true)).files,
+    cfg.files,
+  );
+});
+
 test("should queue a connected ECS source without asking for a container image", async () => {
   const f = fixture();
   f.files.push({ path: "infra/terraform/ecs.tf", content: ecsTerraform });

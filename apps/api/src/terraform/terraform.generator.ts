@@ -198,6 +198,7 @@ Não gere main.tf: provider hashicorp/aws 6.0.0 e required_version são fornecid
 Gere arquivos por assunto, por exemplo alb.tf, ecs.tf, network.tf, iam.tf, outputs.tf. Máximo 24 arquivos, 200KB no total.
 Implemente EXATAMENTE os recursos aprovados com os mesmos type/name. quantity > 1 usa count inteiro literal; quantity 1 pode omitir count. Nunca use for_each nos recursos.
 quantity conta instâncias Terraform, não tarefas ECS: um aws_ecs_service de quantity 1 permanece um único serviço mesmo com desired_count 2 ou mais. Não converta o número de réplicas descrito no propósito em count do controlador.
+Use descrições ASCII válidas em aws_security_group e nas suas regras. Vincule as policies de execução aprovadas às roles ECS e associe as sub-redes às tabelas autorizadas. Uma policy definida apenas como local ou uma tabela sem associação deixa a configuração incompleta.
 O servidor materializa depends_on exatamente a partir da lista aprovada de cada recurso. Você pode omitir depends_on. Não adicione recursos auxiliares sem aprovação.
 Use referências entre os recursos aprovados. Para infraestrutura externa, IDs/ARNs/certificados/imagem de container são variáveis explícitas sem valores inventados.
 Blocos de topo permitidos: resource, variable, locals, output. Proibidos: terraform, provider, module, data, import, removed, check, ephemeral, provisioner, connection, dynamic.

@@ -5,6 +5,10 @@ import type { DynamicArchitecture } from "./architecture.contracts.js";
 import { GenerationError } from "./dynamic-files.js";
 import { dependencyRepairHint } from "./dependency-diagnostic.js";
 import {
+  managedEcsPrerequisites,
+  type EcsResource,
+} from "./ecs-prerequisites.js";
+import {
   missingGatewayLambdaPermissions,
   type GatewayPermissionResource,
 } from "./gateway-lambda-permissions.js";
@@ -88,6 +92,33 @@ export async function inspectDeploymentFiles(
               });
           }
           const resource = resourceIdentity(block);
+          if (
+            forExecution &&
+            resource &&
+            [
+              "aws_security_group",
+              "aws_security_group_rule",
+              "aws_vpc_security_group_ingress_rule",
+              "aws_vpc_security_group_egress_rule",
+            ].includes(resource.type)
+          ) {
+            const rules = nestedBlocks(block).filter((node) =>
+              ["ingress", "egress"].includes(
+                child(node, "identifier")?.text ?? "",
+              ),
+            );
+            for (const owner of [block, ...rules]) {
+              const description = attributes(owner).get("description");
+              if (!description) continue;
+              const text = securityGroupDescription(description.text);
+              if (text !== description.text)
+                edits.push({
+                  start: description.startIndex,
+                  end: description.endIndex,
+                  text,
+                });
+            }
+          }
           if (
             resource &&
             (forExecution ||
@@ -216,12 +247,137 @@ export async function inspectDeploymentFiles(
         }
       : undefined;
   return {
-    files: normalized,
+    files:
+      forExecution && containerArtifact
+        ? await normalizeEcsExecutionFiles(normalized, containerArtifact)
+        : normalized,
     requiredVariables,
     bucketVariables,
     lambdaArtifact,
     containerArtifact,
   };
+}
+
+function nestedBlocks(block: Node) {
+  const body = child(block, "body");
+  return body ? children(body).filter((node) => node.type === "block") : [];
+}
+
+function securityGroupDescription(expression: string) {
+  if (/^"(?:[^"\\]|\\.)*"$/.test(expression) && !/\$\{|%\{/.test(expression)) {
+    try {
+      const value = JSON.parse(expression) as string;
+      const safe = value
+        .normalize("NFD")
+        .replace(/\p{M}/gu, "")
+        .replace(/[^0-9A-Za-z_ .:/()#,@\[\]+=&;{}!$*-]/g, "-")
+        .slice(0, 255);
+      return safe === value
+        ? expression
+        : JSON.stringify(safe || "Security group rule");
+    } catch {
+      // Terraform also supports HCL-only escapes, which are evaluated below.
+    }
+  }
+  if (expression.startsWith("[for infrai_sg_description in "))
+    return expression;
+  const invalid = JSON.stringify("/[^0-9A-Za-z_ .:/()#,@\\[\\]+=&;{}!$*-]/");
+  return `[for infrai_sg_description in [(${expression})] : infrai_sg_description == null ? null : substr(replace(tostring(infrai_sg_description), ${invalid}, "-"), 0, 255)][0]`;
+}
+
+async function normalizeEcsExecutionFiles(
+  files: ArtifactFile[],
+  container: { repositoryAddress: string; taskAddress: string },
+) {
+  const parser = new Parser();
+  parser.setLanguage(await loadLanguage());
+  const trees: Array<Tree | null> = [];
+  const resources: EcsResource[] = [];
+  const locations = new Map<
+    string,
+    { index: number; block: Node; attributes: Map<string, Node> }
+  >();
+  const textAttributes = (block: Node) =>
+    new Map([...attributes(block)].map(([name, value]) => [name, value.text]));
+  try {
+    for (const [index, file] of files.entries()) {
+      if (!file.path.endsWith(".tf")) continue;
+      const tree = parser.parse(file.content);
+      trees.push(tree);
+      if (!tree || tree.rootNode.hasError) throw new Error("HCL_PARSE_ERROR");
+      for (const block of topLevelBlocksOf(tree)) {
+        const resource = resourceIdentity(block);
+        if (!resource) continue;
+        const address = `${resource.type}.${resource.name}`;
+        resources.push({
+          address,
+          type: resource.type,
+          attributes: textAttributes(block),
+          blocks: nestedBlocks(block).map((nested) => ({
+            type: child(nested, "identifier")?.text ?? "",
+            attributes: textAttributes(nested),
+          })),
+        });
+        locations.set(address, { index, block, attributes: attributes(block) });
+      }
+    }
+    const { additions, dependencies, services } = managedEcsPrerequisites(
+      resources,
+      container,
+    );
+    const edits = new Map<number, Array<{ offset: number; text: string }>>();
+    for (const [address, required] of dependencies) {
+      const location = locations.get(address);
+      if (!location) continue;
+      const dependsOn = location.attributes.get("depends_on");
+      const existing = new Set(
+        dependsOn?.text.match(/[A-Za-z_][\w-]*\.[A-Za-z_][\w-]*/g) ?? [],
+      );
+      const missing = [...required].filter((dep) => !existing.has(dep)).sort();
+      const fileEdits = edits.get(location.index) ?? [];
+      const lines: string[] = [];
+      if (missing.length && !dependsOn)
+        lines.push(`  depends_on = [${missing.join(", ")}]`);
+      else if (missing.length && dependsOn?.text.startsWith("["))
+        fileEdits.push({
+          offset: dependsOn.startIndex + 1,
+          text: `${missing.join(", ")}, `,
+        });
+      if (
+        services.has(address) &&
+        !location.attributes.has("wait_for_steady_state")
+      )
+        lines.push("  wait_for_steady_state = true");
+      if (lines.length)
+        fileEdits.push({
+          offset: location.block.endIndex - 1,
+          text: `\n${lines.join("\n")}\n`,
+        });
+      if (fileEdits.length) edits.set(location.index, fileEdits);
+    }
+    const result = files.map((file, index) => {
+      let content = file.content;
+      for (const { offset, text } of (edits.get(index) ?? []).sort(
+        (a, b) => b.offset - a.offset,
+      ))
+        content = content.slice(0, offset) + text + content.slice(offset);
+      return content === file.content ? file : { ...file, content };
+    });
+    if (additions.size) {
+      const base = "infra/terraform/infrai_ecs_prerequisites";
+      let path = `${base}.tf`;
+      for (let i = 2; result.some((file) => file.path === path); i++)
+        path = `${base}_${i}.tf`;
+      result.push({
+        path,
+        content: [...additions.values()].join("\n\n") + "\n",
+      });
+    }
+    return result;
+  } finally {
+    for (const tree of trees) tree?.delete();
+    parser.delete();
+  }
 }
 
 export async function setManagedContainerHealthPath(
