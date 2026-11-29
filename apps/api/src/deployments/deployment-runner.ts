@@ -26,7 +26,9 @@ import {
 } from "./lambda-artifacts.js";
 import {
   redactTerraformPlan,
-  terraformApplyErrors,
+  terraformErrors,
+  summarizeTerraformPlan,
+  limitPlanLog,
 } from "./terraform-plan-log.js";
 import {
   InvalidAwsConfiguration,
@@ -437,6 +439,51 @@ export async function executeDeployment(
     logs,
   };
   let directory: string | undefined;
+  let hasPlanLog = false;
+  let planSummary: string[] = [];
+  let planFailureText = "";
+  const savePlanLog = async (text: string, planHash: string | null) => {
+    const value = planLogSchema.parse({
+      runId: input.runId,
+      contentHash: input.contentHash,
+      planHash,
+      text: limitPlanLog(text),
+    });
+    await s3.send(
+      new PutObjectCommand({
+        ...base,
+        Key: planLogKey(input.runId),
+        Body: JSON.stringify(value),
+        ServerSideEncryption: "AES256",
+        ContentType: "application/json",
+      }),
+    );
+    hasPlanLog = true;
+  };
+  const recordPlanningError = (
+    stage: string,
+    output: { stdout: string; stderr?: string },
+  ) => {
+    const diagnostics = terraformErrors(output.stdout, output.stderr ?? "");
+    if (!diagnostics) return;
+    try {
+      const inputs: unknown[] = [snapshot.variables];
+      for (const { content } of snapshot.files) {
+        for (const match of content.matchAll(
+          /\b(?:default|\w*(?:password|passwd|secret|token|private_key|credential)\w*)\s*=\s*("(?:[^"\\]|\\.)*")/gi,
+        )) {
+          try {
+            inputs.push(JSON.parse(match[1]!));
+          } catch {
+            /* HCL-only escapes are left to the text redactor. */
+          }
+        }
+      }
+      planFailureText = `${stage}\n\n${redactTerraformPlan(diagnostics, {}, input.credentials, inputs)}`;
+    } catch {
+      // The saved planning status remains available if diagnostics cannot be sanitized.
+    }
+  };
   try {
     if (input.lambda && input.operation === "DEPLOY") {
       if (input.phase === "plan") {
@@ -585,7 +632,11 @@ export async function executeDeployment(
         void progress(message).catch(() => {});
       },
     );
-    if (init.code !== 0) throw new Error("TERRAFORM_FAILED");
+    if (init.code !== 0) {
+      if (input.phase === "plan")
+        recordPlanningError("Falha no Terraform init", init);
+      throw new Error("TERRAFORM_FAILED");
+    }
     if (input.phase === "plan") {
       if (input.container && input.operation === "DEPLOY") {
         const build = input.siteBuild;
@@ -610,22 +661,32 @@ export async function executeDeployment(
           env,
           120000,
         );
-        if (targetPlan.code !== 0)
+        if (targetPlan.code !== 0) {
+          recordPlanningError(
+            "Falha no plano de preparação do ECR",
+            targetPlan,
+          );
           throw new SiteError(
             "CONTAINER_BUILD_FAILED",
             "O Terraform não conseguiu preparar o repositório ECR. Confira as variáveis e permissões AWS.",
           );
+        }
         const registryPlan = await command(
           directory,
           ["show", "-json", registryPlanFile],
           env,
           60000,
         );
-        if (registryPlan.code !== 0)
+        if (registryPlan.code !== 0) {
+          recordPlanningError(
+            "Falha ao abrir o plano de preparação do ECR",
+            registryPlan,
+          );
           throw new SiteError(
             "CONTAINER_BUILD_FAILED",
             "O plano de preparação do ECR não pôde ser revisado.",
           );
+        }
         const { name, create } = registryPreparationPlan(
           JSON.parse(registryPlan.stdout),
           input.container.repositoryAddress,
@@ -649,11 +710,16 @@ export async function executeDeployment(
             env,
             120000,
           );
-          if (prepared.code !== 0)
+          if (prepared.code !== 0) {
+            recordPlanningError(
+              "Falha ao aplicar o plano de preparação do ECR",
+              prepared,
+            );
             throw new SiteError(
               "CONTAINER_BUILD_FAILED",
               "A preparação do ECR falhou. Confira o estado do ambiente antes de tentar novamente.",
             );
+          }
           result.registryPreparation = "ready";
         }
         const registry = ecrRegistry(input);
@@ -751,15 +817,51 @@ export async function executeDeployment(
           void progress(message).catch(() => {});
         },
       );
-      if (plan.code !== 0) throw new Error("TERRAFORM_FAILED");
+      planSummary = summarizeTerraformPlan(plan.stdout);
+      if (plan.code !== 0) {
+        recordPlanningError("Falha no Terraform plan", plan);
+        throw new Error("TERRAFORM_FAILED");
+      }
       const show = await command(
         directory,
         ["show", "-json", "tfplan"],
         env,
         60000,
       );
-      if (show.code !== 0) throw new Error("TERRAFORM_FAILED");
+      if (show.code !== 0) {
+        recordPlanningError(
+          "O Terraform gerou o plano, mas houve erro ao abrir a saída",
+          show,
+        );
+        throw new Error("TERRAFORM_FAILED");
+      }
       const evaluatedPlan = JSON.parse(show.stdout);
+      const saved = await readFile(join(directory, "tfplan"));
+      const planHash = sha256(saved);
+      try {
+        const rendered = await command(
+          directory,
+          ["show", "-no-color", "tfplan"],
+          env,
+          60000,
+        );
+        if (rendered.code !== 0) throw new Error("PLAN_LOG_RENDER_FAILED");
+        await savePlanLog(
+          redactTerraformPlan(
+            rendered.stdout,
+            evaluatedPlan,
+            input.credentials,
+          ),
+          planHash,
+        );
+      } catch {
+        logs.push(
+          "A saída nativa do plano ficou indisponível. As alterações ficam no resumo.",
+        );
+      }
+      // Keep the native Terraform output available even if a subsequent
+      // application check rejects the plan before it can be approved.
+      result.changes = planChanges(evaluatedPlan);
       if (
         input.container &&
         input.operation === "DEPLOY" &&
@@ -771,41 +873,6 @@ export async function executeDeployment(
           result.siteBuildHash,
           input,
         );
-      const saved = await readFile(join(directory, "tfplan"));
-      const planHash = sha256(saved);
-      try {
-        const rendered = await command(
-          directory,
-          ["show", "-no-color", "tfplan"],
-          env,
-          60000,
-        );
-        if (rendered.code !== 0) throw new Error("PLAN_LOG_RENDER_FAILED");
-        const log = planLogSchema.parse({
-          runId: input.runId,
-          contentHash: input.contentHash,
-          planHash,
-          text: redactTerraformPlan(
-            rendered.stdout,
-            evaluatedPlan,
-            input.credentials,
-          ),
-        });
-        await s3.send(
-          new PutObjectCommand({
-            ...base,
-            Key: planLogKey(input.runId),
-            Body: JSON.stringify(log),
-            ServerSideEncryption: "AES256",
-            ContentType: "application/json",
-          }),
-        );
-      } catch {
-        logs.push("A saída textual do plano não pôde ser registrada.");
-      }
-      // Keep the native Terraform output available even if a subsequent
-      // application check rejects the plan before it can be approved.
-      result.changes = planChanges(evaluatedPlan);
       if (input.operation === "DEPLOY") {
         validateAwsDeploymentPlan(evaluatedPlan);
         await validateCloudFrontResponseHeadersPolicies(
@@ -949,7 +1016,7 @@ export async function executeDeployment(
         },
       );
       if (applied.code !== 0) {
-        const diagnostics = terraformApplyErrors(
+        const diagnostics = terraformErrors(
           applied.stdout,
           applied.stderr ?? "",
         );
@@ -1048,6 +1115,33 @@ export async function executeDeployment(
     );
   } finally {
     await writes.catch(() => {});
+    if (input.phase === "plan" && !hasPlanLog) {
+      const changes = result.changes.length
+        ? result.changes.map(
+            ({ address, actions }) => `${actions.join(" + ")} ${address}`,
+          )
+        : planSummary;
+      const text = [
+        result.success
+          ? "Resumo do plano Terraform"
+          : "O planejamento terminou antes de liberar o plano para aplicação.",
+        ...(changes.length ? [changes.join("\n")] : []),
+        ...(planFailureText ? [planFailureText] : []),
+        logs.join("\n"),
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      await savePlanLog(text, result.planHash ?? null).catch(() => {
+        logs.push(
+          "O armazenamento do plano está indisponível. Os registros da execução foram preservados.",
+        );
+        if (planFailureText)
+          for (const part of planFailureText
+            .slice(0, 12000)
+            .match(/[\s\S]{1,480}/g) ?? [])
+            logs.push(`Terraform plan: ${part}`);
+      });
+    }
     if (
       (input.site || input.lambda || input.container) &&
       input.operation === "DEPLOY"

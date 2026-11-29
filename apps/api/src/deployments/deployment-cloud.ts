@@ -35,6 +35,7 @@ import { z } from "zod";
 import {
   resultSchema,
   planLogKey,
+  legacyPlanLogKey,
   planLogSchema,
   type DeploymentSnapshot,
 } from "./deployment.contracts.js";
@@ -443,32 +444,36 @@ export class DeploymentCloud {
   async readPlanLog(connection: CloudConnection, run: CloudRun) {
     const s3 = this.s3(connection, await this.assume(connection));
     try {
-      const object = await s3.send(
-        new GetObjectCommand({
-          Bucket: connection.bucket,
-          ExpectedBucketOwner: connection.accountId,
-          Key: planLogKey(run.id),
-        }),
-      );
-      if ((object.ContentLength ?? 0) > 1_100_000)
-        throw new Error("PLAN_LOG_TOO_LARGE");
-      const log = planLogSchema.parse(
-        JSON.parse(await object.Body!.transformToString()),
-      );
-      if (
-        log.runId !== run.id ||
-        log.contentHash !== run.contentHash ||
-        (run.planHash && log.planHash !== run.planHash)
-      )
-        throw new Error("PLAN_LOG_MISMATCH");
-      return log.text;
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        ["NoSuchKey", "NotFound"].includes(error.name)
-      )
-        return null;
-      throw error;
+      for (const Key of [planLogKey(run.id), legacyPlanLogKey(run.id)]) {
+        try {
+          const object = await s3.send(
+            new GetObjectCommand({
+              Bucket: connection.bucket,
+              ExpectedBucketOwner: connection.accountId,
+              Key,
+            }),
+          );
+          if ((object.ContentLength ?? 0) > 1_100_000)
+            throw new Error("PLAN_LOG_TOO_LARGE");
+          const log = planLogSchema.parse(
+            JSON.parse(await object.Body!.transformToString()),
+          );
+          if (
+            log.runId !== run.id ||
+            log.contentHash !== run.contentHash ||
+            (run.planHash && log.planHash !== run.planHash)
+          )
+            throw new Error("PLAN_LOG_MISMATCH");
+          return log.text;
+        } catch (error) {
+          if (
+            !(error instanceof Error) ||
+            !["NoSuchKey", "NotFound"].includes(error.name)
+          )
+            throw error;
+        }
+      }
+      return null;
     } finally {
       s3.destroy();
     }

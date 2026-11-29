@@ -174,9 +174,7 @@ export function RunHistory({
   return (
     <ul className={styles.history}>
       {runs.map((run, index) => {
-        const expanded =
-          expandedRuns[run.id] ??
-          (index === 0 && (run.status === "FAILED" || !!run.planHash));
+        const expanded = expandedRuns[run.id] ?? index === 0;
         return (
           <li key={run.id}>
             <details
@@ -247,14 +245,6 @@ export function RunBody({
 }) {
   const [confirmation, setConfirmation] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
-  const showLogs =
-    !!run.planHash ||
-    run.status === "FAILED" ||
-    run.status === "AWAITING_APPROVAL";
-  const [logsOpen, setLogsOpen] = useState(showLogs);
-  useEffect(() => {
-    if (showLogs) setLogsOpen(true);
-  }, [showLogs]);
   const destructive =
     run.operation === "DESTROY" ||
     run.changes?.some(
@@ -286,6 +276,7 @@ export function RunBody({
           {failureMessage(run)} <small>Referência: {run.errorCode}</small>
         </p>
       ) : null}
+      <TerraformPlanLog key={run.id} projectId={projectId} run={run} />
       {applyLog ? (
         <details open>
           <summary>Detalhes da falha no Terraform apply</summary>
@@ -308,7 +299,7 @@ export function RunBody({
       ) : null}
       {run.changes && (run.planHash || run.changes.length > 0) ? (
         <details open={run.status === "AWAITING_APPROVAL"}>
-          <summary>Terraform plan · {run.changes.length} recurso(s)</summary>
+          <summary>Alterações de recursos · {run.changes.length}</summary>
           {run.changes.some((change) => change.attributes?.length) ? (
             <p className={styles.help}>
               Ações e atributos previstos. Os valores são ocultados.
@@ -351,18 +342,8 @@ export function RunBody({
           )}
         </details>
       ) : null}
-      <details
-        open={logsOpen}
-        onToggle={(event) => setLogsOpen(event.currentTarget.open)}
-      >
-        <summary>Registros da execução · Terraform plan</summary>
-        <TerraformPlanLog
-          key={run.id}
-          projectId={projectId}
-          runId={run.id}
-          planSaved={!!run.planHash}
-          visible={logsOpen && run.status !== "PLANNING"}
-        />
+      <details>
+        <summary>Registros da execução</summary>
         {executionLogs.length ? (
           <ol className={styles.logs}>
             {executionLogs.map((line, index) => (
@@ -482,50 +463,102 @@ export function RunBody({
 
 function TerraformPlanLog({
   projectId,
-  runId,
-  planSaved,
-  visible,
+  run,
 }: {
   projectId: string;
-  runId: string;
-  planSaved: boolean;
-  visible: boolean;
+  run: DeploymentRun;
 }) {
   const [text, setText] = useState<string | null>();
   const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const { id: runId, status, planHash } = run;
   useEffect(() => {
-    if (!visible || text !== undefined || error) return;
     const controller = new AbortController();
-    void getDeploymentPlanLog(projectId, runId, controller.signal)
-      .then(({ text }) => {
-        if (!controller.signal.aborted) setText(text);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setError(true);
-      });
-    return () => controller.abort();
-  }, [projectId, runId, visible, text, error]);
-  if (!visible) return null;
-  if (text)
-    return (
-      <pre
-        className={styles.planLog}
-        aria-label="Saída do Terraform plan"
-        tabIndex={0}
-      >
-        {text}
-      </pre>
-    );
+    let timer: number | undefined;
+    const load = async () => {
+      try {
+        const { text: output } = await getDeploymentPlanLog(
+          projectId,
+          runId,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        setText((previous) => output ?? previous ?? null);
+        setError(false);
+        if (output) return;
+      } catch {
+        if (controller.signal.aborted) return;
+        setError(true);
+      }
+      if (status === "PLANNING" && !planHash)
+        timer = window.setTimeout(() => void load(), 5000);
+    };
+    void load();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [projectId, runId, status, planHash, retry]);
+  const planning = status === "PLANNING" && !planHash;
+  const fallback =
+    Array.isArray(run.changes) && (run.changes.length > 0 || !!planHash)
+      ? [
+          "Resumo das alterações registradas",
+          ...(run.changes.length
+            ? run.changes.map(
+                ({ address, actions }) => `${actions.join(" + ")} ${address}`,
+              )
+            : ["Nenhuma alteração de recursos prevista."]),
+        ].join("\n")
+      : "";
+  const details = run.logs
+    .filter(
+      (line) =>
+        !line.startsWith("Logs privados do build: ") &&
+        !line.startsWith(applyLogPrefix),
+    )
+    .slice(-12)
+    .join("\n");
+  const output =
+    text ||
+    fallback ||
+    (!planning && (text !== undefined || error) ? details : "");
   return (
-    <p className={styles.help} role="status">
-      {error
-        ? "Não foi possível carregar a saída do Terraform plan."
-        : text === null
-          ? planSaved
-            ? "A saída textual não foi registrada para este plano."
-            : "A execução terminou antes de registrar a saída do Terraform plan."
-          : "Carregando a saída do Terraform plan…"}
-    </p>
+    <section
+      className={styles.planPanel}
+      aria-labelledby={`terraform-plan-${runId}`}
+    >
+      <h3 id={`terraform-plan-${runId}`}>Terraform plan</h3>
+      {output ? (
+        <pre
+          className={styles.planLog}
+          aria-label="Saída do Terraform plan"
+          tabIndex={0}
+        >
+          {output}
+        </pre>
+      ) : (
+        <p className={styles.help} role="status">
+          {planning
+            ? "Preparando o Terraform plan…"
+            : text === undefined && !error
+              ? "Carregando o Terraform plan…"
+              : "A execução terminou antes de gerar a saída do plano."}
+        </p>
+      )}
+      {error ? (
+        <p className={styles.help}>
+          A saída salva está indisponível.{" "}
+          <button
+            type="button"
+            className="text-link"
+            onClick={() => setRetry((value) => value + 1)}
+          >
+            Tentar novamente
+          </button>
+        </p>
+      ) : null}
+    </section>
   );
 }
 

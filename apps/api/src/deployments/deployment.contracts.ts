@@ -153,11 +153,16 @@ export const changesSchema = z
   .max(1000);
 export const planLogMaxBytes = 512_000;
 export const planLogKey = (runId: string) =>
+  `plans/${runId}/terraform-plan.json`;
+export const legacyPlanLogKey = (runId: string) =>
   `runs/${runId}/plan/terraform-plan.json`;
 export const planLogSchema = z.strictObject({
   runId: z.uuid(),
   contentHash: z.string().regex(/^[a-f0-9]{64}$/),
-  planHash: z.string().regex(/^[a-f0-9]{64}$/),
+  planHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .nullable(),
   text: z.string().min(1).max(planLogMaxBytes),
 });
 export const apiUrlSchema = z

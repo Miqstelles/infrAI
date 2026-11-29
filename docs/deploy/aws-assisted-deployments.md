@@ -99,6 +99,8 @@ Não existe endpoint público de emissão de tokens. A chave privada RSA permane
 
 O bucket da conexão usa criptografia, versionamento, bloqueio público e recusa transporte sem TLS. Cada ambiente usa `environments/<environmentId>/terraform.tfstate` com `use_lockfile=true`. Planos e manifests são dados sensíveis: ficam no bucket privado em `runs/<runId>/<phase>/`, não no Git ou nos logs. O manifesto usado pelo subprocesso contém somente o snapshot daquela execução e credenciais STS temporárias; a URL de leitura dura 15 minutos e não entra no Redis. Os artefatos de execução e versões antigas expiram após sete dias; o estado não recebe essa expiração.
 
+O painel de Deploys mostra o Terraform plan direto na execução. A saída filtrada ou os diagnósticos do planejamento ficam no prefixo privado `plans/`, separado da expiração do arquivo executável em `runs/`. Execuções antigas também podem mostrar um resumo a partir do histórico quando a saída textual estiver indisponível.
+
 O template protege a própria role, o bucket e o objeto de estado contra exclusão durante o Terraform. O provedor OIDC é retido ao excluir a stack, pois outras conexões da conta podem compartilhá-lo. A remoção desse provedor deve ser feita pelo dono da conta após verificar os vínculos restantes.
 
 ## Isolamento e limites

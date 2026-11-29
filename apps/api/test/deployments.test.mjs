@@ -25,6 +25,7 @@ import {
   snapshotHash,
   sha256,
   planLogKey,
+  legacyPlanLogKey,
   requiresDataLossApproval,
   planInput,
   deployInput,
@@ -47,6 +48,7 @@ import { lambdaBuildConfiguration } from "../dist/deployments/lambda-build.js";
 import { inspectDeploymentFiles } from "../dist/terraform/hcl-policy.js";
 import { containerBuildConfiguration } from "../dist/deployments/container-build.js";
 import { registryPreparationPlan } from "../dist/deployments/ecs-image.js";
+import { redactTerraformPlan } from "../dist/deployments/terraform-plan-log.js";
 
 const key = Buffer.alloc(32, 7);
 const issuer = "https://infrai.example.test/v1/deployments/oidc";
@@ -1398,6 +1400,53 @@ test("should stop before apply when the automatic Lambda ZIP checksum changed", 
   assert.equal(report.errorCode, "LAMBDA_ARTIFACT_UNAVAILABLE");
 });
 
+test("should redact a native plan with credentials annotated by the AWS signer", () => {
+  const credentials = {
+    accessKeyId: "temporary-id",
+    secretAccessKey: "temporary-secret",
+    sessionToken: "temporary-session",
+    $source: { CREDENTIALS_CODE: "test" },
+  };
+  const text = redactTerraformPlan(
+    "Plan: 1 to add. temporary-secret",
+    {},
+    credentials,
+  );
+  assert.match(text, /Plan: 1 to add\./);
+  assert.doesNotMatch(text, /temporary-secret/);
+});
+
+test("should preserve sanitized failure diagnostics even when Terraform cannot save a plan", async (t) => {
+  const f = runnerFixture();
+  const objects = new Map();
+  t.mock.method(S3Client.prototype, "send", async (command) => {
+    if (command.constructor.name === "PutObjectCommand")
+      objects.set(command.input.Key, command.input.Body);
+    return {};
+  });
+  const command = async (_directory, [action]) =>
+    action === "plan"
+      ? {
+          code: 1,
+          stdout: JSON.stringify({
+            type: "diagnostic",
+            diagnostic: {
+              severity: "error",
+              summary: "Descrição inválida para o grupo de segurança",
+              detail:
+                "Confirme o valor do campo description. secret-do-not-log temporary-secret",
+            },
+          }),
+        }
+      : { code: 0, stdout: "" };
+  assert.equal(await executeDeployment(f.input, command), false);
+  const result = JSON.parse(objects.get(planLogKey(f.run.id)));
+  assert.equal(result.planHash, null);
+  assert.match(result.text, /Falha no Terraform plan/);
+  assert.match(result.text, /Descrição inválida para o grupo de segurança/);
+  assert.doesNotMatch(result.text, /secret-do-not-log|temporary-secret/);
+});
+
 test("should save a destruction plan without applying or leaking secret variables", async (t) => {
   // Arrange
   const f = runnerFixture();
@@ -2053,6 +2102,12 @@ test("should read the run's native plan output only if its snapshot and plan mat
   // Act / Assert
   assert.equal(await f.target.readPlanLog(f.env.connection, f.run), text);
   assert.equal(send.mock.calls[0].arguments[0].input.Key, planLogKey(f.run.id));
+  send.mock.mockImplementation(async (command) => {
+    if (command.input.Key !== legacyPlanLogKey(f.run.id))
+      throw Object.assign(new Error("Missing"), { name: "NoSuchKey" });
+    return { Body: { transformToString: async () => JSON.stringify(log) } };
+  });
+  assert.equal(await f.target.readPlanLog(f.env.connection, f.run), text);
   log.planHash = "b".repeat(64);
   await assert.rejects(
     f.target.readPlanLog(f.env.connection, f.run),
