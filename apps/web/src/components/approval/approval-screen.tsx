@@ -41,6 +41,10 @@ import {
   saveDiagram,
 } from "../../infrastructure/agent/agent-client";
 import { useApiResource } from "../../infrastructure/agent/use-api-resource";
+import {
+  latestCodebase,
+  type CodebaseArtifact,
+} from "../../infrastructure/codebase/codebase-client";
 import { formatCompactNumber } from "../../lib/format";
 import {
   codeKickoffMessage,
@@ -67,6 +71,7 @@ import { FullScreenStatus } from "../ui/full-screen-status";
 import { ThemeToggle } from "../ui/theme-toggle";
 import { ApprovalDialog } from "./approval-dialog";
 import { ArchitectureDiagram } from "./architecture-diagram";
+import { ChatDeployments } from "./chat-deployments";
 import { ResourcesTable } from "./resources-table";
 import { RichText } from "./rich-text";
 import { TerraformView } from "./terraform-view";
@@ -130,6 +135,10 @@ function Approval({
   preface,
 }: ApprovalScreenProps & { ownerId: string }) {
   const [showCodebase, setShowCodebase] = useState(!!initialDelivery);
+  const [codebaseDelivery, setCodebaseDelivery] = useState<{
+    scope: string;
+    artifact: CodebaseArtifact | null;
+  } | null>(null);
   const autoAnalysis = useRef(false);
   const router = useRouter();
   const {
@@ -276,6 +285,33 @@ function Approval({
   const awaiting = !!session?.draft && !session.confirmedRecommendationId;
   const approved =
     session !== undefined && !!proposal && !awaiting && !!confirmedId;
+  const codebaseScope =
+    approved && !isCode ? `${ownerId}:${projectId}:${confirmedId}` : null;
+  const codebaseArtifact =
+    codebaseScope && codebaseDelivery?.scope === codebaseScope
+      ? codebaseDelivery.artifact
+      : null;
+  const codebaseVisible = showCodebase || !!codebaseArtifact;
+  const rememberCodebase = useCallback(
+    (artifact: CodebaseArtifact | null) => {
+      if (codebaseScope)
+        setCodebaseDelivery({ scope: codebaseScope, artifact });
+    },
+    [codebaseScope],
+  );
+  useEffect(() => {
+    if (!embedded || !codebaseScope || codebaseVisible) return;
+    const controller = new AbortController();
+    void latestCodebase(projectId, controller.signal)
+      .then((artifact) => {
+        if (!controller.signal.aborted) rememberCodebase(artifact);
+      })
+      .catch(() => {
+        // The delivery screen can retry the lookup when opened explicitly.
+        if (!controller.signal.aborted) rememberCodebase(null);
+      });
+    return () => controller.abort();
+  }, [embedded, codebaseScope, codebaseVisible, projectId, rememberCodebase]);
   const locked = !pending && sessionLocked;
   const inspectionReady =
     inspection.job?.status === "CONCLUIDA" && !!inspection.snapshot;
@@ -377,12 +413,15 @@ function Approval({
     embedded,
     generationEntry,
     isCode,
-    showCodebase,
+    codebaseVisible,
   ]);
   useEffect(() => {
     if (embedded && approved && modalOpen)
-      deliveryRef.current?.scrollIntoView({ block: "start" });
-  }, [embedded, approved, modalOpen]);
+      (codebaseVisible && !isCode
+        ? codebaseRef
+        : deliveryRef
+      ).current?.scrollIntoView({ block: "start" });
+  }, [embedded, approved, modalOpen, isCode, codebaseVisible]);
 
   async function send(raw: string, kickoff = false) {
     const message = raw.trim();
@@ -505,7 +544,10 @@ function Approval({
     if (approved) {
       setModalOpen(true);
       if (embedded)
-        deliveryRef.current?.scrollIntoView({
+        (codebaseVisible && !isCode
+          ? codebaseRef
+          : deliveryRef
+        ).current?.scrollIntoView({
           block: "start",
           behavior: "smooth",
         });
@@ -769,16 +811,28 @@ function Approval({
     </section>
   );
 
+  const deployArtifactId =
+    isCode &&
+    approved &&
+    delivery.artifact?.valid &&
+    delivery.artifact.recommendationId === confirmedId &&
+    !delivery.generating
+      ? delivery.artifact.id
+      : undefined;
   const deliveryView = proposal ? (
     <ApprovalDialog
       open={embedded ? approved : modalOpen}
       inline={embedded}
-      onOpenCodebase={() => {
-        setShowCodebase(true);
-        const url = new URL(window.location.href);
-        url.searchParams.set("entrega", "codebase");
-        window.history.replaceState(null, "", url);
-      }}
+      onOpenCodebase={
+        embedded
+          ? () => {
+              setShowCodebase(true);
+              const url = new URL(window.location.href);
+              url.searchParams.set("entrega", "codebase");
+              window.history.replaceState(null, "", url);
+            }
+          : undefined
+      }
       onClose={() => setModalOpen(false)}
       onGoHome={() => (onNew ? onNew() : router.push("/"))}
       onReviewFiles={() => {
@@ -796,14 +850,11 @@ function Approval({
       proposal={proposal}
       repository={inspection.job?.repository ?? null}
       delivery={delivery}
-      deployArtifactId={
-        approved &&
-        delivery.artifact?.valid &&
-        delivery.artifact.recommendationId === confirmedId &&
-        !delivery.generating
-          ? delivery.artifact.id
-          : undefined
+      canOpenCodebase={
+        !embedded ||
+        (!codebaseVisible && codebaseDelivery?.scope === codebaseScope)
       }
+      deployArtifactId={deployArtifactId}
       hasExistingTerraform={hasExistingTerraform}
       canGenerate={!!confirmedId && inspectionReady && !hasExistingTerraform}
       onGenerate={() => generate(confirmedId, true)}
@@ -1009,7 +1060,7 @@ function Approval({
               {deliveryView}
             </div>
           ) : null}
-          {embedded && showCodebase && approved && !isCode ? (
+          {embedded && codebaseVisible && approved && !isCode ? (
             <div
               ref={codebaseRef}
               className={styles.artifact}
@@ -1019,6 +1070,9 @@ function Approval({
                 key={confirmedId ?? projectId}
                 projectId={projectId}
                 embedded
+                initialArtifact={codebaseArtifact ?? undefined}
+                scrollOnLoad={showCodebase}
+                onArtifactChange={rememberCodebase}
                 onRequestCorrection={(prompt) => {
                   setShowCodebase(false);
                   const url = new URL(window.location.href);
@@ -1028,6 +1082,9 @@ function Approval({
                 }}
               />
             </div>
+          ) : null}
+          {embedded && approved ? (
+            <ChatDeployments projectId={projectId} ownerId={ownerId} />
           ) : null}
           <div ref={endRef} />
         </div>

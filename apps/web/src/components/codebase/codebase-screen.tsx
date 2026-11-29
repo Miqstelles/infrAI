@@ -25,6 +25,7 @@ import {
 } from "../../infrastructure/agent/api-client";
 import {
   latestCodebase,
+  deployableCodebaseId,
   prepareCodebase,
   publishCodebase,
   estimateCodebaseCost,
@@ -78,12 +79,18 @@ const ERRORS: Record<string, string> = {
 type CodebaseProps = {
   projectId: string;
   embedded?: boolean | undefined;
+  initialArtifact?: CodebaseArtifact | undefined;
+  scrollOnLoad?: boolean | undefined;
   onRequestCorrection?: ((prompt: string) => void) | undefined;
+  onArtifactChange?: ((artifact: CodebaseArtifact | null) => void) | undefined;
 };
 export function CodebaseScreen({
   projectId,
   embedded,
+  initialArtifact,
+  scrollOnLoad,
   onRequestCorrection,
+  onArtifactChange,
 }: CodebaseProps) {
   const session = useRequiredSession();
   return session ? (
@@ -92,7 +99,10 @@ export function CodebaseScreen({
       projectId={projectId}
       session={session}
       embedded={embedded}
+      initialArtifact={initialArtifact}
+      scrollOnLoad={scrollOnLoad}
       onRequestCorrection={onRequestCorrection}
+      onArtifactChange={onArtifactChange}
     />
   ) : (
     <FullScreenStatus />
@@ -102,7 +112,10 @@ function Codebase({
   projectId,
   session,
   embedded,
+  initialArtifact,
+  scrollOnLoad = true,
   onRequestCorrection,
+  onArtifactChange,
 }: CodebaseProps & { session: Session }) {
   const router = useRouter();
   const github = useGitHubConnection(session, { connected: false });
@@ -121,6 +134,7 @@ function Codebase({
   const [consent, setConsent] = useState(false);
   const [activePath, setActivePath] = useState("package.json");
   const [editing, setEditing] = useState(false);
+  const restoredArtifact = useRef(initialArtifact);
   const autoGenerationStarted = useRef(false);
   const deliverySequence = useRef(0);
   const automaticCosts = useRef(new AutomaticCostEstimates());
@@ -128,12 +142,12 @@ function Codebase({
   const actionsRef = useRef<HTMLDivElement>(null);
   const observedGeneration = useRef(false);
   useEffect(() => {
-    if (!embedded || !loaded) return;
+    if (!embedded || !loaded || !scrollOnLoad) return;
     const frame = window.requestAnimationFrame(() =>
       container.current?.scrollIntoView({ block: "start", behavior: "smooth" }),
     );
     return () => window.cancelAnimationFrame(frame);
-  }, [embedded, loaded]);
+  }, [embedded, loaded, scrollOnLoad]);
   const publicationPopup = useRef<Window | null>(null);
   const publicationCleanup = useRef<(() => void) | null>(null);
   useEffect(
@@ -160,7 +174,9 @@ function Codebase({
       );
     void Promise.allSettled([
       apiRequest<ProjectDetail>(`/projects/${projectId}`),
-      latestCodebase(projectId),
+      loadRevision === 0 && restoredArtifact.current
+        ? restoredArtifact.current
+        : latestCodebase(projectId),
     ])
       .then(([projectResult, artifactResult]) => {
         if (!active) return;
@@ -223,6 +239,9 @@ function Codebase({
   useEffect(() => {
     setConsent(false);
   }, [artifact?.contentHash, editing]);
+  useEffect(() => {
+    if (loaded && !loadFailed) onArtifactChange?.(artifact);
+  }, [artifact, loaded, loadFailed, onArtifactChange]);
   useEffect(() => {
     if (artifact?.status === "READY" && artifact.terraformIncluded)
       setActivePath("infra/terraform/main.tf");
@@ -479,13 +498,10 @@ function Codebase({
     ? generationCorrection(artifact?.errorCode)
     : null;
   const publishing = artifact?.status === "PUBLISHING" && !artifact.canRetry;
-  const deployArtifactId =
-    artifact?.terraformIncluded &&
-    !artifact.acceptedWithErrors &&
-    artifact.recommendationId === approvedRecommendation?.id &&
-    (artifact.status === "READY" || artifact.status === "PUBLISHED")
-      ? artifact.id
-      : null;
+  const deployArtifactId = deployableCodebaseId(
+    artifact,
+    approvedRecommendation?.id,
+  );
   useEffect(() => {
     if (!embedded) return;
     if (generating) observedGeneration.current = true;
@@ -771,6 +787,7 @@ function Codebase({
                   · {artifact.files.length} arquivos ·{" "}
                   {artifact.terraformFileCount || 0} arquivos TF ·
                   Better-T-Stack
+                  {deployArtifactId ? " · Terraform validado" : null}
                 </p>
               </div>
               <div className={styles.actions}>

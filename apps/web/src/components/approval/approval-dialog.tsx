@@ -83,6 +83,7 @@ type ApprovalDialogProps = Readonly<{
   proposal: Proposal;
   repository: string | null;
   delivery: TerraformDelivery;
+  canOpenCodebase: boolean;
   deployArtifactId?: string | undefined;
   hasExistingTerraform: boolean;
   canGenerate: boolean;
@@ -104,6 +105,7 @@ export function ApprovalDialog({
   proposal,
   repository,
   delivery,
+  canOpenCodebase,
   deployArtifactId,
   hasExistingTerraform,
   canGenerate,
@@ -333,15 +335,13 @@ export function ApprovalDialog({
                   </CheckRow>
                 ) : null}
               </>
-            ) : (
-              <>
-                <CheckRow state="pending">
-                  Gere a codebase inicial com Better-T-Stack e o Terraform da
-                  arquitetura aprovada, revise os arquivos e publique a entrega
-                  no GitHub.
-                </CheckRow>
-              </>
-            )}
+            ) : canOpenCodebase ? (
+              <CheckRow state="pending">
+                Gere a codebase inicial com Better-T-Stack e o Terraform da
+                arquitetura aprovada, revise os arquivos e publique a entrega no
+                GitHub.
+              </CheckRow>
+            ) : null}
           </ul>
 
           {origin === "code" ? (
@@ -497,22 +497,23 @@ export function ApprovalDialog({
                   <Download size={16} aria-hidden="true" />
                   Baixar proposta
                 </button>
-                {onOpenCodebase ? (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={onOpenCodebase}
-                  >
-                    Criar codebase
-                  </button>
-                ) : (
-                  <Link
-                    className="btn btn-primary"
-                    href={`/?projeto=${projectId}&entrega=codebase`}
-                  >
-                    Criar codebase
-                  </Link>
-                )}
+                {canOpenCodebase &&
+                  (onOpenCodebase ? (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={onOpenCodebase}
+                    >
+                      Criar codebase
+                    </button>
+                  ) : (
+                    <Link
+                      className="btn btn-primary"
+                      href={`/?projeto=${projectId}&entrega=codebase`}
+                    >
+                      Criar codebase
+                    </Link>
+                  ))}
               </>
             )}
           </div>

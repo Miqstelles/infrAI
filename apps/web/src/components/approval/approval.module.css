@@ -988,6 +988,10 @@
 .inlineDelivery > div {
   padding: 0;
 }
+.chatDeployments {
+  display: grid;
+  gap: 12px;
+}
 @media (max-width: 860px) {
   .screen.embedded {
     height: 100%;

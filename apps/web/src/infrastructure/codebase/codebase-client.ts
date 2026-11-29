@@ -38,8 +38,24 @@ export type CodebaseArtifact = {
   deliveryMode: "INITIAL" | "TERRAFORM_PR";
   pullRequestUrl: string | null;
 };
-export const latestCodebase = (projectId: string) =>
-  apiRequest<CodebaseArtifact | null>(`/projects/${projectId}/codebase/latest`);
+export const latestCodebase = (projectId: string, signal?: AbortSignal) =>
+  apiRequest<CodebaseArtifact | null>(
+    `/projects/${projectId}/codebase/latest`,
+    signal ? { signal } : undefined,
+  );
+
+export function deployableCodebaseId(
+  artifact: CodebaseArtifact | null,
+  recommendationId: string | null | undefined,
+) {
+  return recommendationId &&
+    artifact?.terraformIncluded &&
+    !artifact.acceptedWithErrors &&
+    artifact.recommendationId === recommendationId &&
+    (artifact.status === "READY" || artifact.status === "PUBLISHED")
+    ? artifact.id
+    : undefined;
+}
 export const continueCodebaseWithErrors = (
   projectId: string,
   artifact: CodebaseArtifact,
