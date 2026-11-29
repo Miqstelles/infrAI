@@ -5,6 +5,10 @@ import type { DynamicArchitecture } from "./architecture.contracts.js";
 import { GenerationError } from "./dynamic-files.js";
 import { dependencyRepairHint } from "./dependency-diagnostic.js";
 import {
+  missingGatewayLambdaPermissions,
+  type GatewayPermissionResource,
+} from "./gateway-lambda-permissions.js";
+import {
   functionsRepairHint,
   isAllowedHclFunction,
 } from "./function-policy.js";
@@ -37,7 +41,7 @@ export async function requiredDeploymentVariables(
 
 export async function inspectDeploymentFiles(
   files: ArtifactFile[],
-  normalizeTags = false,
+  forExecution = false,
 ) {
   const grammar = await loadLanguage();
   const parser = new Parser();
@@ -54,6 +58,7 @@ export async function inspectDeploymentFiles(
     nodeHandler?: string | undefined;
   }> = [];
   const normalized: ArtifactFile[] = [];
+  const resources: GatewayPermissionResource[] = [];
   const invalidTagCharacters = JSON.stringify(
     "/[^\\p{L}\\p{N}\\p{Z}_.:/=+@-]/",
   );
@@ -83,6 +88,13 @@ export async function inspectDeploymentFiles(
               });
           }
           const resource = resourceIdentity(block);
+          if (forExecution && resource)
+            resources.push({
+              ...resource,
+              attributes: new Map(
+                [...attrs].map(([key, expression]) => [key, expression.text]),
+              ),
+            });
           if (
             resource?.type === "aws_lambda_function" &&
             !attrs.has("image_uri") &&
@@ -122,7 +134,7 @@ export async function inspectDeploymentFiles(
             bucketVariables.set(variable, addresses);
           }
           const tags = attrs.get("tags");
-          if (normalizeTags && tags) {
+          if (forExecution && tags) {
             edits.push({
               start: tags.startIndex,
               end: tags.endIndex,
@@ -143,6 +155,11 @@ export async function inspectDeploymentFiles(
     parser.delete();
   }
   const [firstCode] = lambdaCode;
+  const gatewayPermissions = missingGatewayLambdaPermissions(
+    normalized,
+    resources,
+  );
+  if (gatewayPermissions) normalized.push(gatewayPermissions);
   const lambdaArtifact =
     firstCode &&
     !bucketVariables.has(firstCode.bucketVariable) &&

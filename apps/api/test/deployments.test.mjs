@@ -40,6 +40,7 @@ import {
   lambdaBucketName,
 } from "../dist/deployments/lambda-artifacts.js";
 import { lambdaBuildConfiguration } from "../dist/deployments/lambda-build.js";
+import { inspectDeploymentFiles } from "../dist/terraform/hcl-policy.js";
 
 const key = Buffer.alloc(32, 7);
 const issuer = "https://infrai.example.test/v1/deployments/oidc";
@@ -414,6 +415,77 @@ test("should refuse unvalidated artifacts before starting any cloud operation", 
   );
   assert.equal(f.mockJobs.dispatchAfterCommit.mock.callCount(), 0);
   assert.equal(f.mockRepository.createRun.mock.callCount(), 0);
+});
+
+const gatewayLambda = `resource "aws_apigatewayv2_api" "tasks" {}
+resource "aws_lambda_function" "app" { function_name = "tasks-app" }
+resource "aws_apigatewayv2_integration" "tasks" {
+  api_id           = aws_apigatewayv2_api.tasks.id
+  integration_type = "AWS_PROXY"
+  integration_uri  = aws_lambda_function.app.invoke_arn
+}`;
+
+test("should generate one scoped Lambda permission for API Gateway integrations in the execution snapshot", async () => {
+  const file = {
+    path: "infra/terraform/api.tf",
+    content: `${gatewayLambda}\n${gatewayLambda.slice(gatewayLambda.indexOf('resource "aws_apigatewayv2_integration"')).replace('"tasks" {', '"another_route" {')}`,
+  };
+  const normal = await inspectDeploymentFiles([file]);
+  assert.deepEqual(normal.files, [file]);
+  const { files } = await inspectDeploymentFiles([file], true);
+  assert.equal(files.length, 2);
+  const { content, path } = files[1];
+  assert.equal(path, "infra/terraform/infrai_gateway_permissions.tf");
+  assert.equal(
+    (content.match(/resource "aws_lambda_permission"/g) ?? []).length,
+    1,
+  );
+  assert.ok(content.includes('"lambda:InvokeFunction"'));
+  assert.ok(content.includes('"apigateway.amazonaws.com"'));
+  assert.ok(
+    content.includes('"\${aws_apigatewayv2_api.tasks.execution_arn}/*"'),
+  );
+  assert.ok(content.includes("aws_lambda_function.app.function_name"));
+  assert.deepEqual((await inspectDeploymentFiles(files, true)).files, files);
+});
+
+test("should preserve a route-specific permission and integrations using an invocation role", async () => {
+  const path = "infra/terraform/api.tf";
+  const withPermission = `${gatewayLambda}
+resource "aws_lambda_permission" "read_only" {
+  function_name = "tasks-app"
+  action        = "lambda:InvokeFunction"
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "\${aws_apigatewayv2_api.tasks.execution_arn}/prod/GET/tasks"
+}`;
+  const withRole = gatewayLambda.replace(
+    "integration_type =",
+    "credentials_arn = var.invocation_role\n  integration_type =",
+  );
+  for (const content of [withPermission, withRole]) {
+    const file = { path, content };
+    assert.deepEqual((await inspectDeploymentFiles([file], true)).files, [
+      file,
+    ]);
+  }
+});
+
+test("should generate the scoped permission for REST API Gateway Lambda proxies", async () => {
+  const content = gatewayLambda
+    .replaceAll("aws_apigatewayv2_api", "aws_api_gateway_rest_api")
+    .replaceAll("aws_apigatewayv2_integration", "aws_api_gateway_integration")
+    .replace("api_id", "rest_api_id")
+    .replace("integration_type", "type")
+    .replace("integration_uri", "uri");
+  const { files } = await inspectDeploymentFiles(
+    [{ path: "infra/terraform/rest_api.tf", content }],
+    true,
+  );
+  assert.ok(
+    files[1].content.includes(
+      '"\${aws_api_gateway_rest_api.tasks.execution_arn}/*"',
+    ),
+  );
 });
 
 test("should pin Lambda source and generate the private bucket and key before queuing the build", async () => {

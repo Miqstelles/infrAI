@@ -6,6 +6,8 @@ Em **Opções avançadas**, escolha **Site estático** para incluir o build e a 
 
 Quando o Terraform define uma Lambda Node.js com `s3_bucket` e `s3_key` ligados às variáveis do pacote, o infrAI fixa o código da codebase ou o commit do repositório conectado. O CodeBuild compila os handlers e gera o ZIP antes do plano. O infrAI cria o bucket S3 privado na região da conexão, envia o pacote com criptografia e fornece as variáveis ao Terraform. Na aplicação, o executor confere o SHA-256 registrado no plano. O scaffold Hono usa o adaptador Lambda durante o build e continua com seu ponto de entrada HTTP no repositório.
 
+Antes de planejar, o infrAI inclui a permissão `lambda:InvokeFunction` em integrações proxy do API Gateway com referência direta à Lambda, quando a integração precisa dessa permissão. O `source_arn` limita a invocação à API integrada. O recurso entra no plano, no snapshot e no fluxo de remoção do ambiente.
+
 ## Publicação de frontend estático
 
 `POST /v1/projects/:projectId/deployments/deploy` registra o proprietário que autorizou o deploy em `auto_deploy_by` e salva um snapshot cifrado. Para a opção de site estático, também fixa o commit do frontend. O worker prepara o código da conexão GitHub autorizada ou da codebase gerada. O código completo usado no build é diferente da inspeção seletiva/sanitizada utilizada pela IA. Nenhum build ocorre na API ou no worker com credenciais do infrAI.
