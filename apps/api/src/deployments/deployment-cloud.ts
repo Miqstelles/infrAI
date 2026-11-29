@@ -356,7 +356,8 @@ export class DeploymentCloud {
     const s3 = this.s3(connection, credentials);
     const prefix = `runs/${run.id}/${run.phase}`;
     let siteBuild;
-    const buildSource = snapshot.lambda?.source ?? snapshot.site;
+    const buildSource =
+      snapshot.container?.source ?? snapshot.lambda?.source ?? snapshot.site;
     if (buildSource && run.operation === "DEPLOY" && run.phase === "plan") {
       const ownerId = run.autoDeployBy ?? projectOwnerId;
       if (!this.source || !ownerId) throw new Error("SOURCE_UNAVAILABLE");
@@ -366,6 +367,7 @@ export class DeploymentCloud {
           connection.projectId,
           buildSource,
           snapshot.lambda?.nodeHandlers,
+          !!snapshot.container,
         )
         .catch((error: unknown) => {
           if (snapshot.lambda && !(error instanceof InvalidLambdaArtifact))

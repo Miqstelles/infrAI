@@ -406,6 +406,16 @@ export function RunBody({
               confira nos logs as versões que serão removidas.
             </p>
           ) : null}
+          {run.changes?.some(
+            ({ address, actions }) =>
+              address.startsWith("aws_ecr_repository.") &&
+              actions.includes("delete"),
+          ) ? (
+            <p>
+              Excluir um repositório ECR gerenciado também pode apagar as
+              imagens que ele contém.
+            </p>
+          ) : null}
           {destructive ? (
             <label className={styles.checkbox}>
               <input

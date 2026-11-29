@@ -49,6 +49,7 @@ type Build = {
   installCommand: string;
   buildCommand: string;
   entry?: string | undefined;
+  container?: { repositoryName: string; registry: string; image: string };
 };
 type Progress = (message: string) => Promise<void>;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -133,7 +134,7 @@ export function codebuildFailure(error: unknown) {
   };
 }
 
-export function buildRolePolicy(input: Context) {
+export function buildRolePolicy(input: Context, repositoryName?: string) {
   return {
     Version: "2012-10-17",
     Statement: [
@@ -157,10 +158,47 @@ export function buildRolePolicy(input: Context) {
         Action: ["s3:PutObject"],
         Resource: `arn:aws:s3:::${input.bucket}/runs/${input.runId}/site/logs/*`,
       },
+      ...(repositoryName
+        ? [
+            {
+              Effect: "Allow",
+              Action: "ecr:GetAuthorizationToken",
+              Resource: "*",
+            },
+            {
+              Effect: "Allow",
+              Action: [
+                "ecr:BatchCheckLayerAvailability",
+                "ecr:InitiateLayerUpload",
+                "ecr:UploadLayerPart",
+                "ecr:CompleteLayerUpload",
+                "ecr:PutImage",
+                "ecr:BatchGetImage",
+              ],
+              Resource: `arn:aws:ecr:${input.region}:${input.accountId}:repository/${repositoryName}`,
+            },
+          ]
+        : []),
     ],
   };
 }
 export function buildSpecification(build: Build) {
+  if (build.container) {
+    const { registry, image } = build.container;
+    return JSON.stringify({
+      version: "0.2",
+      phases: {
+        build: {
+          commands: [
+            'aws ecr get-login-password --region "$AWS_DEFAULT_REGION" | docker login --username AWS --password-stdin ' +
+              shell(registry),
+            `docker build --platform linux/amd64 -t ${shell(image)} .`,
+            `docker push ${shell(image)}`,
+          ],
+        },
+      },
+    });
+  }
   // Builds get a fresh CodeBuild container and a role scoped to this source/output,
   // never the deployment session, database, signing key or GitHub App credentials.
   return JSON.stringify({
@@ -197,7 +235,11 @@ export async function buildCodeArtifact(
   build: Build,
   progress: Progress,
 ) {
-  const application = build.entry ? "da Lambda" : "do frontend";
+  const application = build.container
+    ? "da imagem ECS"
+    : build.entry
+      ? "da Lambda"
+      : "do frontend";
   const options = {
     region: input.region,
     credentials: input.credentials,
@@ -260,7 +302,9 @@ export async function buildCodeArtifact(
       new PutRolePolicyCommand({
         RoleName: name,
         PolicyName: "BuildArtifacts",
-        PolicyDocument: JSON.stringify(buildRolePolicy(input)),
+        PolicyDocument: JSON.stringify(
+          buildRolePolicy(input, build.container?.repositoryName),
+        ),
       }),
     );
     // IAM trust/policy propagation is eventual. Share this deadline with
@@ -281,20 +325,22 @@ export async function buildCodeArtifact(
               location: `${input.bucket}/${build.sourceKey}`,
               buildspec: buildSpecification(build),
             },
-            artifacts: {
-              type: "S3",
-              location: input.bucket,
-              path: `runs/${input.runId}/site`,
-              name: "build.zip",
-              namespaceType: "NONE",
-              packaging: "ZIP",
-              encryptionDisabled: false,
-            },
+            artifacts: build.container
+              ? { type: "NO_ARTIFACTS" }
+              : {
+                  type: "S3",
+                  location: input.bucket,
+                  path: `runs/${input.runId}/site`,
+                  name: "build.zip",
+                  namespaceType: "NONE",
+                  packaging: "ZIP",
+                  encryptionDisabled: false,
+                },
             environment: {
               type: "LINUX_CONTAINER",
               image: "aws/codebuild/standard:7.0",
               computeType: "BUILD_GENERAL1_SMALL",
-              privilegedMode: false,
+              privilegedMode: !!build.container,
             },
             logsConfig: {
               cloudWatchLogs: { status: "DISABLED" },
@@ -374,6 +420,7 @@ export async function buildCodeArtifact(
       }
       if (result.buildStatus === "SUCCEEDED") {
         done = true;
+        if (build.container) return new Uint8Array();
         stage = "BUILD_OUTPUT";
         const output = await s3.send(
           new GetObjectCommand({

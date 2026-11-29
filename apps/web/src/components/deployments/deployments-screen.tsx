@@ -239,6 +239,7 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
   const latest = environment?.runs[0];
   const showingSite =
     !selectedArtifact?.lambdaArtifact &&
+    !selectedArtifact?.containerArtifact &&
     (workflow ?? (latest?.siteUrl ? "site" : "infrastructure")) === "site";
   function deploymentVariables() {
     const values = JSON.parse(variables) as Record<string, unknown>;
@@ -290,6 +291,11 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
   }
   async function plan(operation: "DEPLOY" | "DESTROY") {
     if (!environment) return;
+    if (operation === "DEPLOY" && selectedArtifact?.containerArtifact) {
+      await deploy(environment.connection.id, true);
+      setSettingsOpen(false);
+      return;
+    }
     await act(async () => {
       const item = state?.artifacts.find(
         (candidate) => candidate.id === artifact,
@@ -554,7 +560,8 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
                       "Preparar Terraform"
                     ) : showingSite ? (
                       "Publicar site estático"
-                    ) : selectedArtifact.lambdaArtifact ? (
+                    ) : selectedArtifact.lambdaArtifact ||
+                      selectedArtifact.containerArtifact ? (
                       "Publicar API na AWS"
                     ) : (
                       "Implantar infraestrutura"
@@ -595,7 +602,10 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
                   <PublishSteps
                     run={pending}
                     site={showingSite}
-                    lambda={!!selectedArtifact?.lambdaArtifact}
+                    lambda={
+                      !!selectedArtifact?.lambdaArtifact ||
+                      !!selectedArtifact?.containerArtifact
+                    }
                   />
                   <p className={styles.progressLog}>
                     {pending.logs.at(-1) ?? "Aguardando o executor."}
@@ -716,9 +726,11 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
                       >
                         Gerar plano Terraform
                       </button>
-                      {showingSite
-                        ? " A prévia inclui a compilação no CodeBuild, que pode gerar cobrança."
-                        : null}
+                      {selectedArtifact.containerArtifact
+                        ? " A prévia prepara o ECR e compila a imagem no CodeBuild antes do plano. A AWS cobra pelo uso."
+                        : showingSite
+                          ? " A prévia inclui a compilação no CodeBuild, que pode gerar cobrança."
+                          : null}
                     </p>
                   ) : null}
                   <p className={styles.footnote}>
@@ -740,7 +752,7 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
                         </>
                       )
                     ) : (
-                      `Ao fazer deploy, você autoriza a criação ou atualização de recursos ${showingSite ? "e o build no CodeBuild " : ""}na conta acima${showingSite && buildChanged ? ", com o build personalizado das configurações" : ""}. A AWS cobra pelo uso. Exclusões e substituições exigem revisão.`
+                      `Ao fazer deploy, você autoriza a criação ou atualização de recursos ${showingSite || selectedArtifact.containerArtifact ? "e o build no CodeBuild " : ""}na conta acima${showingSite && buildChanged ? ", com o build personalizado das configurações" : ""}. A AWS cobra pelo uso. Exclusões e substituições exigem revisão.`
                     )}
                   </p>
                 </>

@@ -57,6 +57,7 @@ export type DeploymentState = {
     id: string;
     sourceKind: "terraform" | "codebase";
     createdAt: string;
+    containerArtifact?: boolean;
     lambdaArtifact?: {
       bucketVariable: string;
       keyVariable: string;

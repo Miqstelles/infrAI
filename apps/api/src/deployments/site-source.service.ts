@@ -9,6 +9,7 @@ import {
 } from "./site-assets.js";
 import type { z } from "zod";
 import { lambdaBuildConfiguration } from "./lambda-build.js";
+import { containerBuildConfiguration } from "./container-build.js";
 import type {
   siteSourceSchema,
   siteSettingsSchema,
@@ -25,7 +26,7 @@ export class SiteSourceService {
     projectId: string,
     settings: z.infer<typeof siteSettingsSchema>,
     files?: Array<{ path: string; content: string }>,
-    target: "site" | "lambda" = "site",
+    target: "site" | "lambda" | "container" = "site",
   ): Promise<z.infer<typeof siteSourceSchema>> {
     if (files)
       return {
@@ -36,8 +37,8 @@ export class SiteSourceService {
     const connection = await this.github.connectedProject(ownerId, projectId);
     if (!connection)
       throw new ConflictException(
-        target === "lambda"
-          ? "Conecte o repositório da API ou gere a codebase antes de implantar a Lambda."
+        target !== "site"
+          ? "Conecte o repositório da aplicação ou gere a codebase antes de fazer o deploy."
           : "Conecte o repositório do frontend ou gere uma codebase antes de publicar o site.",
       );
     const request = await this.api.repositoryClient(
@@ -68,6 +69,7 @@ export class SiteSourceService {
     projectId: string,
     source: z.infer<typeof siteSourceSchema>,
     nodeHandlers?: string[],
+    container = false,
   ) {
     let files: Record<string, Uint8Array>;
     if (source.kind === "codebase") files = codebaseSiteFiles(source.files);
@@ -91,9 +93,11 @@ export class SiteSourceService {
       );
       files = readSiteZip(archive, true);
     }
-    const configuration = nodeHandlers
-      ? lambdaBuildConfiguration(files, nodeHandlers)
-      : siteBuildConfiguration(files, source.settings);
+    const configuration = container
+      ? containerBuildConfiguration(files)
+      : nodeHandlers
+        ? lambdaBuildConfiguration(files, nodeHandlers)
+        : siteBuildConfiguration(files, source.settings);
     return {
       bytes: siteSourceZip(files),
       configuration,

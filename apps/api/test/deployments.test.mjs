@@ -7,6 +7,9 @@ import { writeFile, readFile } from "node:fs/promises";
 import { strToU8, zipSync } from "fflate";
 import { join } from "node:path";
 import { S3Client } from "@aws-sdk/client-s3";
+import { ECRClient } from "@aws-sdk/client-ecr";
+import { CodeBuildClient } from "@aws-sdk/client-codebuild";
+import { IAMClient } from "@aws-sdk/client-iam";
 import { DeploymentsService } from "../dist/deployments/deployments.service.js";
 import { DeploymentsRepository } from "../dist/deployments/deployments.repository.js";
 import { DeploymentCloud } from "../dist/deployments/deployment-cloud.js";
@@ -42,6 +45,8 @@ import {
 } from "../dist/deployments/lambda-artifacts.js";
 import { lambdaBuildConfiguration } from "../dist/deployments/lambda-build.js";
 import { inspectDeploymentFiles } from "../dist/terraform/hcl-policy.js";
+import { containerBuildConfiguration } from "../dist/deployments/container-build.js";
+import { registryPreparationPlan } from "../dist/deployments/ecs-image.js";
 
 const key = Buffer.alloc(32, 7);
 const issuer = "https://infrai.example.test/v1/deployments/oidc";
@@ -555,6 +560,117 @@ test("should package the Hono server as a Lambda handler and install from the wo
   assert.doesNotMatch(entry, /@hono\/node-server|serve\(/);
 });
 
+const ecsTerraform = `variable "container_image" { type = string }
+resource "aws_ecr_repository" "app" { name = "demo-psi" }
+resource "aws_ecs_task_definition" "app" {
+  family = "demo-psi"
+  container_definitions = jsonencode([{name = "api", image = var.container_image}])
+}
+resource "aws_lb_target_group" "app" {
+  health_check { path = "/" }
+}`;
+
+test("should queue a connected ECS source without asking for a container image", async () => {
+  const f = fixture();
+  f.files.push({ path: "infra/terraform/ecs.tf", content: ecsTerraform });
+  const source = {
+    kind: "github",
+    connectionId: randomUUID(),
+    repositoryId: "43",
+    commitSha: "d".repeat(40),
+    settings: { rootDirectory: "." },
+  };
+  f.target.source = { pin: mock.fn(async () => source) };
+  f.mockRepository.list = async () => ({ project: { name: "demo-psi" } });
+  await f.target.deploy(f.ownerId, f.projectId, {
+    kind: "infrastructure",
+    artifactId: f.artifactId,
+    sourceKind: "terraform",
+    environmentId: f.environmentId,
+    variables: {},
+  });
+  const saved = f.mockRepository.createRun.mock.calls[0].arguments[3];
+  const snapshot = openSnapshot(saved.snapshot, key, f.environmentId);
+  assert.equal(snapshot.container.repositoryAddress, "aws_ecr_repository.app");
+  assert.equal(snapshot.container.taskAddress, "aws_ecs_task_definition.app");
+  assert.deepEqual(snapshot.container.source, source);
+  assert.equal(saved.autoDeployBy, f.ownerId);
+});
+
+test("should prepare a Dockerfile and health endpoint for a standalone NestJS API", () => {
+  const files = {
+    "package.json": strToU8(
+      '{"scripts":{"build":"tsc","start":"node dist/main.js"}}',
+    ),
+    "package-lock.json": strToU8("{}"),
+    "src/main.ts": strToU8("const app = await NestFactory.create(AppModule);"),
+    "src/tasks.controller.ts": strToU8(
+      '@Controller("tasks")\nexport class TasksController { @Get() list() {} }',
+    ),
+  };
+  const result = containerBuildConfiguration(files);
+  assert.equal(result.healthPath, "/tasks");
+  assert.match(
+    Buffer.from(files.Dockerfile).toString("utf8"),
+    /RUN npm run build && npm prune --omit=dev/,
+  );
+});
+
+test("should refuse an ECS image bootstrap that changes other resources or replaces the registry", () => {
+  const address = "aws_ecr_repository.app";
+  const scope = { accountId: "123456789012", region: "sa-east-1" };
+  const create = {
+    address,
+    change: { actions: ["create"], before: null, after: { name: "demo-psi" } },
+  };
+  const replace = {
+    address,
+    change: {
+      actions: ["delete", "create"],
+      before: { name: "old" },
+      after: { name: "demo-psi" },
+    },
+  };
+  const other = {
+    address: "aws_iam_role.server",
+    change: { actions: ["create"], after: {} },
+  };
+  assert.deepEqual(
+    registryPreparationPlan({ resource_changes: [create] }, address, scope),
+    { name: "demo-psi", create: true },
+  );
+  assert.throws(
+    () =>
+      registryPreparationPlan({ resource_changes: [replace] }, address, scope),
+    /estável/,
+  );
+  assert.throws(
+    () =>
+      registryPreparationPlan(
+        { resource_changes: [create, other] },
+        address,
+        scope,
+      ),
+    /só pode criar/,
+  );
+  const outsideRegion = {
+    ...create,
+    change: {
+      ...create.change,
+      after: { ...create.change.after, region: "us-east-1" },
+    },
+  };
+  assert.throws(
+    () =>
+      registryPreparationPlan(
+        { resource_changes: [outsideRegion] },
+        address,
+        scope,
+      ),
+    /região conectadas/,
+  );
+});
+
 test("should provision private regional Lambda storage and avoid overwriting a staged ZIP", async () => {
   const f = fixture();
   const scope = { ...f.env.connection, environmentId: f.environmentId };
@@ -674,6 +790,53 @@ test("should release a recovered destroy plan for approval without a build repor
     );
     assert.equal(update.mock.callCount(), 1);
   }
+});
+
+test("should retain the ECR in the environment after a failed image build", async () => {
+  const f = fixture();
+  const snapshot = {
+    ...f.snapshot,
+    container: {
+      source: { kind: "codebase", files: [], settings: { rootDirectory: "." } },
+      repositoryAddress: "aws_ecr_repository.app",
+      taskAddress: "aws_ecs_task_definition.app",
+      imageVariable: "container_image",
+      manageRepositoryImages: true,
+    },
+  };
+  const run = {
+    ...f.run,
+    status: "PLANNING",
+    contentHash: snapshotHash(snapshot),
+    snapshot: sealSnapshot(snapshot, key, f.environmentId),
+  };
+  const report = {
+    runId: run.id,
+    phase: "plan",
+    success: false,
+    contentHash: run.contentHash,
+    changes: [],
+    logs: [],
+    registryPreparation: "ready",
+    errorCode: "CONTAINER_BUILD_FAILED",
+  };
+  const updateEnv = mock.fn(async () => {});
+  const updateRun = mock.fn(async () => {});
+  const tx = {
+    $queryRaw: async () => [],
+    deploymentRun: { findUniqueOrThrow: async () => run, update: updateRun },
+    deploymentEnvironment: { update: updateEnv },
+  };
+  const repository = new DeploymentsRepository({
+    $transaction: (fn) => fn(tx),
+  });
+  assert.equal(await repository.finish(run.id, "plan", report, key), null);
+  assert.equal(updateRun.mock.calls[0].arguments[0].data.status, "FAILED");
+  assert.deepEqual(updateEnv.mock.calls[0].arguments[0].data, {
+    needsReview: true,
+    lastSnapshot: run.snapshot,
+    hasResources: true,
+  });
 });
 
 test("should destroy from the saved environment snapshot rather than new client inputs", async () => {
@@ -989,6 +1152,150 @@ function runnerFixture() {
   };
   return { ...f, input };
 }
+
+test("should prepare only the ECR, build the image and save the ECS plan by digest", async (t) => {
+  const f = runnerFixture();
+  const sourceBytes = Buffer.from("pinned-source");
+  const digest = "d".repeat(64);
+  const registry = `${f.input.accountId}.dkr.ecr.${f.input.region}.amazonaws.com`;
+  const image = `${registry}/demo-psi@sha256:${digest}`;
+  const repositoryAddress = "aws_ecr_repository.app";
+  const taskAddress = "aws_ecs_task_definition.app";
+  f.snapshot.files.push({
+    path: "infra/terraform/ecs.tf",
+    content: ecsTerraform,
+  });
+  f.snapshot.variables.container_image = `${registry}/pending:plan`;
+  f.snapshot.container = {
+    source: { kind: "codebase", files: [], settings: { rootDirectory: "." } },
+    repositoryAddress,
+    taskAddress,
+    imageVariable: "container_image",
+    manageRepositoryImages: true,
+  };
+  f.input.container = f.snapshot.container;
+  f.input.siteBuild = {
+    sourceKey: `runs/${f.run.id}/site/source.zip`,
+    sourceHash: sha256(sourceBytes),
+    rootDirectory: ".",
+    outputDirectory: ".infrai-output",
+    installCommand: "true",
+    buildCommand: "true",
+    healthPath: "/tasks",
+  };
+  f.input.contentHash = snapshotHash(f.snapshot);
+  let report, role, project;
+  t.mock.method(S3Client.prototype, "send", async (command) => {
+    if (command.constructor.name === "GetObjectCommand") {
+      assert.equal(command.input.Key, f.input.siteBuild.sourceKey);
+      return { Body: { transformToByteArray: async () => sourceBytes } };
+    }
+    if (command.input.Key?.endsWith("result.json"))
+      report = resultSchema.parse(JSON.parse(command.input.Body));
+    return {};
+  });
+  t.mock.method(IAMClient.prototype, "send", async (command) => {
+    if (command.constructor.name === "PutRolePolicyCommand")
+      role = JSON.parse(command.input.PolicyDocument);
+    return {};
+  });
+  t.mock.method(CodeBuildClient.prototype, "send", async (command) => {
+    if (command.constructor.name === "CreateProjectCommand")
+      project = command.input;
+    if (command.constructor.name === "StartBuildCommand")
+      return { build: { id: "build-123" } };
+    if (command.constructor.name === "BatchGetBuildsCommand")
+      return { builds: [{ buildStatus: "SUCCEEDED" }] };
+    return {};
+  });
+  t.mock.method(ECRClient.prototype, "send", async (command) => {
+    assert.equal(command.input.repositoryName, "demo-psi");
+    assert.equal(command.input.imageIds[0].imageTag, `infrai-${f.run.id}`);
+    return { imageDetails: [{ imageDigest: `sha256:${digest}` }] };
+  });
+  const repository = { name: "demo-psi" };
+  const command = mock.fn(async (directory, args) => {
+    if (args[0] === "plan") {
+      const variables = JSON.parse(
+        await readFile(join(directory, "infrai.auto.tfvars.json"), "utf8"),
+      );
+      assert.equal(
+        variables.container_image,
+        args.some((arg) => arg.startsWith("-target="))
+          ? `${registry}/pending:plan`
+          : image,
+      );
+      assert.match(
+        await readFile(join(directory, "ecs.tf"), "utf8"),
+        /path = "\/tasks"/,
+      );
+      await writeFile(
+        join(directory, args.find((arg) => arg.startsWith("-out=")).slice(5)),
+        "hashed-saved-plan",
+      );
+    }
+    let stdout = "Plano de teste";
+    if (args[0] === "show" && args.includes("-json"))
+      stdout = JSON.stringify(
+        args.includes("infrai-registry.tfplan")
+          ? {
+              resource_changes: [
+                {
+                  address: repositoryAddress,
+                  change: {
+                    actions: ["create"],
+                    before: null,
+                    after: repository,
+                  },
+                },
+              ],
+            }
+          : {
+              variables: { container_image: { value: image } },
+              resource_changes: [
+                {
+                  address: repositoryAddress,
+                  change: {
+                    actions: ["no-op"],
+                    before: repository,
+                    after: repository,
+                  },
+                },
+                {
+                  address: taskAddress,
+                  change: {
+                    actions: ["create"],
+                    before: null,
+                    after: {
+                      container_definitions: JSON.stringify([{ image }]),
+                    },
+                  },
+                },
+              ],
+            },
+      );
+    return { code: 0, stdout };
+  });
+  assert.equal(await executeDeployment(f.input, command), true);
+  assert.deepEqual(
+    command.mock.calls
+      .filter(({ arguments: [, args] }) => args[0] === "apply")
+      .map(({ arguments: [, args] }) => args.at(-1)),
+    ["infrai-registry.tfplan"],
+  );
+  assert.equal(report.registryPreparation, "ready");
+  assert.equal(report.siteBuildHash, digest);
+  assert.equal(report.planHash, sha256("hashed-saved-plan"));
+  assert.equal(project.environment.privilegedMode, true);
+  assert.match(project.source.buildspec, /docker push/);
+  assert.ok(
+    role.Statement.some(
+      ({ Resource }) =>
+        Resource ===
+        `arn:aws:ecr:${f.input.region}:${f.input.accountId}:repository/demo-psi`,
+    ),
+  );
+});
 
 test("should stop before apply when the automatic Lambda ZIP checksum changed", async (t) => {
   const f = runnerFixture();

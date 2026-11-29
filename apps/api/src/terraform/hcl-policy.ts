@@ -88,7 +88,13 @@ export async function inspectDeploymentFiles(
               });
           }
           const resource = resourceIdentity(block);
-          if (forExecution && resource)
+          if (
+            resource &&
+            (forExecution ||
+              ["aws_ecr_repository", "aws_ecs_task_definition"].includes(
+                resource.type,
+              ))
+          )
             resources.push({
               ...resource,
               attributes: new Map(
@@ -155,10 +161,9 @@ export async function inspectDeploymentFiles(
     parser.delete();
   }
   const [firstCode] = lambdaCode;
-  const gatewayPermissions = missingGatewayLambdaPermissions(
-    normalized,
-    resources,
-  );
+  const gatewayPermissions = forExecution
+    ? missingGatewayLambdaPermissions(normalized, resources)
+    : undefined;
   if (gatewayPermissions) normalized.push(gatewayPermissions);
   const lambdaArtifact =
     firstCode &&
@@ -182,12 +187,97 @@ export async function inspectDeploymentFiles(
             : [],
         }
       : undefined;
+  const repositories = resources.filter(
+    ({ type }) => type === "aws_ecr_repository",
+  );
+  const tasks = resources.filter(
+    ({ type }) => type === "aws_ecs_task_definition",
+  );
+  const repository = repositories.length === 1 ? repositories[0] : undefined;
+  const task = tasks.length === 1 ? tasks[0] : undefined;
+  const images = [
+    ...(task?.attributes.get("container_definitions") ?? "").matchAll(
+      /\bimage\s*=\s*(?:"\$\{\s*)?var\.([a-zA-Z_][\w]*)\b/g,
+    ),
+  ];
+  const imageVariable = images.length === 1 ? images[0]?.[1] : undefined;
+  const containerArtifact =
+    repository &&
+    task &&
+    imageVariable &&
+    ![repository, task].some(
+      ({ attributes }) => attributes.has("count") || attributes.has("for_each"),
+    )
+      ? {
+          repositoryAddress: `aws_ecr_repository.${repository.name}`,
+          taskAddress: `aws_ecs_task_definition.${task.name}`,
+          imageVariable,
+          manageRepositoryImages: !repository.attributes.has("force_delete"),
+        }
+      : undefined;
   return {
     files: normalized,
     requiredVariables,
     bucketVariables,
     lambdaArtifact,
+    containerArtifact,
   };
+}
+
+export async function setManagedContainerHealthPath(
+  files: ArtifactFile[],
+  path: string,
+) {
+  const grammar = await loadLanguage();
+  const parser = new Parser();
+  parser.setLanguage(grammar);
+  const candidates: Array<{ index: number; start: number; end: number }> = [];
+  let count = 0;
+  try {
+    for (const [index, file] of files.entries()) {
+      if (!file.path.endsWith(".tf")) continue;
+      const tree = parser.parse(file.content);
+      if (!tree) continue;
+      try {
+        for (const block of topLevelBlocksOf(tree)) {
+          if (resourceIdentity(block)?.type !== "aws_lb_target_group") continue;
+          count++;
+          const body = child(block, "body");
+          const health =
+            body &&
+            children(body).find(
+              (node) =>
+                node.type === "block" &&
+                child(node, "identifier")?.text === "health_check",
+            );
+          const current = health && attributes(health).get("path");
+          if (current?.text === '"/"')
+            candidates.push({
+              index,
+              start: current.startIndex,
+              end: current.endIndex,
+            });
+        }
+      } finally {
+        tree.delete();
+      }
+    }
+  } finally {
+    parser.delete();
+  }
+  const edit = count === 1 ? candidates[0] : undefined;
+  if (!edit) return files;
+  return files.map((file, index) =>
+    index === edit.index
+      ? {
+          ...file,
+          content:
+            file.content.slice(0, edit.start) +
+            JSON.stringify(path) +
+            file.content.slice(edit.end),
+        }
+      : file,
+  );
 }
 function directVariable(expression: string | undefined) {
   return (

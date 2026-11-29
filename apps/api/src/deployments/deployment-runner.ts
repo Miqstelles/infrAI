@@ -12,6 +12,13 @@ import {
 import { SiteError } from "./site-assets.js";
 import { RunnerInputError } from "./deployment-runner-protocol.js";
 import {
+  ecrRegistry,
+  imageDigest,
+  registryPreparationPlan,
+  verifyEcsImagePlan,
+} from "./ecs-image.js";
+import { setManagedContainerHealthPath } from "../terraform/hcl-policy.js";
+import {
   InvalidLambdaArtifact,
   LambdaArtifactBucket,
   lambdaBucketName,
@@ -81,6 +88,11 @@ const manifestSchema = z.object({
       installCommand: z.string(),
       buildCommand: z.string(),
       entry: z.string().optional(),
+      healthPath: z
+        .string()
+        .regex(/^\/[a-zA-Z0-9][a-zA-Z0-9/-]*$/)
+        .max(100)
+        .optional(),
     })
     .optional(),
   siteBuildHash: z
@@ -308,6 +320,7 @@ export function parseDeploymentManifest(manifest: unknown) {
     ...(input.site ? { site: input.site } : {}),
     ...(input.lambdaArtifact ? { lambdaArtifact: input.lambdaArtifact } : {}),
     ...(input.lambda ? { lambda: input.lambda } : {}),
+    ...(input.container ? { container: input.container } : {}),
   });
   if (
     input.contentHash !== snapshotHash(snapshot) ||
@@ -338,6 +351,8 @@ export function parseDeploymentManifest(manifest: unknown) {
     )
       throw new RunnerInputError("PLAN_MISMATCH", "snapshot");
   }
+  if (input.container && (input.site || input.lambda || input.lambdaArtifact))
+    throw new RunnerInputError("PLAN_MISMATCH", "snapshot");
   return { input, snapshot };
 }
 
@@ -490,7 +505,17 @@ export async function executeDeployment(
     }
     directory = await mkdtemp(join(tmpdir(), "infrai-deployment-"));
     const filenames = new Set<string>();
-    for (const file of snapshot.files) {
+    const executionFiles =
+      input.container &&
+      input.phase === "plan" &&
+      input.operation === "DEPLOY" &&
+      input.siteBuild?.healthPath
+        ? await setManagedContainerHealthPath(
+            snapshot.files,
+            input.siteBuild.healthPath,
+          )
+        : snapshot.files;
+    for (const file of executionFiles) {
       const name = file.path.slice("infra/terraform/".length);
       if (
         filenames.has(name) ||
@@ -506,6 +531,14 @@ export async function executeDeployment(
       executionOverride(input.accountId),
       { mode: 0o600 },
     );
+    if (input.container?.manageRepositoryImages) {
+      const name = input.container.repositoryAddress.split(".")[1];
+      await writeFile(
+        join(directory, "infrai_ecr_override.tf"),
+        `resource "aws_ecr_repository" "${name}" {\n  force_delete = true\n}\n`,
+        { mode: 0o600 },
+      );
+    }
     await writeFile(
       join(directory, "infrai.auto.tfvars.json"),
       JSON.stringify(snapshot.variables),
@@ -554,6 +587,104 @@ export async function executeDeployment(
     );
     if (init.code !== 0) throw new Error("TERRAFORM_FAILED");
     if (input.phase === "plan") {
+      if (input.container && input.operation === "DEPLOY") {
+        const build = input.siteBuild;
+        if (!build || build.sourceKey !== `runs/${input.runId}/site/source.zip`)
+          throw new SiteError(
+            "CONTAINER_BUILD_FAILED",
+            "O código da aplicação não foi preparado para o build da imagem ECS.",
+          );
+        await progress("Verificando o repositório ECR aprovado para a imagem.");
+        const registryPlanFile = "infrai-registry.tfplan";
+        const targetPlan = await command(
+          directory,
+          [
+            "plan",
+            "-json",
+            "-input=false",
+            "-no-color",
+            "-lock-timeout=60s",
+            `-target=${input.container.repositoryAddress}`,
+            `-out=${registryPlanFile}`,
+          ],
+          env,
+          120000,
+        );
+        if (targetPlan.code !== 0)
+          throw new SiteError(
+            "CONTAINER_BUILD_FAILED",
+            "O Terraform não conseguiu preparar o repositório ECR. Confira as variáveis e permissões AWS.",
+          );
+        const registryPlan = await command(
+          directory,
+          ["show", "-json", registryPlanFile],
+          env,
+          60000,
+        );
+        if (registryPlan.code !== 0)
+          throw new SiteError(
+            "CONTAINER_BUILD_FAILED",
+            "O plano de preparação do ECR não pôde ser revisado.",
+          );
+        const { name, create } = registryPreparationPlan(
+          JSON.parse(registryPlan.stdout),
+          input.container.repositoryAddress,
+          input,
+        );
+        if (create) {
+          result.registryPreparation = "started";
+          await progress(
+            "Criando somente o repositório ECR necessário para o build.",
+          );
+          const prepared = await command(
+            directory,
+            [
+              "apply",
+              "-json",
+              "-input=false",
+              "-no-color",
+              "-lock-timeout=60s",
+              registryPlanFile,
+            ],
+            env,
+            120000,
+          );
+          if (prepared.code !== 0)
+            throw new SiteError(
+              "CONTAINER_BUILD_FAILED",
+              "A preparação do ECR falhou. Confira o estado do ambiente antes de tentar novamente.",
+            );
+          result.registryPreparation = "ready";
+        }
+        const registry = ecrRegistry(input);
+        const imageTag = `infrai-${input.runId}`;
+        await buildCodeArtifact(
+          input,
+          {
+            ...build,
+            container: {
+              repositoryName: name,
+              registry,
+              image: `${registry}/${name}:${imageTag}`,
+            },
+          },
+          progress,
+        );
+        const digest = await imageDigest(input, name, { imageTag });
+        await writeFile(
+          join(directory, "infrai.auto.tfvars.json"),
+          JSON.stringify({
+            ...snapshot.variables,
+            [input.container.imageVariable]:
+              `${registry}/${name}@sha256:${digest}`,
+          }),
+          { mode: 0o600 },
+        );
+        result.siteBuildHash = digest;
+        await progress(
+          "Imagem publicada no ECR e fixada pelo digest no plano do ECS.",
+        );
+      }
       let destruction: Awaited<ReturnType<typeof prepareSiteDestruction>> =
         null;
       if (input.site && input.operation === "DESTROY") {
@@ -629,6 +760,17 @@ export async function executeDeployment(
       );
       if (show.code !== 0) throw new Error("TERRAFORM_FAILED");
       const evaluatedPlan = JSON.parse(show.stdout);
+      if (
+        input.container &&
+        input.operation === "DEPLOY" &&
+        result.siteBuildHash
+      )
+        verifyEcsImagePlan(
+          evaluatedPlan,
+          input.container,
+          result.siteBuildHash,
+          input,
+        );
       const saved = await readFile(join(directory, "tfplan"));
       const planHash = sha256(saved);
       try {
@@ -729,6 +871,32 @@ export async function executeDeployment(
       if (input.planHash) result.planHash = input.planHash;
       if (sha256(saved) !== input.planHash) throw new Error("PLAN_MISMATCH");
       await writeFile(join(directory, "tfplan"), saved, { mode: 0o600 });
+      if (input.container && input.operation === "DEPLOY") {
+        if (!input.siteBuildHash)
+          throw new SiteError(
+            "CONTAINER_BUILD_FAILED",
+            "O plano salvo não tem o digest da imagem ECS.",
+          );
+        const shown = await command(
+          directory,
+          ["show", "-json", "tfplan"],
+          env,
+          60000,
+        );
+        if (shown.code !== 0) throw new Error("PLAN_MISMATCH");
+        const name = verifyEcsImagePlan(
+          JSON.parse(shown.stdout),
+          input.container,
+          input.siteBuildHash,
+          input,
+        );
+        if (
+          (await imageDigest(input, name, {
+            imageDigest: `sha256:${input.siteBuildHash}`,
+          })) !== input.siteBuildHash
+        )
+          throw new Error("PLAN_MISMATCH");
+      }
       if (input.site && input.operation === "DESTROY") {
         const show = await command(
           directory,
@@ -880,7 +1048,10 @@ export async function executeDeployment(
     );
   } finally {
     await writes.catch(() => {});
-    if ((input.site || input.lambda) && input.operation === "DEPLOY") {
+    if (
+      (input.site || input.lambda || input.container) &&
+      input.operation === "DEPLOY"
+    ) {
       const url = new URL(
         `https://s3.console.aws.amazon.com/s3/buckets/${input.bucket}`,
       );

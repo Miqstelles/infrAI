@@ -120,6 +120,19 @@ export const snapshotSchema = z.strictObject({
         .max(30),
     })
     .optional(),
+  container: z
+    .strictObject({
+      source: siteSourceSchema,
+      repositoryAddress: z
+        .string()
+        .regex(/^aws_ecr_repository\.[a-zA-Z_][\w-]*$/),
+      taskAddress: z
+        .string()
+        .regex(/^aws_ecs_task_definition\.[a-zA-Z_][\w-]*$/),
+      imageVariable: z.string().regex(/^[a-zA-Z_][\w]*$/),
+      manageRepositoryImages: z.boolean(),
+    })
+    .optional(),
 });
 export type DeploymentSnapshot = z.infer<typeof snapshotSchema>;
 export const changesSchema = z
@@ -173,6 +186,7 @@ export const resultSchema = z.strictObject({
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
+  registryPreparation: z.enum(["started", "ready"]).optional(),
   errorCode: z
     .enum([
       "TERRAFORM_FAILED",
@@ -183,6 +197,7 @@ export const resultSchema = z.strictObject({
       "RUNNER_MANIFEST_UNAVAILABLE",
       "PLAN_MISMATCH",
       "SITE_BUILD_FAILED",
+      "CONTAINER_BUILD_FAILED",
       "SITE_PUBLISH_FAILED",
       "SITE_CONFIGURATION_REQUIRED",
       "SITE_DESTRUCTION_FAILED",

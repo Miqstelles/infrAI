@@ -54,12 +54,17 @@ async function deploymentArtifactInputs(
     automatic.add(configuration.lambdaArtifact.bucketVariable);
     automatic.add(configuration.lambdaArtifact.keyVariable);
   }
+  if (configuration.containerArtifact)
+    automatic.add(configuration.containerArtifact.imageVariable);
   return {
     requiredVariables: configuration.requiredVariables.filter(
       (variable) => !automatic.has(variable.name),
     ),
     ...(configuration.lambdaArtifact
       ? { lambdaArtifact: configuration.lambdaArtifact }
+      : {}),
+    ...(configuration.containerArtifact
+      ? { containerArtifact: true as const }
       : {}),
   };
 }
@@ -140,6 +145,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         keyVariable: string;
         nodeHandlers: string[];
       };
+      containerArtifact?: boolean;
     }> = [];
     for (const candidate of candidates.terraform) {
       const report = candidate.validationReport as {
@@ -364,6 +370,35 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         aws_region: env.connection.region,
       };
       const lambdaCode = configuration.lambdaArtifact;
+      const containerCode = configuration.containerArtifact;
+      let container: DeploymentSnapshot["container"];
+      if (
+        automatic &&
+        containerCode &&
+        !Object.hasOwn(input.variables, containerCode.imageVariable)
+      ) {
+        if (!this.source || lambdaCode || automatic.settings)
+          throw new ConflictException(
+            "Selecione o deploy de infraestrutura com o código da aplicação para construir a imagem ECS.",
+          );
+        container = {
+          source: await this.source.pin(
+            ownerId,
+            projectId,
+            siteSettingsSchema.parse({}),
+            input.sourceKind === "codebase"
+              ? files
+              : (candidates.codebase?.files as
+                  Array<{ path: string; content: string }> | undefined),
+            "container",
+          ),
+          ...containerCode,
+        };
+        // Terraform needs a syntactically valid value for the registry-only plan.
+        // The full plan uses the verified ECR digest instead.
+        variables[containerCode.imageVariable] =
+          `${env.connection.accountId}.dkr.ecr.${env.connection.region}.amazonaws.com/infrai-preparando:${runId}`;
+      }
       let lambda: DeploymentSnapshot["lambda"];
       if (lambdaCode) {
         if (!this.source || !lambdaCode.nodeHandlers.length)
@@ -433,6 +468,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         artifactId: input.artifactId,
         sourceKind: input.sourceKind,
         ...(lambda ? { lambda } : {}),
+        ...(container ? { container } : {}),
       });
       if (automatic?.settings) {
         if (!this.source)
@@ -525,7 +561,11 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
           : "Gere e valide o pacote Terraform antes de fazer o deploy.",
       );
     let settings: z.infer<typeof siteSettingsSchema> | undefined;
-    if (input.kind === "site" && !artifact.lambdaArtifact) {
+    if (
+      input.kind === "site" &&
+      !artifact.lambdaArtifact &&
+      !artifact.containerArtifact
+    ) {
       const environment = await this.repository.environment(
         ownerId,
         projectId,
@@ -638,7 +678,12 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
       );
       if (nextJob) await this.jobs.dispatchAfterCommit(nextJob);
     } else if (run.executorStoppedAt)
-      await this.repository.finish(run.id, run.phase, null);
+      await this.repository.finish(
+        run.id,
+        run.phase,
+        null,
+        this.cloud.settings().key,
+      );
     else {
       if (result.progress)
         await this.repository.progress(run.id, run.phase, result.progress);

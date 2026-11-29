@@ -416,6 +416,12 @@ export function DeploymentSettings({
                   cancele antes de gerar outro plano.
                 </p>
               ) : null}
+              {state.artifacts.find(({ id }) => id === artifact)
+                ?.containerArtifact ? (
+                <p className={styles.help}>
+                  A prévia prepara o ECR e compila a imagem antes do plano.
+                </p>
+              ) : null}
               <button
                 className="btn btn-secondary"
                 disabled={busy || pending || !artifact}

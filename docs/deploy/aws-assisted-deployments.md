@@ -8,6 +8,8 @@ Quando o Terraform define uma Lambda Node.js com `s3_bucket` e `s3_key` ligados 
 
 Antes de planejar, o infrAI inclui a permissão `lambda:InvokeFunction` em integrações proxy do API Gateway com referência direta à Lambda, quando a integração precisa dessa permissão. O `source_arn` limita a invocação à API integrada. O recurso entra no plano, no snapshot e no fluxo de remoção do ambiente.
 
+Para pacotes ECS com uma tarefa, uma variável de imagem e um ECR declarado, o infrAI fixa o código da aplicação e prepara apenas o repositório ECR aprovado antes do build. O CodeBuild usa o Dockerfile da raiz ou gera um para um projeto Node.js com `package-lock.json` e scripts `build` e `start`. O build publica a imagem Linux x86-64 no ECR com uma role temporária limitada àquele repositório. O plano completo fixa a imagem pelo digest, que é conferido antes da aplicação. O destroy da infraestrutura inclui as imagens do repositório gerenciado quando o Terraform não definiu `force_delete` explicitamente.
+
 ## Publicação de frontend estático
 
 `POST /v1/projects/:projectId/deployments/deploy` registra o proprietário que autorizou o deploy em `auto_deploy_by` e salva um snapshot cifrado. Para a opção de site estático, também fixa o commit do frontend. O worker prepara o código da conexão GitHub autorizada ou da codebase gerada. O código completo usado no build é diferente da inspeção seletiva/sanitizada utilizada pela IA. Nenhum build ocorre na API ou no worker com credenciais do infrAI.
@@ -101,7 +103,7 @@ O template protege a própria role, o bucket e o objeto de estado contra exclus�
 
 O worker é um serviço separado da API e dos workers de geração, com um subprocesso por fase, ambiente reduzido e arquivos temporários removidos ao fim. Isso não é uma VM por usuário. Apenas pacotes gerados e validados pelo infrAI são aceitos: arquivos arbitrários do repositório, módulos externos, provisioners, data sources e funções de leitura de arquivo não são permitidos. O provider AWS e o Terraform são fixados e instalados por mirror, com lockfile somente leitura.
 
-O runner continua sem executar código de aplicação localmente. O fluxo de publicação estática usa o CodeBuild isolado descrito acima. Publicação de imagens de backend, promoção automática por commit e migração de dados permanecem fora desse fluxo; o pacote manual precisa receber uma imagem já publicada quando sua arquitetura a exigir.
+Os builds do frontend, da Lambda e do ECS rodam no CodeBuild isolado. A implantação usa o plano salvo e a aprovação exigida pela operação. O fluxo manual de Terraform aceita um endereço de imagem já publicada.
 
 ## Concorrência, recuperação e encerramento
 

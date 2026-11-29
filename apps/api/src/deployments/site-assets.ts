@@ -6,6 +6,7 @@ export class SiteError extends Error {
   constructor(
     readonly code:
       | "SITE_BUILD_FAILED"
+      | "CONTAINER_BUILD_FAILED"
       | "SITE_PUBLISH_FAILED"
       | "SITE_CONFIGURATION_REQUIRED"
       | "SITE_DESTRUCTION_FAILED",

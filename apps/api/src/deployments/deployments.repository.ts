@@ -463,8 +463,28 @@ export class DeploymentsRepository {
         );
         if (snapshotHash(snapshot) !== run.contentHash)
           throw new Error("INVALID_RUN_REPORT");
-        if (snapshot.site || snapshot.lambda)
+        if (snapshot.site || snapshot.lambda || snapshot.container)
           throw new Error("INVALID_SITE_BUILD_REPORT");
+      }
+      let trackRegistry = false;
+      if (
+        phase === "plan" &&
+        run.operation === "DEPLOY" &&
+        (report?.registryPreparation ||
+          (!report && snapshotKey && run.executionStartedAt))
+      ) {
+        if (!snapshotKey) throw new Error("INVALID_RUN_REPORT");
+        const snapshot = openSnapshot(
+          run.snapshot,
+          snapshotKey,
+          run.environmentId,
+        );
+        if (
+          snapshotHash(snapshot) !== run.contentHash ||
+          (report?.registryPreparation && !snapshot.container)
+        )
+          throw new Error("INVALID_RUN_REPORT");
+        trackRegistry = !!snapshot.container;
       }
       const automatic =
         awaiting &&
@@ -526,10 +546,16 @@ export class DeploymentsRepository {
             : {}),
         },
       });
-      if (automatic)
+      if (automatic || trackRegistry)
         await tx.deploymentEnvironment.update({
           where: { id: run.environmentId },
-          data: { needsReview: true, lastSnapshot: run.snapshot },
+          data: {
+            needsReview: true,
+            lastSnapshot: run.snapshot,
+            ...(trackRegistry && report?.registryPreparation === "ready"
+              ? { hasResources: true }
+              : {}),
+          },
         });
       if (phase === "apply")
         await tx.deploymentEnvironment.update({
