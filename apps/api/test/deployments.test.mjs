@@ -632,6 +632,10 @@ resource "aws_ecs_service" "app" {
     (await inspectDeploymentFiles(cfg.files, true)).files,
     cfg.files,
   );
+  const destroy = (await inspectDeploymentFiles(source, true, "DESTROY")).files;
+  assert.equal(destroy.length, 1);
+  assert.match(destroy[0].content, /Trafego do ALB/);
+  assert.doesNotMatch(destroy[0].content, /wait_for_steady_state|infrai_ecs_/);
 });
 
 test("should queue a connected ECS source without asking for a container image", async () => {

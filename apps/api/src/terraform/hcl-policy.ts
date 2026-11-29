@@ -46,6 +46,7 @@ export async function requiredDeploymentVariables(
 export async function inspectDeploymentFiles(
   files: ArtifactFile[],
   forExecution = false,
+  operation: "DEPLOY" | "DESTROY" = "DEPLOY",
 ) {
   const grammar = await loadLanguage();
   const parser = new Parser();
@@ -62,6 +63,7 @@ export async function inspectDeploymentFiles(
     nodeHandler?: string | undefined;
   }> = [];
   const normalized: ArtifactFile[] = [];
+  const prepareDeployment = forExecution && operation === "DEPLOY";
   const resources: GatewayPermissionResource[] = [];
   const invalidTagCharacters = JSON.stringify(
     "/[^\\p{L}\\p{N}\\p{Z}_.:/=+@-]/",
@@ -121,7 +123,7 @@ export async function inspectDeploymentFiles(
           }
           if (
             resource &&
-            (forExecution ||
+            (prepareDeployment ||
               ["aws_ecr_repository", "aws_ecs_task_definition"].includes(
                 resource.type,
               ))
@@ -171,7 +173,7 @@ export async function inspectDeploymentFiles(
             bucketVariables.set(variable, addresses);
           }
           const tags = attrs.get("tags");
-          if (forExecution && tags) {
+          if (prepareDeployment && tags) {
             edits.push({
               start: tags.startIndex,
               end: tags.endIndex,
@@ -192,7 +194,7 @@ export async function inspectDeploymentFiles(
     parser.delete();
   }
   const [firstCode] = lambdaCode;
-  const gatewayPermissions = forExecution
+  const gatewayPermissions = prepareDeployment
     ? missingGatewayLambdaPermissions(normalized, resources)
     : undefined;
   if (gatewayPermissions) normalized.push(gatewayPermissions);
@@ -248,7 +250,7 @@ export async function inspectDeploymentFiles(
       : undefined;
   return {
     files:
-      forExecution && containerArtifact
+      prepareDeployment && containerArtifact
         ? await normalizeEcsExecutionFiles(normalized, containerArtifact)
         : normalized,
     requiredVariables,

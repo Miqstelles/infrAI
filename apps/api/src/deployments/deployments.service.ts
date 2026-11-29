@@ -303,6 +303,11 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
           "Este ambiente ainda não tem uma implantação para destruir.",
         );
       snapshot = openSnapshot(env.lastSnapshot, key, env.id);
+      snapshot = snapshotSchema.parse({
+        ...snapshot,
+        files: (await inspectDeploymentFiles(snapshot.files, true, "DESTROY"))
+          .files,
+      });
     } else {
       if (!input.artifactId || !input.sourceKind)
         throw new ConflictException("Selecione um pacote Terraform validado.");
