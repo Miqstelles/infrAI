@@ -4,7 +4,7 @@ Conecte a conta AWS, clique em **Fazer deploy** e acompanhe o resultado no paine
 
 Em **Opções avançadas**, escolha **Site estático** para incluir o build e a publicação no mesmo deploy. Quando a publicação for concluída, o painel mostra **Abrir site**. O plano manual continua disponível na configuração do ambiente.
 
-Quando o Terraform define uma Lambda ZIP com `s3_bucket` e `s3_key` ligados a variáveis, **Deploys** aceita um ZIP compilado de até 20 MB. O infrAI cria um bucket S3 privado por ambiente na região da conexão, envia o arquivo com criptografia e preenche essas variáveis. O executor confere o SHA-256 antes de planejar e aplicar. Os pacotes permanecem no bucket para reutilização. Quem já hospeda o ZIP pode continuar fornecendo as variáveis do Terraform.
+Quando o Terraform define uma Lambda Node.js com `s3_bucket` e `s3_key` ligados às variáveis do pacote, o infrAI fixa o código da codebase ou o commit do repositório conectado. O CodeBuild compila os handlers e gera o ZIP antes do plano. O infrAI cria o bucket S3 privado na região da conexão, envia o pacote com criptografia e fornece as variáveis ao Terraform. Na aplicação, o executor confere o SHA-256 registrado no plano. O scaffold Hono usa o adaptador Lambda durante o build e continua com seu ponto de entrada HTTP no repositório.
 
 ## Publicação de frontend estático
 

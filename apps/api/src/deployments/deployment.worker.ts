@@ -2,6 +2,7 @@ import { Injectable, Optional } from "@nestjs/common";
 import { JobsService } from "../jobs/jobs.service.js";
 import { errorFields, logEvent } from "../observability/logging.js";
 import { SiteError } from "./site-assets.js";
+import { InvalidLambdaArtifact } from "./lambda-artifacts.js";
 import {
   RunnerInputError,
   runnerInputFailureSchema,
@@ -175,14 +176,17 @@ export class DeploymentWorker {
           logs: [
             error instanceof RunnerInputError
               ? runnerInputMessage(error)
-              : error instanceof SiteError
+              : error instanceof SiteError ||
+                  error instanceof InvalidLambdaArtifact
                 ? error.message
                 : "Não foi possível preparar a execução. Confira a autorização AWS, o acesso GitHub e as opções de build antes de tentar novamente.",
           ],
           errorCode:
             error instanceof SiteError || error instanceof RunnerInputError
               ? error.code
-              : "RUNNER_FAILED",
+              : error instanceof InvalidLambdaArtifact
+                ? "LAMBDA_ARTIFACT_UNAVAILABLE"
+                : "RUNNER_FAILED",
         });
       }
     } finally {

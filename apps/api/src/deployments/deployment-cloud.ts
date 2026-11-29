@@ -40,7 +40,7 @@ import {
 } from "./deployment.contracts.js";
 import { SsoService, reauthenticate } from "./sso.service.js";
 import { DeploymentIdentity } from "./deployment-identity.js";
-import { LambdaArtifactBucket } from "./lambda-artifacts.js";
+import { InvalidLambdaArtifact } from "./lambda-artifacts.js";
 
 export type CloudConnection = {
   id: string;
@@ -346,23 +346,6 @@ export class DeploymentCloud {
   ) {
     return new S3Client({ region: connection.region, credentials });
   }
-  async publishLambdaArtifact(
-    connection: CloudConnection,
-    environmentId: string,
-    zip: Uint8Array,
-    nodeHandlers: string[],
-  ) {
-    const credentials = await this.assume(connection);
-    const s3 = this.s3(connection, credentials);
-    try {
-      return await new LambdaArtifactBucket(s3, {
-        ...connection,
-        environmentId,
-      }).publish(zip, nodeHandlers);
-    } finally {
-      s3.destroy();
-    }
-  }
   async prepare(
     connection: CloudConnection,
     run: CloudRun,
@@ -373,14 +356,24 @@ export class DeploymentCloud {
     const s3 = this.s3(connection, credentials);
     const prefix = `runs/${run.id}/${run.phase}`;
     let siteBuild;
-    if (snapshot.site && run.operation === "DEPLOY" && run.phase === "plan") {
+    const buildSource = snapshot.lambda?.source ?? snapshot.site;
+    if (buildSource && run.operation === "DEPLOY" && run.phase === "plan") {
       const ownerId = run.autoDeployBy ?? projectOwnerId;
-      if (!this.source || !ownerId) throw new Error("SITE_SOURCE_UNAVAILABLE");
-      const archive = await this.source.archive(
-        ownerId,
-        connection.projectId,
-        snapshot.site,
-      );
+      if (!this.source || !ownerId) throw new Error("SOURCE_UNAVAILABLE");
+      const archive = await this.source
+        .archive(
+          ownerId,
+          connection.projectId,
+          buildSource,
+          snapshot.lambda?.nodeHandlers,
+        )
+        .catch((error: unknown) => {
+          if (snapshot.lambda && !(error instanceof InvalidLambdaArtifact))
+            throw new InvalidLambdaArtifact(
+              "O infrAI não conseguiu preparar o código autorizado da Lambda para o build.",
+            );
+          throw error;
+        });
       const sourceKey = `runs/${run.id}/site/source.zip`;
       await s3.send(
         new PutObjectCommand({

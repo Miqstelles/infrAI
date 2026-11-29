@@ -48,10 +48,11 @@ type Build = {
   outputDirectory: string;
   installCommand: string;
   buildCommand: string;
+  entry?: string | undefined;
 };
 type Progress = (message: string) => Promise<void>;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const shell = (value: string) => `'${value.replace(/'/g, `'\''`)}'`;
+const shell = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 export function isBuildRolePropagationError(error: unknown) {
   return (
@@ -173,7 +174,7 @@ export function buildSpecification(build: Build) {
           `cd "$CODEBUILD_SRC_DIR"/${shell(build.rootDirectory)}`,
           build.buildCommand,
           // Publish only an explicit, non-symlink directory inside the source tree.
-          `INFRAI_OUTPUT=${shell(build.outputDirectory)} node -e 'const fs=require("fs"),p=require("path");const root=fs.realpathSync(process.cwd());const out=fs.realpathSync(process.env.INFRAI_OUTPUT);if(out!==root&&!out.startsWith(root+p.sep))process.exit(1);if(!fs.statSync(p.join(out,"index.html")).isFile())process.exit(1);const dest=p.join(process.env.CODEBUILD_SRC_DIR,".infrai-output");fs.rmSync(dest,{recursive:true,force:true});fs.mkdirSync(dest,{recursive:true});for(const n of fs.readdirSync(out)){if([".infrai-output","node_modules",".git"].includes(n))continue;fs.cpSync(p.join(out,n),p.join(dest,n),{recursive:true,dereference:false,filter:s=>!fs.lstatSync(s).isSymbolicLink()});}'`,
+          `INFRAI_OUTPUT=${shell(build.outputDirectory)} INFRAI_ENTRY=${shell(build.entry ?? "index.html")} node -e 'const fs=require("fs"),p=require("path");const root=fs.realpathSync(process.cwd());const out=fs.realpathSync(process.env.INFRAI_OUTPUT);if(out!==root&&!out.startsWith(root+p.sep))process.exit(1);if(!fs.statSync(p.join(out,process.env.INFRAI_ENTRY)).isFile())process.exit(1);const dest=p.join(process.env.CODEBUILD_SRC_DIR,".infrai-output");fs.rmSync(dest,{recursive:true,force:true});fs.mkdirSync(dest,{recursive:true});for(const n of fs.readdirSync(out)){if([".infrai-output","node_modules",".git"].includes(n))continue;fs.cpSync(p.join(out,n),p.join(dest,n),{recursive:true,dereference:false,filter:s=>!fs.lstatSync(s).isSymbolicLink()});}'`,
         ],
       },
     },
@@ -189,6 +190,14 @@ export async function buildStaticSite(
   build: Build,
   progress: Progress,
 ) {
+  return sha256(await buildCodeArtifact(input, build, progress));
+}
+export async function buildCodeArtifact(
+  input: Context,
+  build: Build,
+  progress: Progress,
+) {
+  const application = build.entry ? "da Lambda" : "do frontend";
   const options = {
     region: input.region,
     credentials: input.credentials,
@@ -221,7 +230,9 @@ export async function buildStaticSite(
         "SITE_BUILD_FAILED",
         "O código do build mudou. Inicie outro deploy.",
       );
-    await progress("Preparando o build isolado do frontend no AWS CodeBuild.");
+    await progress(
+      `Preparando o build isolado ${application} no AWS CodeBuild.`,
+    );
     stage = "CREATE_ROLE";
     await iam.send(
       new CreateRoleCommand({
@@ -351,12 +362,12 @@ export async function buildStaticSite(
           PRE_BUILD: "Preparando dependências",
           BUILD: "Instalando dependências e compilando",
           POST_BUILD: "Finalizando o build",
-          UPLOAD_ARTIFACTS: "Salvando o site compilado",
+          UPLOAD_ARTIFACTS: "Salvando o pacote compilado",
           FINALIZING: "Encerrando o build",
           COMPLETED: "Build encerrado",
         };
         await progress(
-          `${labels[phase] ?? "Compilando o frontend"} no CodeBuild.`,
+          `${labels[phase] ?? "Compilando a aplicação"} no CodeBuild.`,
         );
         lastPhase = phase;
         lastProgress = Date.now();
@@ -377,12 +388,12 @@ export async function buildStaticSite(
             "O build excede o limite de publicação.",
           );
         const bytes = await output.Body!.transformToByteArray();
-        if (!readSiteZip(bytes)["index.html"])
+        if (!build.entry && !readSiteZip(bytes)["index.html"])
           throw new SiteError(
             "SITE_BUILD_FAILED",
             "O build não contém index.html na pasta de saída.",
           );
-        return sha256(bytes);
+        return bytes;
       }
       if (
         ["FAILED", "FAULT", "STOPPED", "TIMED_OUT"].includes(
@@ -409,7 +420,7 @@ export async function buildStaticSite(
         }
         throw new SiteError(
           "SITE_BUILD_FAILED",
-          "O build do frontend falhou. Confira o comando, as dependências e a pasta de saída em Opções avançadas. Nenhuma infraestrutura da aplicação foi aplicada.",
+          `O build ${application} falhou. Confira os registros do CodeBuild.`,
         );
       }
       await pause(3000);

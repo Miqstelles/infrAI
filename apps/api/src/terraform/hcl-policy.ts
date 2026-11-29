@@ -154,13 +154,15 @@ export async function inspectDeploymentFiles(
       ? {
           bucketVariable: firstCode.bucketVariable,
           keyVariable: firstCode.keyVariable,
-          nodeHandlers: [
-            ...new Set(
-              lambdaCode.flatMap(({ nodeHandler }) =>
-                nodeHandler ? [nodeHandler] : [],
-              ),
-            ),
-          ],
+          nodeHandlers: lambdaCode.every(({ nodeHandler }) => !!nodeHandler)
+            ? [
+                ...new Set(
+                  lambdaCode.flatMap(({ nodeHandler }) =>
+                    nodeHandler ? [nodeHandler] : [],
+                  ),
+                ),
+              ]
+            : [],
         }
       : undefined;
   return {

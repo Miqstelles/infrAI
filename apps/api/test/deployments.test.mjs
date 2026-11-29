@@ -39,6 +39,7 @@ import {
   LambdaArtifactBucket,
   lambdaBucketName,
 } from "../dist/deployments/lambda-artifacts.js";
+import { lambdaBuildConfiguration } from "../dist/deployments/lambda-build.js";
 
 const key = Buffer.alloc(32, 7);
 const issuer = "https://infrai.example.test/v1/deployments/oidc";
@@ -415,7 +416,7 @@ test("should refuse unvalidated artifacts before starting any cloud operation", 
   assert.equal(f.mockRepository.createRun.mock.callCount(), 0);
 });
 
-test("should stage an uploaded Lambda package and pin its bucket and key before queuing the plan", async () => {
+test("should pin Lambda source and generate the private bucket and key before queuing the build", async () => {
   const f = fixture();
   f.files.push({
     path: "infra/terraform/lambda.tf",
@@ -428,46 +429,57 @@ resource "aws_lambda_function" "app" {
   s3_key = var.lambda_s3_key
 }`,
   });
-  const zip = zipSync({
-    "index.mjs": strToU8("export const handler = () => ({});"),
-  });
-  const hash = sha256(zip);
-  const artifact = {
-    bucket: lambdaBucketName({
-      ...f.env.connection,
-      environmentId: f.environmentId,
-    }),
-    key: `packages/${hash}.zip`,
-    hash,
+
+  const pinnedSource = {
+    kind: "codebase",
+    files: [{ path: "package.json", content: "{}" }],
+    settings: { rootDirectory: "." },
   };
-  f.mockCloud.publishLambdaArtifact = mock.fn(async () => artifact);
+  f.target.source = { pin: mock.fn(async () => pinnedSource) };
   f.mockRepository.list = async () => ({ project: { name: "demo" } });
-  await f.target.deploy(
-    f.ownerId,
-    f.projectId,
-    {
-      kind: "infrastructure",
-      artifactId: f.artifactId,
-      sourceKind: "terraform",
-      environmentId: f.environmentId,
-      variables: {},
-      reviewPlan: true,
-    },
-    zip,
-  );
-  assert.deepEqual(f.mockCloud.publishLambdaArtifact.mock.calls[0].arguments, [
-    f.env.connection,
-    f.environmentId,
-    zip,
-    ["index.handler"],
-  ]);
+  await f.target.deploy(f.ownerId, f.projectId, {
+    kind: "infrastructure",
+    artifactId: f.artifactId,
+    sourceKind: "terraform",
+    environmentId: f.environmentId,
+    variables: {},
+    reviewPlan: true,
+  });
   const saved = f.mockRepository.createRun.mock.calls[0].arguments[3];
   const snapshot = openSnapshot(saved.snapshot, key, f.environmentId);
-  assert.equal(snapshot.variables.lambda_s3_bucket, artifact.bucket);
-  assert.equal(snapshot.variables.lambda_s3_key, artifact.key);
-  assert.deepEqual(snapshot.lambdaArtifact, artifact);
+  assert.equal(
+    snapshot.variables.lambda_s3_bucket,
+    lambdaBucketName({ ...f.env.connection, environmentId: f.environmentId }),
+  );
+  assert.equal(
+    snapshot.variables.lambda_s3_key,
+    "packages/" + sha256(saved.id) + ".zip",
+  );
+  assert.deepEqual(snapshot.lambda.source, pinnedSource);
+  assert.deepEqual(snapshot.lambda.nodeHandlers, ["index.handler"]);
   assert.equal(saved.contentHash, snapshotHash(snapshot));
   assert.equal(saved.autoDeployBy, undefined);
+});
+
+test("should package the Hono server as a Lambda handler and install from the workspace", () => {
+  const files = {
+    "package.json": strToU8(
+      '{"packageManager":"pnpm@10.29.3","workspaces":["apps/*"]}',
+    ),
+    "pnpm-workspace.yaml": strToU8('packages: ["apps/*"]'),
+    "apps/server/package.json": strToU8('{"dependencies":{"hono":"catalog:"}}'),
+    "apps/server/src/index.ts": strToU8(
+      'import { Hono } from "hono";\nimport { serve } from "@hono/node-server";\nconst app = new Hono();\nserve({ fetch: app.fetch, port: 3000 });',
+    ),
+  };
+  const build = lambdaBuildConfiguration(files, ["index.handler"]);
+  assert.equal(build.installDirectory, ".");
+  assert.equal(build.rootDirectory, "apps/server");
+  assert.equal(build.entry, "index.mjs");
+  assert.match(build.buildCommand, /esbuild.*index\.mjs/);
+  const entry = Buffer.from(files["apps/server/src/index.ts"]).toString("utf8");
+  assert.match(entry, /export const handler = infraiLambdaHandle\(app\)/);
+  assert.doesNotMatch(entry, /@hono\/node-server|serve\(/);
 });
 
 test("should provision private regional Lambda storage and avoid overwriting a staged ZIP", async () => {
@@ -841,16 +853,21 @@ function runnerFixture() {
   return { ...f, input };
 }
 
-test("should stop before Terraform when the staged Lambda ZIP checksum changed", async (t) => {
+test("should stop before apply when the automatic Lambda ZIP checksum changed", async (t) => {
   const f = runnerFixture();
   const hash = "b".repeat(64);
   const artifact = {
+    source: { kind: "codebase", files: [], settings: { rootDirectory: "." } },
     bucket: lambdaBucketName({ ...f.input, environmentId: f.environmentId }),
-    key: `packages/${hash}.zip`,
-    hash,
+    key: `packages/${sha256(f.input.runId)}.zip`,
+    nodeHandlers: ["index.handler"],
   };
-  f.snapshot.lambdaArtifact = artifact;
-  f.input.lambdaArtifact = artifact;
+  f.snapshot.lambda = artifact;
+  f.input.lambda = artifact;
+  f.input.phase = "apply";
+  f.input.prefix = `runs/${f.input.runId}/apply`;
+  f.input.planHash = "a".repeat(64);
+  f.input.siteBuildHash = hash;
   f.input.contentHash = snapshotHash(f.snapshot);
   let report;
   t.mock.method(S3Client.prototype, "send", async (command) => {

@@ -91,10 +91,6 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
   const [outputDirectory, setOutputDirectory] = useState("");
   const [buildChanged, setBuildChanged] = useState(false);
   const [inputValues, setInputValues] = useState<Record<string, string>>({});
-  const [lambdaUpload, setLambdaUpload] = useState<{
-    artifactId: string;
-    file: File;
-  }>();
   const [notice, setNotice] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsFocus, setSettingsFocus] = useState<SettingsSection>("build");
@@ -230,16 +226,6 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
   const selectedArtifact = state?.artifacts.find(
     (item) => item.id === artifact,
   );
-  const latest = environment?.runs[0];
-  const showingSite =
-    (workflow ?? (latest?.siteUrl ? "site" : "infrastructure")) === "site";
-  const lambdaCode = !showingSite
-    ? selectedArtifact?.lambdaArtifact
-    : undefined;
-  const lambdaZip =
-    lambdaCode && lambdaUpload && lambdaUpload.artifactId === artifact
-      ? lambdaUpload.file
-      : undefined;
   const requiredVariables =
     selectedArtifact?.requiredVariables?.filter(
       (v) =>
@@ -248,13 +234,12 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
           "project_name",
           "environment",
           "environment_name",
-        ].includes(v.name) &&
-        !(
-          lambdaZip &&
-          (v.name === lambdaCode?.bucketVariable ||
-            v.name === lambdaCode?.keyVariable)
-        ),
+        ].includes(v.name),
     ) ?? [];
+  const latest = environment?.runs[0];
+  const showingSite =
+    !selectedArtifact?.lambdaArtifact &&
+    (workflow ?? (latest?.siteUrl ? "site" : "infrastructure")) === "site";
   function deploymentVariables() {
     const values = JSON.parse(variables) as Record<string, unknown>;
     if (!values || typeof values !== "object" || Array.isArray(values))
@@ -275,7 +260,10 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
   async function deploy(connectionId = connection?.id, reviewPlan = false) {
     if (!selectedArtifact || !connectionId) return;
     await act(async () => {
-      const body = {
+      const result = await deploymentMutation<{
+        id: string;
+        environmentId: string;
+      }>(projectId, "/deploy", {
         kind: showingSite ? "site" : "infrastructure",
         ...(environment ? { environmentId: environment.id } : {}),
         connectionId,
@@ -296,27 +284,12 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
               },
             }
           : {}),
-      };
-      const request = lambdaZip ? new FormData() : body;
-      if (request instanceof FormData && lambdaZip) {
-        request.set("deployment", JSON.stringify(body));
-        request.set("lambdaZip", lambdaZip);
-      }
-      const result = await deploymentMutation<{
-        id: string;
-        environmentId: string;
-      }>(projectId, "/deploy", request);
-      setLambdaUpload(undefined);
+      });
       selectEnvironment(result.environmentId);
     });
   }
   async function plan(operation: "DEPLOY" | "DESTROY") {
     if (!environment) return;
-    if (operation === "DEPLOY" && lambdaZip) {
-      await deploy(environment.connection.id, true);
-      setSettingsOpen(false);
-      return;
-    }
     await act(async () => {
       const item = state?.artifacts.find(
         (candidate) => candidate.id === artifact,
@@ -581,6 +554,8 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
                       "Preparar Terraform"
                     ) : showingSite ? (
                       "Publicar site estático"
+                    ) : selectedArtifact.lambdaArtifact ? (
+                      "Publicar API na AWS"
                     ) : (
                       "Implantar infraestrutura"
                     )}
@@ -617,7 +592,11 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
               </div>
               {pending ? (
                 <div role="status" className={styles.progress}>
-                  <PublishSteps run={pending} site={showingSite} />
+                  <PublishSteps
+                    run={pending}
+                    site={showingSite}
+                    lambda={!!selectedArtifact?.lambdaArtifact}
+                  />
                   <p className={styles.progressLog}>
                     {pending.logs.at(-1) ?? "Aguardando o executor."}
                     <Elapsed since={pending.createdAt} />
@@ -641,8 +620,7 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
                 <>
                   {state.environments.length > 1 ||
                   (!environment && connections.length > 1) ||
-                  requiredVariables.length ||
-                  lambdaCode ? (
+                  requiredVariables.length ? (
                     <div className={styles.heroFields}>
                       {state.environments.length > 1 ? (
                         <label>
@@ -683,30 +661,6 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
                               </option>
                             ))}
                           </select>
-                        </label>
-                      ) : null}
-                      {lambdaCode ? (
-                        <label>
-                          ZIP da Lambda
-                          <input
-                            key={selectedArtifact?.id}
-                            type="file"
-                            accept=".zip,application/zip"
-                            disabled={busy}
-                            onChange={(event) => {
-                              const file = event.currentTarget.files?.[0];
-                              setLambdaUpload(
-                                file
-                                  ? { artifactId: artifact, file }
-                                  : undefined,
-                              );
-                            }}
-                            aria-describedby="lambda-zip-help"
-                          />
-                          <span id="lambda-zip-help" className={styles.help}>
-                            Envie o pacote compilado, de até 20 MB. O infrAI
-                            prepara o bucket privado e envia o ZIP.
-                          </span>
                         </label>
                       ) : null}
                       {requiredVariables.map((variable) => (
@@ -861,10 +815,7 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
             selected={selected}
             onSelect={selectEnvironment}
             workflow={showingSite ? "site" : "infrastructure"}
-            onWorkflowChange={(value) => {
-              setWorkflow(value);
-              setLambdaUpload(undefined);
-            }}
+            onWorkflowChange={setWorkflow}
             onCreateEnvironment={(event) => void createEnvironment(event)}
             artifact={artifact}
             onArtifactChange={setArtifact}

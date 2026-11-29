@@ -58,16 +58,20 @@ export function Elapsed({ since }: { since: string }) {
 export function PublishSteps({
   run,
   site,
+  lambda = false,
 }: {
   run: DeploymentRun;
   site: boolean;
+  lambda?: boolean;
 }) {
   const labels =
     run.operation === "DESTROY"
       ? ["Planejar remoção", "Remover recursos", "Concluído"]
       : site
         ? ["Compilar e planejar", "Publicar na AWS", "No ar"]
-        : ["Planejar", "Aplicar na AWS", "Concluído"];
+        : lambda
+          ? ["Compilar e planejar", "Implantar API na AWS", "Concluído"]
+          : ["Planejar", "Aplicar na AWS", "Concluído"];
   const current =
     run.status === "PLANNING"
       ? 0

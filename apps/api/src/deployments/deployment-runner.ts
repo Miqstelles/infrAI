@@ -4,11 +4,16 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { z } from "zod";
 import { logEvent, errorFields } from "../observability/logging.js";
-import { buildStaticSite, publishStaticSite } from "./site-publisher.js";
+import {
+  buildCodeArtifact,
+  buildStaticSite,
+  publishStaticSite,
+} from "./site-publisher.js";
 import { SiteError } from "./site-assets.js";
 import { RunnerInputError } from "./deployment-runner-protocol.js";
 import {
   InvalidLambdaArtifact,
+  LambdaArtifactBucket,
   lambdaBucketName,
   verifyLambdaArtifact,
 } from "./lambda-artifacts.js";
@@ -75,6 +80,7 @@ const manifestSchema = z.object({
       outputDirectory: z.string(),
       installCommand: z.string(),
       buildCommand: z.string(),
+      entry: z.string().optional(),
     })
     .optional(),
   siteBuildHash: z
@@ -301,6 +307,7 @@ export function parseDeploymentManifest(manifest: unknown) {
     sourceKind: input.sourceKind,
     ...(input.site ? { site: input.site } : {}),
     ...(input.lambdaArtifact ? { lambdaArtifact: input.lambdaArtifact } : {}),
+    ...(input.lambda ? { lambda: input.lambda } : {}),
   });
   if (
     input.contentHash !== snapshotHash(snapshot) ||
@@ -314,6 +321,20 @@ export function parseDeploymentManifest(manifest: unknown) {
       input.lambdaArtifact.bucket !==
         lambdaBucketName({ ...input, environmentId }) ||
       input.lambdaArtifact.key !== `packages/${input.lambdaArtifact.hash}.zip`
+    )
+      throw new RunnerInputError("PLAN_MISMATCH", "snapshot");
+  }
+  if (input.lambda) {
+    const expectedBucket = lambdaBucketName({
+      ...input,
+      environmentId: input.stateKey.split("/")[1]!,
+    });
+    if (
+      input.site ||
+      input.lambdaArtifact ||
+      input.lambda.bucket !== expectedBucket ||
+      (input.operation === "DEPLOY" &&
+        input.lambda.key !== `packages/${sha256(input.runId)}.zip`)
     )
       throw new RunnerInputError("PLAN_MISMATCH", "snapshot");
   }
@@ -402,6 +423,44 @@ export async function executeDeployment(
   };
   let directory: string | undefined;
   try {
+    if (input.lambda && input.operation === "DEPLOY") {
+      if (input.phase === "plan") {
+        const build = input.siteBuild;
+        if (
+          !build?.entry ||
+          build.sourceKey !== `runs/${input.runId}/site/source.zip`
+        )
+          throw new InvalidLambdaArtifact(
+            "O código da Lambda precisa ser preparado pelo infrAI antes de planejar.",
+          );
+        const bytes = await buildCodeArtifact(input, build, progress);
+        await progress("Publicando o ZIP da Lambda no bucket S3 privado.");
+        try {
+          const artifact = await new LambdaArtifactBucket(s3, {
+            ...input,
+            environmentId: input.stateKey.split("/")[1]!,
+          }).publish(bytes, input.lambda.nodeHandlers, input.lambda.key);
+          result.siteBuildHash = artifact.hash;
+        } catch (error) {
+          if (error instanceof InvalidLambdaArtifact) throw error;
+          throw new InvalidLambdaArtifact(
+            "A AWS não conseguiu criar o bucket privado ou guardar o ZIP da Lambda. Confira as permissões S3 da conexão.",
+          );
+        }
+      } else {
+        try {
+          if (!input.siteBuildHash) throw new Error("MISSING_BUILD_HASH");
+          await verifyLambdaArtifact(s3, input.accountId, {
+            ...input.lambda,
+            hash: input.siteBuildHash,
+          });
+        } catch {
+          throw new InvalidLambdaArtifact(
+            "O ZIP da Lambda ficou indisponível ou mudou depois do plano. Gere um novo deploy.",
+          );
+        }
+      }
+    }
     if (input.lambdaArtifact && input.operation === "DEPLOY") {
       await progress("Verificando o ZIP da Lambda no bucket privado.");
       try {
@@ -409,13 +468,14 @@ export async function executeDeployment(
       } catch (error) {
         if (error instanceof InvalidLambdaArtifact) throw error;
         throw new InvalidLambdaArtifact(
-          "O ZIP da Lambda não está acessível no bucket privado. Envie o pacote novamente antes de implantar.",
+          "O ZIP da Lambda não está acessível no bucket privado. Gere um novo deploy.",
         );
       }
     }
     if (input.site && input.operation === "DEPLOY" && input.phase === "plan") {
       if (
         !input.siteBuild ||
+        input.siteBuild.entry ||
         input.siteBuild.sourceKey !== `runs/${input.runId}/site/source.zip`
       )
         throw new SiteError(
@@ -820,7 +880,7 @@ export async function executeDeployment(
     );
   } finally {
     await writes.catch(() => {});
-    if (input.site && input.operation === "DEPLOY") {
+    if ((input.site || input.lambda) && input.operation === "DEPLOY") {
       const url = new URL(
         `https://s3.console.aws.amazon.com/s3/buckets/${input.bucket}`,
       );

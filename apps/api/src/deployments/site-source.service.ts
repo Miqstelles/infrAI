@@ -8,6 +8,7 @@ import {
   siteSourceZip,
 } from "./site-assets.js";
 import type { z } from "zod";
+import { lambdaBuildConfiguration } from "./lambda-build.js";
 import type {
   siteSourceSchema,
   siteSettingsSchema,
@@ -24,6 +25,7 @@ export class SiteSourceService {
     projectId: string,
     settings: z.infer<typeof siteSettingsSchema>,
     files?: Array<{ path: string; content: string }>,
+    target: "site" | "lambda" = "site",
   ): Promise<z.infer<typeof siteSourceSchema>> {
     if (files)
       return {
@@ -34,7 +36,9 @@ export class SiteSourceService {
     const connection = await this.github.connectedProject(ownerId, projectId);
     if (!connection)
       throw new ConflictException(
-        "Conecte o repositório do frontend ou gere uma codebase antes de publicar o site.",
+        target === "lambda"
+          ? "Conecte o repositório da API ou gere a codebase antes de implantar a Lambda."
+          : "Conecte o repositório do frontend ou gere uma codebase antes de publicar o site.",
       );
     const request = await this.api.repositoryClient(
       Number(connection.installation.githubInstallationId),
@@ -49,7 +53,7 @@ export class SiteSourceService {
     );
     if (!/^[a-f0-9]{40}$/.test(commit.sha))
       throw new ConflictException(
-        "Não foi possível fixar o commit do frontend.",
+        "Não foi possível fixar o commit do código da aplicação.",
       );
     return {
       kind: "github",
@@ -63,6 +67,7 @@ export class SiteSourceService {
     ownerId: string,
     projectId: string,
     source: z.infer<typeof siteSourceSchema>,
+    nodeHandlers?: string[],
   ) {
     let files: Record<string, Uint8Array>;
     if (source.kind === "codebase") files = codebaseSiteFiles(source.files);
@@ -86,9 +91,12 @@ export class SiteSourceService {
       );
       files = readSiteZip(archive, true);
     }
+    const configuration = nodeHandlers
+      ? lambdaBuildConfiguration(files, nodeHandlers)
+      : siteBuildConfiguration(files, source.settings);
     return {
       bytes: siteSourceZip(files),
-      configuration: siteBuildConfiguration(files, source.settings),
+      configuration,
     };
   }
 }

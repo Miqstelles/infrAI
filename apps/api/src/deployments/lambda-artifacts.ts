@@ -89,7 +89,11 @@ export class LambdaArtifactBucket {
     this.bucket = lambdaBucketName(scope);
   }
 
-  async publish(bytes: Uint8Array, nodeHandlers: string[]) {
+  async publish(
+    bytes: Uint8Array,
+    nodeHandlers: string[],
+    packageKey?: string,
+  ) {
     validateLambdaZip(bytes, nodeHandlers);
     const base = {
       Bucket: this.bucket,
@@ -149,7 +153,7 @@ export class LambdaArtifactBucket {
       }),
     );
     const hash = sha256(bytes);
-    const key = `packages/${hash}.zip`;
+    const key = packageKey ?? `packages/${hash}.zip`;
     const checksum = Buffer.from(hash, "hex").toString("base64");
     try {
       await this.s3.send(

@@ -448,7 +448,11 @@ export class DeploymentsRepository {
       const awaiting = phase === "plan" && success && !!report?.planHash;
       if (phase === "plan" && success && !awaiting)
         throw new Error("INVALID_RUN_REPORT");
-      if (awaiting && run.autoDeployBy && !report?.siteBuildHash) {
+      if (
+        awaiting &&
+        (run.autoDeployBy || snapshotKey) &&
+        !report?.siteBuildHash
+      ) {
         // Only the pinned infrastructure snapshot can authorize apply without a build.
         if (!snapshotKey) throw new Error("INVALID_SITE_BUILD_REPORT");
         const snapshot = openSnapshot(
@@ -458,7 +462,8 @@ export class DeploymentsRepository {
         );
         if (snapshotHash(snapshot) !== run.contentHash)
           throw new Error("INVALID_RUN_REPORT");
-        if (snapshot.site) throw new Error("INVALID_SITE_BUILD_REPORT");
+        if (snapshot.site || snapshot.lambda)
+          throw new Error("INVALID_SITE_BUILD_REPORT");
       }
       const automatic =
         awaiting &&

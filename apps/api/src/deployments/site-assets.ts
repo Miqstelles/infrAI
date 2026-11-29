@@ -34,6 +34,8 @@ export const safeSitePath = (path: string) =>
         ".vercel",
         ".netlify",
         ".infrai-output",
+        ".infrai-tools",
+        ".infrai-lambda",
         "secrets",
         "credentials",
       ].includes(p),
@@ -147,11 +149,13 @@ function packageManifest(
 export function siteBuildConfiguration(
   files: Record<string, Uint8Array>,
   settings: z.infer<typeof siteSettingsSchema>,
+  target: "site" | "lambda" = "site",
 ) {
   let root = settings.rootDirectory;
   const workspace = packageManifest(files["package.json"]);
   const isWorkspace = !!files["pnpm-workspace.yaml"] || !!workspace?.workspaces;
   if (
+    target === "site" &&
     root === "." &&
     isWorkspace &&
     !settings.buildCommand &&
@@ -216,7 +220,7 @@ export function siteBuildConfiguration(
     ...manifest.devDependencies,
   };
   const has = (name: string) => Object.hasOwn(dependencies, name);
-  const next = has("next");
+  const next = target === "site" && has("next");
   if (
     next &&
     !settings.outputDirectory &&
@@ -230,7 +234,7 @@ export function siteBuildConfiguration(
       "SITE_CONFIGURATION_REQUIRED",
       "Este projeto Next.js precisa de output: 'export' para ser publicado no S3. Aplicações com servidor precisam de outro destino.",
     );
-  const reactRouter = has("@react-router/dev");
+  const reactRouter = target === "site" && has("@react-router/dev");
   if (
     reactRouter &&
     ![

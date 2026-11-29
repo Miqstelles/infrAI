@@ -109,6 +109,17 @@ export const snapshotSchema = z.strictObject({
       hash: z.string().regex(/^[a-f0-9]{64}$/),
     })
     .optional(),
+  lambda: z
+    .strictObject({
+      source: siteSourceSchema,
+      bucket: z.string().regex(/^infrai-lambda-\d{12}-[a-f0-9]{24}$/),
+      key: z.string().regex(/^packages\/[a-f0-9]{64}\.zip$/),
+      nodeHandlers: z
+        .array(z.string().regex(/^[\w/-]+\.[\w$]+$/))
+        .min(1)
+        .max(30),
+    })
+    .optional(),
 });
 export type DeploymentSnapshot = z.infer<typeof snapshotSchema>;
 export const changesSchema = z

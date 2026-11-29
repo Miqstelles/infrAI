@@ -120,6 +120,6 @@ export function deploymentMutation<T = unknown>(
 ) {
   return apiRequest<T>(`${deploymentPath(projectId)}${path}`, {
     method: "POST",
-    body: body instanceof FormData ? body : JSON.stringify(body),
+    body: JSON.stringify(body),
   });
 }

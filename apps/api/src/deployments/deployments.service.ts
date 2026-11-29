@@ -39,7 +39,8 @@ import { validDynamicFiles } from "../terraform/dynamic-files.js";
 import { checkedBundle } from "../codebase/terraform-bundle.js";
 import { ProjectsRepository } from "../projects/projects.repository.js";
 import { logEvent } from "../observability/logging.js";
-import { InvalidLambdaArtifact } from "./lambda-artifacts.js";
+import { lambdaBucketName } from "./lambda-artifacts.js";
+import { sha256 } from "./deployment.contracts.js";
 import type { z } from "zod";
 
 async function deploymentArtifactInputs(
@@ -49,6 +50,10 @@ async function deploymentArtifactInputs(
   const automatic = new Set(
     automaticBucketVariables(configuration).map((variable) => variable.name),
   );
+  if (configuration.lambdaArtifact) {
+    automatic.add(configuration.lambdaArtifact.bucketVariable);
+    automatic.add(configuration.lambdaArtifact.keyVariable);
+  }
   return {
     requiredVariables: configuration.requiredVariables.filter(
       (variable) => !automatic.has(variable.name),
@@ -271,7 +276,6 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
       settings?: z.infer<typeof siteSettingsSchema>;
       projectName: string;
       reviewPlan?: boolean;
-      lambdaZip?: Uint8Array;
     },
   ) {
     const { key } = this.cloud.settings();
@@ -285,6 +289,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         "Verifique a conexão AWS antes de continuar.",
       );
     this.cloud.assertConnection(env.connection);
+    const runId = randomUUID();
     let snapshot: DeploymentSnapshot;
     if (input.operation === "DESTROY") {
       if (!env.lastSnapshot)
@@ -359,11 +364,37 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         aws_region: env.connection.region,
       };
       const lambdaCode = configuration.lambdaArtifact;
-      const lambdaZip = automatic?.lambdaZip;
-      if (lambdaZip && !lambdaCode)
-        throw new ConflictException(
-          "O Terraform selecionado precisa declarar o bucket e a chave da Lambda como variáveis de entrada.",
-        );
+      let lambda: DeploymentSnapshot["lambda"];
+      if (lambdaCode) {
+        if (!this.source || !lambdaCode.nodeHandlers.length)
+          throw new ConflictException(
+            "O build automático da Lambda exige um handler Node.js declarado no Terraform.",
+          );
+        if (automatic?.settings)
+          throw new ConflictException(
+            "Selecione o deploy de infraestrutura para publicar a Lambda.",
+          );
+        lambda = {
+          source: await this.source.pin(
+            ownerId,
+            projectId,
+            siteSettingsSchema.parse({}),
+            input.sourceKind === "codebase"
+              ? files
+              : (candidates.codebase?.files as
+                  Array<{ path: string; content: string }> | undefined),
+            "lambda",
+          ),
+          nodeHandlers: lambdaCode.nodeHandlers,
+          bucket: lambdaBucketName({
+            ...env.connection,
+            environmentId: env.id,
+          }),
+          key: `packages/${sha256(runId)}.zip`,
+        };
+        variables[lambdaCode.bucketVariable] = lambda.bucket;
+        variables[lambdaCode.keyVariable] = lambda.key;
+      }
       try {
         fillBucketNames(configuration, env, variables, previous);
       } catch (error) {
@@ -389,53 +420,19 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
           if (!Object.hasOwn(variables, variable.name) && known[variable.name])
             variables[variable.name] = known[variable.name]!;
         const missing = configuration.requiredVariables.filter(
-          (v) =>
-            !Object.hasOwn(variables, v.name) &&
-            !(
-              lambdaZip &&
-              (v.name === lambdaCode?.bucketVariable ||
-                v.name === lambdaCode?.keyVariable)
-            ),
+          (v) => !Object.hasOwn(variables, v.name),
         );
         if (missing.length)
           throw new ConflictException(
             `Preencha as variáveis obrigatórias para fazer o deploy: ${missing.map((v) => v.name).join(", ")}.`,
           );
       }
-      let lambdaArtifact = previousSnapshot?.lambdaArtifact;
-      if (lambdaZip && lambdaCode) {
-        try {
-          lambdaArtifact = await this.cloud.publishLambdaArtifact(
-            env.connection,
-            env.id,
-            lambdaZip,
-            lambdaCode.nodeHandlers,
-          );
-        } catch (error) {
-          if (error instanceof InvalidLambdaArtifact)
-            throw new ConflictException(error.message);
-          logEvent("warn", "deployment.lambda_artifact_upload_failed", {
-            projectId,
-          });
-          throw new ConflictException(
-            "A AWS não conseguiu criar o bucket privado ou guardar o ZIP da Lambda. Confira as permissões S3 da conexão.",
-          );
-        }
-        variables[lambdaCode.bucketVariable] = lambdaArtifact.bucket;
-        variables[lambdaCode.keyVariable] = lambdaArtifact.key;
-      }
-      if (
-        !lambdaCode ||
-        variables[lambdaCode.bucketVariable] !== lambdaArtifact?.bucket ||
-        variables[lambdaCode.keyVariable] !== lambdaArtifact?.key
-      )
-        lambdaArtifact = undefined;
       snapshot = snapshotSchema.parse({
         files: configuration.files,
         variables,
         artifactId: input.artifactId,
         sourceKind: input.sourceKind,
-        ...(lambdaArtifact ? { lambdaArtifact } : {}),
+        ...(lambda ? { lambda } : {}),
       });
       if (automatic?.settings) {
         if (!this.source)
@@ -458,7 +455,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
       projectId,
       environmentId,
       {
-        id: randomUUID(),
+        id: runId,
         operation: input.operation,
         contentHash: snapshotHash(snapshot),
         snapshot: sealSnapshot(snapshot, key, env.id),
@@ -474,13 +471,8 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
     ownerId: string,
     projectId: string,
     input: z.infer<typeof deployInput>,
-    lambdaZip?: Uint8Array,
   ) {
     this.cloud.settings();
-    if (lambdaZip && input.kind !== "infrastructure")
-      throw new ConflictException(
-        "Envie o ZIP da Lambda no deploy de infraestrutura.",
-      );
     const state = await this.repository.list(ownerId, projectId);
     let environmentId = input.environmentId;
     if (!environmentId) {
@@ -533,7 +525,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
           : "Gere e valide o pacote Terraform antes de fazer o deploy.",
       );
     let settings: z.infer<typeof siteSettingsSchema> | undefined;
-    if (input.kind === "site") {
+    if (input.kind === "site" && !artifact.lambdaArtifact) {
       const environment = await this.repository.environment(
         ownerId,
         projectId,
@@ -562,7 +554,6 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         ...(settings ? { settings } : {}),
         ...(input.reviewPlan ? { reviewPlan: true } : {}),
         projectName: state.project.name,
-        ...(lambdaZip ? { lambdaZip } : {}),
       },
     );
     return { ...run, environmentId };
