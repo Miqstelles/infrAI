@@ -91,6 +91,36 @@ function metadataString(user: User, key: string): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+export function githubAvatarUrl(user: User): string | undefined {
+  const identity = user.identities?.find(
+    ({ provider }) => provider === "github",
+  );
+  const metadata =
+    user.app_metadata.provider === "github" ? user.user_metadata : undefined;
+  const profile = identity?.identity_data;
+  const avatarId = [profile?.avatar_url, metadata?.avatar_url]
+    .map((value: unknown) =>
+      typeof value === "string"
+        ? value.match(
+            /^https:\/\/avatars\.githubusercontent\.com\/u\/([1-9]\d{0,19})(?:\?|$)/,
+          )?.[1]
+        : undefined,
+    )
+    .find(Boolean);
+  const githubId = [
+    avatarId,
+    profile?.provider_id,
+    identity?.id,
+    metadata?.provider_id,
+  ].find(
+    (value: unknown): value is string =>
+      typeof value === "string" && /^[1-9]\d{0,19}$/.test(value),
+  );
+  return githubId
+    ? `https://avatars.githubusercontent.com/u/${githubId}?s=80`
+    : undefined;
+}
+
 export function displayName(user: User | undefined | null): string {
   if (!user) return "";
   const name =

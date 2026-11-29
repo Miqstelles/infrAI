@@ -2,10 +2,16 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 import type { User } from "@supabase/supabase-js";
 import { LogOut, SquarePen, Trash2, X } from "lucide-react";
 import type { ProjectSummary } from "../../infrastructure/agent/api-client";
-import { displayName, initials, signOut } from "../auth/auth-provider";
+import {
+  displayName,
+  githubAvatarUrl,
+  initials,
+  signOut,
+} from "../auth/auth-provider";
 import { Logo } from "../brand/logo";
 import { DeleteProjectDialog } from "../projects/delete-project-dialog";
 import { ThemeToggle } from "../ui/theme-toggle";
@@ -52,6 +58,8 @@ export function Sidebar({
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(
     null,
   );
+  const [failedAvatar, setFailedAvatar] = useState<string>();
+  const avatarUrl = githubAvatarUrl(user);
 
   async function logout() {
     await signOut();
@@ -152,7 +160,20 @@ export function Sidebar({
 
       <div className={styles.footer}>
         <span className={styles.avatar} aria-hidden="true">
-          {initials(user)}
+          {avatarUrl && avatarUrl !== failedAvatar ? (
+            <Image
+              key={avatarUrl}
+              src={avatarUrl}
+              width={32}
+              height={32}
+              alt=""
+              unoptimized
+              referrerPolicy="no-referrer"
+              onError={() => setFailedAvatar(avatarUrl)}
+            />
+          ) : (
+            initials(user)
+          )}
         </span>
         <div className={styles.who}>
           <div className={styles.name}>{displayName(user)}</div>
