@@ -21,6 +21,7 @@ import {
   publishStaticSite,
   codebuildLogsLocation,
   isBuildRolePropagationError,
+  isQueuedBuildRoleFailure,
   codebuildFailure,
 } from "../dist/deployments/site-publisher.js";
 import { SiteSourceService } from "../dist/deployments/site-source.service.js";
@@ -387,6 +388,93 @@ test("should compile in CodeBuild and remove temporary IAM and project resources
     false,
   );
 });
+
+test("should retry CodeBuild only after the temporary role was refused before downloading source", async (t) => {
+  // Arrange
+  const input = context();
+  const roleArn = `arn:aws:iam::${input.accountId}:role/infrai-build-${input.runId}`;
+  const source = zipSync(files({ "index.html": "source" }));
+  const output = zipSync(files({ "index.html": "built" }));
+  const tokens = [];
+  const failedInQueue = {
+    buildStatus: "FAILED",
+    currentPhase: "COMPLETED",
+    phases: [
+      { phaseType: "SUBMITTED", phaseStatus: "SUCCEEDED" },
+      {
+        phaseType: "QUEUED",
+        phaseStatus: "CLIENT_ERROR",
+        contexts: [
+          {
+            statusCode: "ACCESS_DENIED",
+            message: `Unable to assume role ${roleArn} for build test`,
+          },
+        ],
+      },
+      { phaseType: "COMPLETED" },
+    ],
+  };
+  t.mock.method(IAMClient.prototype, "send", async () => ({}));
+  t.mock.method(S3Client.prototype, "send", async (command) => ({
+    Body: {
+      transformToByteArray: async () =>
+        command.input.Key.endsWith("source.zip") ? source : output,
+    },
+  }));
+  const send = t.mock.method(
+    CodeBuildClient.prototype,
+    "send",
+    async (command) => {
+      if (command.constructor.name === "StartBuildCommand") {
+        tokens.push(command.input.idempotencyToken);
+        return { build: { id: `build-${tokens.length}` } };
+      }
+      if (command.constructor.name === "BatchGetBuildsCommand")
+        return {
+          builds: [
+            command.input.ids[0] === "build-1"
+              ? failedInQueue
+              : { buildStatus: "SUCCEEDED" },
+          ],
+        };
+      return {};
+    },
+  );
+  const build = {
+    sourceKey: `runs/${input.runId}/site/source.zip`,
+    sourceHash: sha256(source),
+    rootDirectory: ".",
+    outputDirectory: ".",
+    installCommand: "true",
+    buildCommand: "true",
+  };
+  // Act
+  const target = await buildStaticSite(input, build, async () => {});
+  // Assert
+  assert.equal(target, sha256(output));
+  assert.deepEqual(tokens, [input.runId, `${input.runId}-iam-1`]);
+  assert.equal(
+    isQueuedBuildRoleFailure(
+      {
+        ...failedInQueue,
+        phases: [...failedInQueue.phases, { phaseType: "BUILD" }],
+      },
+      roleArn,
+    ),
+    false,
+  );
+  assert.equal(
+    isQueuedBuildRoleFailure(failedInQueue, `${roleArn}-other`),
+    false,
+  );
+  assert.equal(
+    send.mock.calls.some(
+      (call) => call.arguments[0].constructor.name === "StopBuildCommand",
+    ),
+    false,
+  );
+});
+
 test("should upload entrypoints last and verify the public CloudFront URL", async (t) => {
   // Arrange
   const input = context(),

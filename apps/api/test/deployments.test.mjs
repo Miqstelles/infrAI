@@ -555,6 +555,66 @@ test("should list changed Terraform attributes without exposing the values", () 
   ]);
 });
 
+test("should accept the sensitivity masks emitted by Terraform 1.14 for creates and deletes", () => {
+  // Arrange: Terraform emits a boolean mask for the side without a value.
+  const evaluatedPlan = {
+    resource_changes: [
+      {
+        address: "aws_s3_bucket.site",
+        change: {
+          actions: ["create"],
+          before: null,
+          after: { bucket: "sample-site" },
+          after_unknown: { id: true },
+          before_sensitive: false,
+          after_sensitive: {},
+        },
+      },
+      {
+        address: "aws_s3_bucket.logs",
+        change: {
+          actions: ["delete"],
+          before: { bucket: "sample-logs" },
+          after: null,
+          before_sensitive: {},
+          after_sensitive: false,
+        },
+      },
+      {
+        address: "aws_secretsmanager_secret_version.sample",
+        change: {
+          actions: ["create"],
+          before: null,
+          after: { secret_string: "synthetic" },
+          after_unknown: true,
+          before_sensitive: false,
+          after_sensitive: true,
+        },
+      },
+    ],
+  };
+  // Act
+  const target = planChanges(evaluatedPlan);
+  // Assert
+  assert.deepEqual(target, [
+    {
+      address: "aws_s3_bucket.site",
+      actions: ["create"],
+      attributes: ["bucket", "id"],
+    },
+    {
+      address: "aws_s3_bucket.logs",
+      actions: ["delete"],
+      attributes: ["bucket"],
+    },
+    {
+      address: "aws_secretsmanager_secret_version.sample",
+      actions: ["create"],
+    },
+  ]);
+  validateAwsDeploymentPlan(evaluatedPlan);
+});
+
 test("should summarize resource changes without exposing plan values", () => {
   // Arrange
   const json = {
@@ -727,6 +787,52 @@ test("should save a destruction plan without applying or leaking secret variable
   assert.match(log.text, /          - "Asset"   = "demo"\n/);
   assert.match(log.text, /\n\nPlan: 0 to add, 0 to change, 1 to destroy\.\n$/);
   assert.equal(log.text.includes("secret-do-not-log"), false);
+});
+
+test("should retain the native Terraform output when review parsing blocks apply", async (t) => {
+  // Arrange
+  const f = runnerFixture();
+  const objects = new Map();
+  const native =
+    "  # aws_s3_bucket.app will be created\n\nPlan: 1 to add, 0 to change, 0 to destroy.\n";
+  t.mock.method(S3Client.prototype, "send", async (command) => {
+    if (command.constructor.name === "PutObjectCommand")
+      objects.set(command.input.Key, command.input.Body);
+    return {};
+  });
+  const command = mock.fn(async (directory, args) => {
+    if (args[0] === "plan")
+      await writeFile(join(directory, "tfplan"), "review-only");
+    return {
+      code: 0,
+      stdout:
+        args[0] !== "show"
+          ? ""
+          : args.includes("-json")
+            ? JSON.stringify({
+                resource_changes: [
+                  {
+                    address: "aws_s3_bucket.app",
+                    change: {
+                      actions: ["create"],
+                      before_sensitive: "unsupported",
+                    },
+                  },
+                ],
+              })
+            : native,
+    };
+  });
+  // Act
+  const target = await executeDeployment(f.input, command);
+  // Assert
+  assert.equal(target, false);
+  assert.equal(JSON.parse(objects.get(planLogKey(f.input.runId))).text, native);
+  assert.equal(objects.has(`runs/${f.input.runId}/plan/tfplan`), false);
+  assert.equal(
+    command.mock.calls.some((call) => call.arguments[1][0] === "apply"),
+    false,
+  );
 });
 
 test("should plan and confirm a published site's destruction without applying publication validation", async (t) => {

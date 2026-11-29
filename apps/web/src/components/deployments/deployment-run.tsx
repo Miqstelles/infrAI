@@ -161,44 +161,66 @@ export function RunHistory({
   environmentName: string;
   projectId: string;
 }) {
+  const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
   if (!runs.length)
     return <p className={styles.help}>Nenhuma execução neste ambiente.</p>;
   return (
     <ul className={styles.history}>
-      {runs.map((run) => (
-        <li key={run.id}>
-          <details open={run.status === "FAILED" && run === runs[0]}>
-            <summary>
-              <RunIcon run={run} />
-              <span className={styles.historyTitle}>
-                {run.operation === "DESTROY"
-                  ? "Remoção"
-                  : run.siteUrl
-                    ? "Publicação de site"
-                    : "Deploy"}
-                <time dateTime={run.createdAt}>
-                  {new Date(run.createdAt).toLocaleString("pt-BR", {
-                    dateStyle: "short",
-                    timeStyle: "short",
-                  })}
-                </time>
-              </span>
-              <span className={styles.historyStatus} data-status={run.status}>
-                {deploymentStatus(run.status)}
-              </span>
-              <ChevronRight className={styles.chevron} size={16} aria-hidden />
-            </summary>
-            <div className={styles.historyBody}>
-              <RunBody
-                run={run}
-                environmentName={environmentName}
-                projectId={projectId}
-                {...actions}
-              />
-            </div>
-          </details>
-        </li>
-      ))}
+      {runs.map((run, index) => {
+        const expanded =
+          expandedRuns[run.id] ??
+          (index === 0 && (run.status === "FAILED" || !!run.planHash));
+        return (
+          <li key={run.id}>
+            <details
+              open={expanded}
+              onToggle={(event) => {
+                const open = event.currentTarget.open;
+                if (open !== expanded)
+                  setExpandedRuns((current) => ({
+                    ...current,
+                    [run.id]: open,
+                  }));
+              }}
+            >
+              <summary>
+                <RunIcon run={run} />
+                <span className={styles.historyTitle}>
+                  {run.operation === "DESTROY"
+                    ? "Remoção"
+                    : run.siteUrl
+                      ? "Publicação de site"
+                      : "Deploy"}
+                  <time dateTime={run.createdAt}>
+                    {new Date(run.createdAt).toLocaleString("pt-BR", {
+                      dateStyle: "short",
+                      timeStyle: "short",
+                    })}
+                  </time>
+                </span>
+                <span className={styles.historyStatus} data-status={run.status}>
+                  {deploymentStatus(run.status)}
+                </span>
+                <ChevronRight
+                  className={styles.chevron}
+                  size={16}
+                  aria-hidden
+                />
+              </summary>
+              {expanded ? (
+                <div className={styles.historyBody}>
+                  <RunBody
+                    run={run}
+                    environmentName={environmentName}
+                    projectId={projectId}
+                    {...actions}
+                  />
+                </div>
+              ) : null}
+            </details>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -218,13 +240,14 @@ export function RunBody({
 }) {
   const [confirmation, setConfirmation] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
-  const [logsOpen, setLogsOpen] = useState(
-    run.status === "FAILED" || run.status === "AWAITING_APPROVAL",
-  );
+  const showLogs =
+    !!run.planHash ||
+    run.status === "FAILED" ||
+    run.status === "AWAITING_APPROVAL";
+  const [logsOpen, setLogsOpen] = useState(showLogs);
   useEffect(() => {
-    if (run.status === "FAILED" || run.status === "AWAITING_APPROVAL")
-      setLogsOpen(true);
-  }, [run.status]);
+    if (showLogs) setLogsOpen(true);
+  }, [showLogs]);
   const destructive =
     run.operation === "DESTROY" ||
     run.changes?.some(
@@ -300,6 +323,33 @@ export function RunBody({
           )}
         </details>
       ) : null}
+      <details
+        open={logsOpen}
+        onToggle={(event) => setLogsOpen(event.currentTarget.open)}
+      >
+        <summary>Registros da execução · Terraform plan</summary>
+        <TerraformPlanLog
+          key={run.id}
+          projectId={projectId}
+          runId={run.id}
+          planSaved={!!run.planHash}
+          visible={logsOpen && run.status !== "PLANNING"}
+        />
+        {run.logs.length ? (
+          <ol className={styles.logs}>
+            {run.logs.map((line, index) => (
+              <li key={index}>
+                <DeploymentLog line={line} />
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className={styles.help}>
+            O executor está iniciando. Os registros aparecerão conforme a
+            operação avançar.
+          </p>
+        )}
+      </details>
       {run.status === "AWAITING_APPROVAL" ? (
         <form
           className={styles.approval}
@@ -374,32 +424,6 @@ export function RunBody({
           </div>
         </form>
       ) : null}
-      <details
-        open={logsOpen}
-        onToggle={(event) => setLogsOpen(event.currentTarget.open)}
-      >
-        <summary>Registros da execução</summary>
-        <TerraformPlanLog
-          key={run.id}
-          projectId={projectId}
-          runId={run.id}
-          visible={logsOpen && run.status !== "PLANNING"}
-        />
-        {run.logs.length ? (
-          <ol className={styles.logs}>
-            {run.logs.map((line, index) => (
-              <li key={index}>
-                <DeploymentLog line={line} />
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className={styles.help}>
-            O executor está iniciando. Os registros aparecerão conforme a
-            operação avançar.
-          </p>
-        )}
-      </details>
       {activeDeployment(run) && run.status !== "AWAITING_APPROVAL" ? (
         <button
           className="btn btn-secondary"
@@ -421,10 +445,12 @@ export function RunBody({
 function TerraformPlanLog({
   projectId,
   runId,
+  planSaved,
   visible,
 }: {
   projectId: string;
   runId: string;
+  planSaved: boolean;
   visible: boolean;
 }) {
   const [text, setText] = useState<string | null>();
@@ -457,7 +483,9 @@ function TerraformPlanLog({
       {error
         ? "Não foi possível carregar a saída do Terraform plan."
         : text === null
-          ? "A saída textual do plano está indisponível para esta execução."
+          ? planSaved
+            ? "A saída textual não foi registrada para este plano."
+            : "A execução terminou antes de registrar a saída do Terraform plan."
           : "Carregando a saída do Terraform plan…"}
     </p>
   );

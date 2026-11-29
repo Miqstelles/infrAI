@@ -74,7 +74,9 @@ const plannedResources = z.object({
         change: z.object({
           before: z.record(z.string(), z.unknown()).nullish(),
           after: z.record(z.string(), z.unknown()).nullish(),
-          after_unknown: z.record(z.string(), z.unknown()).nullish(),
+          after_unknown: z
+            .union([z.boolean(), z.record(z.string(), z.unknown())])
+            .nullish(),
           actions: z.array(z.string()).optional(),
         }),
       }),
@@ -129,7 +131,9 @@ export function validateAwsDeploymentPlan(plan: unknown) {
       type === "aws_acm_certificate"
         ? after?.domain_name
         : type === "aws_route53_zone" &&
-            after_unknown?.vpc !== true &&
+            after_unknown !== true &&
+            (typeof after_unknown !== "object" ||
+              after_unknown?.vpc !== true) &&
             (after?.vpc == null ||
               (Array.isArray(after.vpc) && !after.vpc.length))
           ? after?.name

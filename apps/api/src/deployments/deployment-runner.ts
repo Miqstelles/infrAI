@@ -200,6 +200,11 @@ export function terraformFailure(output: string) {
 }
 
 export function planChanges(json: unknown) {
+  // Terraform emits false for the absent side of creates and deletes, and
+  // true when the entire value is sensitive or unknown.
+  const mask = z
+    .union([z.boolean(), z.record(z.string(), z.unknown())])
+    .nullish();
   const plan = z
     .object({
       resource_changes: z
@@ -210,9 +215,9 @@ export function planChanges(json: unknown) {
               actions: z.array(z.string()),
               before: z.record(z.string(), z.unknown()).nullish(),
               after: z.record(z.string(), z.unknown()).nullish(),
-              after_unknown: z.record(z.string(), z.unknown()).nullish(),
-              before_sensitive: z.record(z.string(), z.unknown()).nullish(),
-              after_sensitive: z.record(z.string(), z.unknown()).nullish(),
+              after_unknown: mask,
+              before_sensitive: mask,
+              after_sensitive: mask,
             }),
           }),
         )
@@ -233,20 +238,28 @@ export function planChanges(json: unknown) {
           ),
       )
       .map(({ address, change }) => {
+        if (change.before_sensitive === true || change.after_sensitive === true)
+          return { address, actions: change.actions };
+        const unknown =
+          typeof change.after_unknown === "object"
+            ? change.after_unknown
+            : undefined;
         const attributes = [
           ...new Set([
             ...Object.keys(change.before ?? {}),
             ...Object.keys(change.after ?? {}),
-            ...Object.keys(change.after_unknown ?? {}),
+            ...Object.keys(unknown ?? {}),
           ]),
         ]
           .filter(
             (key) =>
               /^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/.test(key) &&
               !/password|secret|token|private_key|credentials/i.test(key) &&
-              change.before_sensitive?.[key] !== true &&
-              change.after_sensitive?.[key] !== true &&
-              (change.after_unknown?.[key] === true ||
+              (typeof change.before_sensitive !== "object" ||
+                change.before_sensitive?.[key] !== true) &&
+              (typeof change.after_sensitive !== "object" ||
+                change.after_sensitive?.[key] !== true) &&
+              (unknown?.[key] === true ||
                 JSON.stringify(change.before?.[key]) !==
                   JSON.stringify(change.after?.[key])),
           )
@@ -512,7 +525,6 @@ export async function executeDeployment(
       );
       if (show.code !== 0) throw new Error("TERRAFORM_FAILED");
       const evaluatedPlan = JSON.parse(show.stdout);
-      result.changes = planChanges(evaluatedPlan);
       const saved = await readFile(join(directory, "tfplan"));
       const planHash = sha256(saved);
       try {
@@ -545,6 +557,9 @@ export async function executeDeployment(
       } catch {
         logs.push("A saída textual do plano não pôde ser registrada.");
       }
+      // Keep the native Terraform output available even if a subsequent
+      // application check rejects the plan before it can be approved.
+      result.changes = planChanges(evaluatedPlan);
       if (input.operation === "DEPLOY") {
         validateAwsDeploymentPlan(evaluatedPlan);
         await validateCloudFrontResponseHeadersPolicies(
@@ -701,6 +716,19 @@ export async function executeDeployment(
             : "TERRAFORM_FAILED";
     if (error instanceof SiteError || error instanceof InvalidAwsConfiguration)
       logs.push(error.message.slice(0, 500));
+    if (
+      input.phase === "plan" &&
+      (error instanceof z.ZodError || error instanceof SyntaxError)
+    ) {
+      logEvent("warn", "deployment.plan_output_invalid", {
+        runId: input.runId,
+        stage: "PLAN",
+        failureType: error instanceof z.ZodError ? "schema" : "json",
+      });
+      logs.push(
+        "O executor não conseguiu interpretar a saída do plano Terraform. O plano não foi liberado para aplicação.",
+      );
+    }
     if (input.phase === "apply" && input.planHash && !result.planHash)
       result.planHash = input.planHash;
     logs.push(

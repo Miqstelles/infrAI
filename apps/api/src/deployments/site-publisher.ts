@@ -5,6 +5,7 @@ import {
   StartBuildCommand,
   BatchGetBuildsCommand,
   StopBuildCommand,
+  type Build as CodeBuildExecution,
 } from "@aws-sdk/client-codebuild";
 import {
   IAMClient,
@@ -58,6 +59,30 @@ export function isBuildRolePropagationError(error: unknown) {
     error.name === "InvalidInputException" &&
     /not authorized to perform: sts:AssumeRole on service role/i.test(
       error.message,
+    )
+  );
+}
+export function isQueuedBuildRoleFailure(
+  build: CodeBuildExecution,
+  roleArn: string,
+) {
+  const phases = build.phases ?? [];
+  return (
+    build.buildStatus === "FAILED" &&
+    phases.every(({ phaseType }) =>
+      ["SUBMITTED", "QUEUED", "COMPLETED"].includes(phaseType ?? ""),
+    ) &&
+    phases.some(
+      ({ phaseType, phaseStatus, contexts }) =>
+        phaseType === "QUEUED" &&
+        // CodeBuild also returns CLIENT_ERROR at runtime for a denied queue
+        // transition, despite the SDK's narrower StatusType declaration.
+        ["CLIENT_ERROR", "FAILED"].includes(String(phaseStatus)) &&
+        contexts?.some(
+          ({ statusCode, message }) =>
+            statusCode === "ACCESS_DENIED" &&
+            !!message?.includes(`Unable to assume role ${roleArn} for build`),
+        ),
     )
   );
 }
@@ -227,7 +252,8 @@ export async function buildStaticSite(
         PolicyDocument: JSON.stringify(buildRolePolicy(input)),
       }),
     );
-    // IAM trust/policy propagation is eventual. Retry only before any build starts.
+    // IAM trust/policy propagation is eventual. Share this deadline with
+    // retries of builds that fail in the queue before starting execution.
     stage = "CREATE_PROJECT";
     const roleDeadline = Date.now() + 60000;
     for (let attempt = 0; ; attempt++) {
@@ -282,21 +308,27 @@ export async function buildStaticSite(
         await pause(Math.min(2000 * (attempt + 1), 8000));
       }
     }
-    stage = "START_BUILD";
-    const start = await codebuild.send(
-      new StartBuildCommand({
-        projectName: name,
-        idempotencyToken: input.runId,
-      }),
-    );
-    buildId = start.build?.id;
-    if (!buildId)
-      throw new SiteError(
-        "SITE_BUILD_FAILED",
-        "O CodeBuild não confirmou o início do build.",
+    async function startBuild(attempt: number) {
+      stage = "START_BUILD";
+      const start = await codebuild.send(
+        new StartBuildCommand({
+          projectName: name,
+          idempotencyToken: attempt
+            ? `${input.runId}-iam-${attempt}`
+            : input.runId,
+        }),
       );
+      if (!start.build?.id)
+        throw new SiteError(
+          "SITE_BUILD_FAILED",
+          "O CodeBuild não confirmou o início do build.",
+        );
+      stage = "BUILD_STATUS";
+      return start.build.id;
+    }
+    let buildAttempt = 0;
+    buildId = await startBuild(buildAttempt);
     const deadline = Date.now() + 26 * 60000;
-    stage = "BUILD_STATUS";
     let lastPhase = "",
       lastProgress = 0;
     while (Date.now() < deadline) {
@@ -358,6 +390,23 @@ export async function buildStaticSite(
         )
       ) {
         done = true;
+        if (isQueuedBuildRoleFailure(result, roleArn)) {
+          stage = "QUEUE_ROLE";
+          const retryDelay = 3000 * (buildAttempt + 1);
+          if (buildAttempt >= 2 || Date.now() + retryDelay >= roleDeadline)
+            throw new SiteError(
+              "SITE_BUILD_FAILED",
+              "O CodeBuild não conseguiu assumir a role temporária antes de baixar o código. Verifique a confiança IAM da role de build.",
+            );
+          await progress(
+            "A role temporária ainda não está disponível para o CodeBuild. Tentando iniciar o build novamente.",
+          );
+          await pause(retryDelay);
+          buildId = await startBuild(++buildAttempt);
+          done = false;
+          lastPhase = "";
+          continue;
+        }
         throw new SiteError(
           "SITE_BUILD_FAILED",
           "O build do frontend falhou. Confira o comando, as dependências e a pasta de saída em Opções avançadas. Nenhuma infraestrutura da aplicação foi aplicada.",
