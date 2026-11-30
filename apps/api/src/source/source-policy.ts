@@ -32,7 +32,7 @@ export function eligibleSource(entry: TreeEntry) {
   )
     return false;
   if (
-    /(^|\/)(node_modules|vendor|dist|build|coverage|fixtures|generated|secrets?|credentials?|uploads|logs)(\/|$)|(?:secret|credential|service.account)|(?:lock|lock\.json|lock\.ya?ml|\.min\.js|\.tfstate(?:\..*)?|\.tfvars(?:\.json)?)$/i.test(
+    /(^|\/)(node_modules|vendor|dist|build|coverage|fixtures|generated|secrets?|credentials?|uploads|logs)(\/|$)|(?:secret|credential|service.account)|(?:lock|lock\.json|lock\.ya?ml|\.min\.(?:js|css)|\.tfstate(?:\..*)?|\.tfvars(?:\.json)?)$/i.test(
       path,
     )
   )
@@ -41,7 +41,7 @@ export function eligibleSource(entry: TreeEntry) {
     /(^|\/)(Dockerfile(?:\.[\w-]+)?|requirements\.txt|go\.mod|go\.sum|Gemfile|Procfile)$/.test(
       path,
     ) ||
-    /\.(?:[cm]?[jt]sx?|vue|svelte|py|go|java|kt|rb|php|rs|cs|prisma|sql|graphql|gql|json|ya?ml|toml|xml|tf|md|sh)$/i.test(
+    /\.(?:[cm]?[jt]sx?|html?|css|vue|svelte|py|go|java|kt|rb|php|rs|cs|prisma|sql|graphql|gql|json|ya?ml|toml|xml|tf|md|sh)$/i.test(
       path,
     )
   );

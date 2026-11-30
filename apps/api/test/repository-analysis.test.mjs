@@ -95,6 +95,34 @@ test("should account for ignored deferred oversized and unsafe tree entries", ()
   assert.equal(target.analyzedBytes, 200);
   assert.equal(target.totalBytes, 300600);
 });
+test("should index a static landing page without a runtime manifest", () => {
+  // Arrange
+  const tree = [
+    "index.html",
+    "styles.css",
+    "README.md",
+    "assets/hero.webp",
+    "assets/gloock.woff2",
+    "assets/bundle.min.css",
+    "dist/index.html",
+  ].map((path) => ({
+    path,
+    type: "blob",
+    mode: "100644",
+    size: 100,
+    sha: "a".repeat(40),
+  }));
+
+  // Act
+  const scan = scanRepository(tree);
+
+  // Assert
+  assert.deepEqual(
+    scan.files.map(({ path }) => path),
+    ["index.html", "styles.css"],
+  );
+  assert.equal(scan.ignoredFiles, 5);
+});
 for (const [path, source] of [
   ["package.json", '{"dependencies":{"pg":"8"}}'],
   [

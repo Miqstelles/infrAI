@@ -20,6 +20,8 @@ for (const path of [
   "src/hooks/use-client.ts",
   ".github/workflows/build.yml",
   "src/test/app.controller.ts",
+  "index.html",
+  "styles.css",
   "README.md",
 ]) {
   test(`should index application context in ${path}`, () => {
@@ -39,6 +41,8 @@ for (const path of [
   "src/.env",
   "src/../foo.ts",
   "src/credentials.json",
+  "assets/bundle.min.css",
+  "assets/hero.webp",
 ]) {
   test(`should exclude unsafe or generated context ${path}`, () => {
     assert.equal(

@@ -19,7 +19,7 @@ export function classifyFile(path: string): RepositoryFileType {
   )
     return "irrelevant";
   if (
-    /(^|\/)(node_modules|vendor|\.next|\.git|dist|build|coverage|generated|__snapshots__)(\/|$)|(?:\.lock|lock\.json|lock\.ya?ml|\.snap|\.min\.[jc]s|\.generated\.[^/]+|\.d\.ts)$/i.test(
+    /(^|\/)(node_modules|vendor|\.next|\.git|dist|build|coverage|generated|__snapshots__)(\/|$)|(?:\.lock|lock\.json|lock\.ya?ml|\.snap|\.min\.(?:[jc]s|css)|\.generated\.[^/]+|\.d\.ts)$/i.test(
       path,
     )
   )
@@ -62,7 +62,7 @@ export function classifyFile(path: string): RepositoryFileType {
     return "test";
   if (/\.(md|mdx|rst|txt)$/.test(path)) return "documentation";
   if (
-    /\.(?:[cm]?[jt]sx?|vue|svelte|py|go|java|kt|rb|php|rs|cs|graphql|gql|sh|json|ya?ml|toml|xml)$/i.test(
+    /\.(?:[cm]?[jt]sx?|html?|css|vue|svelte|py|go|java|kt|rb|php|rs|cs|graphql|gql|sh|json|ya?ml|toml|xml)$/i.test(
       path,
     )
   )
