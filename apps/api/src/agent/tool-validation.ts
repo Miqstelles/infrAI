@@ -51,6 +51,8 @@ const rules: Record<string, string> = {
   unrecognized_keys:
     "Remova campos extras; use somente os campos declarados no schema.",
   duplicate_resources: "Cada recurso precisa de um endereço type.name único.",
+  unsupported_cloudfront_distribution_policy:
+    "Remova aws_cloudfront_distribution_policy da proposta. Para origem S3 privada, conceda acesso em aws_s3_bucket_policy e vincule o OAC à aws_cloudfront_distribution. Ajuste as referências ao recurso removido.",
   resource_total_exceeded:
     "A soma de quantity dos recursos deve ser no máximo 100.",
   unknown_dependency:

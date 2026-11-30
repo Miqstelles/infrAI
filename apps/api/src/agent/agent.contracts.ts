@@ -113,6 +113,19 @@ export const unpricedPlanSchema = planBaseSchema
 export type UnpricedPlan = z.infer<typeof unpricedPlanSchema>;
 // Reuse the approved proposal contracts; application architecture lives in ArchitectureIR.
 export type InfrastructurePlan = Plan | UnpricedPlan;
+const proposedResourcesSchema = terraformResourcesSchema.superRefine(
+  (resources, context) => {
+    for (const [index, resource] of resources.entries()) {
+      if (resource.type === "aws_cloudfront_distribution_policy")
+        context.addIssue({
+          code: "custom",
+          path: [index, "type"],
+          message: "unsupported_cloudfront_distribution_policy",
+          params: { rule: "unsupported_cloudfront_distribution_policy" },
+        });
+    }
+  },
+);
 export const proposalSchema = z.union([planSchema, unpricedPlanSchema]);
 
 const MAX_QUESTION_LENGTH = 500;
@@ -169,11 +182,12 @@ export const toolSchemas = {
   }),
   simular_custo: z.strictObject({ items: planSchema.shape.items }),
   propor_plano: planSchema.safeExtend({
+    resources: proposedResourcesSchema.optional(),
     connections: architectureConnectionsSchema,
   }),
   // New model proposals must enumerate resources; the broader schema above still reads old confirmed drafts.
   propor_arquitetura_sem_custo: unpricedPlanSchema.safeExtend({
-    resources: terraformResourcesSchema,
+    resources: proposedResourcesSchema,
     connections: architectureConnectionsSchema,
   }),
   encerrar_consulta: z.strictObject({}),
@@ -315,6 +329,7 @@ Contrato JSON de entrada: connections usa from/target/kind/label; os resultados 
 Após propor_arquitetura_sem_custo, finalize a resposta para revisão. Ao receber instrução de finalizar, use apenas os resultados existentes, explicite lacunas e não solicite ferramentas.
 Se uma ferramenta retornar TOOL_INPUT_INVALID, a proposta ainda não foi aceita. Quando houver repairFields, envie somente esses campos na mesma ferramenta; o servidor mantém e revalida o objeto completo. Caso contrário, corrija os campos indicados e reenvie o objeto completo. Não peça ao usuário para corrigir JSON. Respeite as premissas já informadas; não invente valores para passar na validação. Ao corrigir resources, mantenha type/name/quantity/purpose e omita dependsOn. Recursos externos existentes devem permanecer nas premissas.
 Para publicação de site estático, proponha um bucket S3 para os arquivos, um recurso aws_s3_bucket_versioning para habilitar o versionamento desse bucket antes do upload e uma distribuição CloudFront. Use a URL padrão do CloudFront quando não houver requisito de domínio próprio. Só inclua zona DNS pública, certificado ACM ou bucket separado de logs se houver uma necessidade explícita do projeto. Quando houver domínio próprio, preserve DNS e certificado existentes informados pelo usuário.
+Para uma origem S3 privada com OAC, use aws_cloudfront_origin_access_control e conceda acesso à distribuição em aws_s3_bucket_policy. aws_cloudfront_distribution_policy não existe no provider. Comportamentos de cache são blocos de aws_cloudfront_distribution.
 Para integração AWS_PROXY de API Gateway com Lambda, inclua aws_lambda_permission no inventário de recursos, com propósito de autorizar lambda:InvokeFunction do serviço apigateway.amazonaws.com a partir da API integrada. Quando a integração usa uma role IAM de invocação, descreva a role e sua permissão de invocação no inventário.
 Para ECS/Fargate com imagem em ECR privado, inclua a role de execução e a policy que será vinculada a ela para leitura do ECR e escrita no grupo de logs. Quando a proposta usar sub-redes públicas, inclua as associações de sub-rede com a tabela que contém a rota pelo Internet Gateway. Para sub-redes privadas, modele o acesso ao ECR e aos logs conforme a conectividade aprovada.
 Diagrama: connections é obrigatório nas novas propostas e representa chamadas, acesso a dados e eventos; não gera dependências de criação. A interface abre uma visão geral dos componentes da aplicação e oferece o inventário completo separadamente: mantenha TODOS os recursos em resources, mesmo os auxiliares. Declare funções com responsabilidades distintas em resources com nomes separados (ex.: aws_lambda_function.producer e aws_lambda_function.consumer); quantity só agrupa réplicas equivalentes, não funções diferentes. Sempre informe connections para as ligações conhecidas; use [] somente quando o fluxo for realmente desconhecido. Antes de propor, confira se descreveu a entrada dos usuários, a entrega do frontend, o acesso à API e seus dados/eventos conforme a arquitetura proposta; não omita fluxos conhecidos e não infira tráfego a partir de dependsOn. Cada conexão usa from/target users ou endereço type.name[indice] de recurso declarado, kind request/event/data/dns/security/observability e label objetiva. Índices começam em zero e são obrigatórios para quantity > 1. O caminho de uma SPA estática é users -> CloudFront -> S3 (arquivos estáticos); não diga que Lambda chama S3 só por existir dependência Terraform. Para ECS/Fargate com balanceador público, descreva users -> ALB -> serviço ECS conforme o fluxo proposto; cluster, task definition, target group, IAM e subnets continuam no inventário completo. Quando a arquitetura tiver API assíncrona, detalhe API Gateway -> Lambda producer -> SQS -> Lambda consumer -> RDS conforme o fluxo conhecido. Declare DNS (Route53), TLS/ACM e observabilidade (CloudWatch) separadamente com os respectivos kinds, sem apresentá-los como requisições da aplicação. Ciclos de execução conhecidos são permitidos em connections.

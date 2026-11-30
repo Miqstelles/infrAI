@@ -389,6 +389,48 @@ test("should preserve legacy draft reading but require resources for new tool pr
   });
 });
 
+test("should accept S3 versioning and reject the nonexistent CloudFront distribution policy in a new proposal", () => {
+  // Arrange
+  const bucketVersioning = {
+    ...plan.resources[0],
+    type: "aws_s3_bucket_versioning",
+    name: "site_versioning",
+    purpose: "Habilitar versionamento do bucket do site.",
+  };
+  const supported = {
+    ...plan,
+    resources: [...plan.resources, bucketVersioning],
+  };
+  const unsupported = {
+    ...supported,
+    resources: [
+      ...supported.resources,
+      {
+        ...plan.resources[0],
+        type: "aws_cloudfront_distribution_policy",
+        name: "site_oac_iam",
+      },
+    ],
+  };
+
+  // Act and assert
+  assert.deepEqual(parseToolInput(toolSchemas[name], supported), supported);
+  assert.deepEqual(parseInput(unpricedPlanSchema, unsupported), unsupported);
+  assert.throws(
+    () => parseToolInput(toolSchemas[name], unsupported),
+    (error) => {
+      assert.ok(error instanceof ToolInputError);
+      assert.equal(error.issues[0].field, "resources.2.type");
+      assert.equal(
+        error.issues[0].rule,
+        "unsupported_cloudfront_distribution_policy",
+      );
+      assert.match(error.issues[0].message, /aws_s3_bucket_policy/);
+      return true;
+    },
+  );
+});
+
 test("should describe connection endpoints as strings with examples in both proposal tool schemas", () => {
   // Arrange / Act
   for (const toolName of ["propor_plano", "propor_arquitetura_sem_custo"]) {
