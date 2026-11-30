@@ -299,6 +299,32 @@ export function siteBuildConfiguration(
             : "dist"),
   };
 }
+export function hasStaticSiteBuild(
+  files: Array<{ path: string; content: string }>,
+) {
+  try {
+    const source = codebaseSiteFiles(files);
+    const { rootDirectory } = siteBuildConfiguration(source, {
+      rootDirectory: ".",
+    });
+    const prefix = rootDirectory === "." ? "" : `${rootDirectory}/`;
+    const manifest = packageManifest(source[`${prefix}package.json`]);
+    const dependencies = {
+      ...manifest?.dependencies,
+      ...manifest?.devDependencies,
+    };
+    return (
+      (!!source[`${prefix}index.html`] &&
+        (!manifest || Object.hasOwn(dependencies, "vite"))) ||
+      Object.hasOwn(dependencies, "next") ||
+      Object.hasOwn(dependencies, "@react-router/dev") ||
+      (Object.hasOwn(dependencies, "nuxt") && !!manifest?.scripts?.generate)
+    );
+  } catch (error) {
+    if (error instanceof SiteError) return false;
+    throw error;
+  }
+}
 export function siteSourceZip(files: Record<string, Uint8Array>) {
   return zipSync(files, { level: 6 });
 }

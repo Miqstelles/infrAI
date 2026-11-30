@@ -78,7 +78,10 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
   );
   const [reconnect, setReconnect] = useState<AwsConnection | null>(null);
   const [state, setState] = useState<DeploymentState | null>(null);
-  const [workflow, setWorkflow] = useState<"infrastructure" | "site">();
+  const [workflowOverride, setWorkflowOverride] = useState<{
+    artifactId: string;
+    kind: "infrastructure" | "site";
+  }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -237,10 +240,16 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
         ].includes(v.name),
     ) ?? [];
   const latest = environment?.runs[0];
+  const workflow =
+    workflowOverride?.artifactId === artifact
+      ? workflowOverride.kind
+      : selectedArtifact?.staticSite || latest?.siteUrl
+        ? "site"
+        : "infrastructure";
   const showingSite =
     !selectedArtifact?.lambdaArtifact &&
     !selectedArtifact?.containerArtifact &&
-    (workflow ?? (latest?.siteUrl ? "site" : "infrastructure")) === "site";
+    workflow === "site";
   function deploymentVariables() {
     const values = JSON.parse(variables) as Record<string, unknown>;
     if (!values || typeof values !== "object" || Array.isArray(values))
@@ -827,7 +836,9 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
             selected={selected}
             onSelect={selectEnvironment}
             workflow={showingSite ? "site" : "infrastructure"}
-            onWorkflowChange={setWorkflow}
+            onWorkflowChange={(kind) =>
+              setWorkflowOverride({ artifactId: artifact, kind })
+            }
             onCreateEnvironment={(event) => void createEnvironment(event)}
             artifact={artifact}
             onArtifactChange={setArtifact}

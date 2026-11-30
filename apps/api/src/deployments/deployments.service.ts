@@ -26,6 +26,7 @@ import {
   siteSettingsSchema,
 } from "./deployment.contracts.js";
 import { SiteSourceService } from "./site-source.service.js";
+import { hasStaticSiteBuild } from "./site-assets.js";
 import { inspectDeploymentFiles } from "../terraform/hcl-policy.js";
 import {
   automaticBucketVariables,
@@ -36,7 +37,7 @@ import { Optional } from "@nestjs/common";
 import { digest } from "../terraform/aws-template.js";
 import { validArtifactFiles } from "../terraform/artifact-files.js";
 import { validDynamicFiles } from "../terraform/dynamic-files.js";
-import { checkedBundle } from "../codebase/terraform-bundle.js";
+import { checkedBundle, terraformFiles } from "../codebase/terraform-bundle.js";
 import { ProjectsRepository } from "../projects/projects.repository.js";
 import { logEvent } from "../observability/logging.js";
 import { lambdaBucketName } from "./lambda-artifacts.js";
@@ -45,8 +46,9 @@ import type { z } from "zod";
 
 async function deploymentArtifactInputs(
   files: Array<{ path: string; content: string }>,
+  sourceKind: "terraform" | "codebase",
 ) {
-  const configuration = await inspectDeploymentFiles(files);
+  const configuration = await inspectDeploymentFiles(terraformFiles(files));
   const automatic = new Set(
     automaticBucketVariables(configuration).map((variable) => variable.name),
   );
@@ -56,6 +58,12 @@ async function deploymentArtifactInputs(
   }
   if (configuration.containerArtifact)
     automatic.add(configuration.containerArtifact.imageVariable);
+  const staticSite =
+    sourceKind === "codebase" &&
+    configuration.staticSiteTarget &&
+    !configuration.lambdaArtifact &&
+    !configuration.containerArtifact &&
+    hasStaticSiteBuild(files);
   return {
     requiredVariables: configuration.requiredVariables.filter(
       (variable) => !automatic.has(variable.name),
@@ -66,6 +74,7 @@ async function deploymentArtifactInputs(
     ...(configuration.containerArtifact
       ? { containerArtifact: true as const }
       : {}),
+    ...(staticSite ? { staticSite: true as const } : {}),
   };
 }
 
@@ -146,6 +155,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
         nodeHandlers: string[];
       };
       containerArtifact?: boolean;
+      staticSite?: boolean;
     }> = [];
     for (const candidate of candidates.terraform) {
       const report = candidate.validationReport as {
@@ -164,7 +174,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
           id: candidate.id,
           sourceKind: "terraform",
           createdAt: candidate.createdAt,
-          ...(await deploymentArtifactInputs(report.files)),
+          ...(await deploymentArtifactInputs(report.files, "terraform")),
         });
     }
     const codebase = candidates.codebase;
@@ -181,6 +191,7 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
             createdAt: codebase.createdAt,
             ...(await deploymentArtifactInputs(
               codebase.files as Array<{ path: string; content: string }>,
+              "codebase",
             )),
           });
       } catch {

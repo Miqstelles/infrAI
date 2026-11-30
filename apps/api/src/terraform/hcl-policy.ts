@@ -57,6 +57,8 @@ export async function inspectDeploymentFiles(
     sensitive: boolean;
   }> = [];
   const bucketVariables = new Map<string, string[]>();
+  const siteBuckets: Array<string | undefined> = [];
+  const siteOrigins: Array<string | undefined> = [];
   const lambdaCode: Array<{
     bucketVariable: string;
     keyVariable: string;
@@ -94,6 +96,19 @@ export async function inspectDeploymentFiles(
               });
           }
           const resource = resourceIdentity(block);
+          if (resource?.type === "aws_cloudfront_distribution") {
+            const origins = nestedBlocks(block).filter(
+              (node) => child(node, "identifier")?.text === "origin",
+            );
+            siteOrigins.push(
+              origins.length === 1 &&
+                attrs.get("default_root_object")?.text === '"index.html"' &&
+                !attrs.has("count") &&
+                !attrs.has("for_each")
+                ? attributes(origins[0]!).get("domain_name")?.text
+                : undefined,
+            );
+          }
           if (
             forExecution &&
             resource &&
@@ -161,6 +176,11 @@ export async function inspectDeploymentFiles(
             }
           }
           if (resource?.type !== "aws_s3_bucket") continue;
+          siteBuckets.push(
+            !attrs.has("count") && !attrs.has("for_each")
+              ? `${resource.type}.${resource.name}`
+              : undefined,
+          );
           const name = attrs.get("bucket")?.text;
           const variable = directVariable(name);
           if (
@@ -248,6 +268,14 @@ export async function inspectDeploymentFiles(
           manageRepositoryImages: !repository.attributes.has("force_delete"),
         }
       : undefined;
+  const [siteBucket] = siteBuckets;
+  const [siteOrigin] = siteOrigins;
+  const staticSiteTarget =
+    siteBuckets.length === 1 &&
+    siteOrigins.length === 1 &&
+    !!siteBucket &&
+    (siteOrigin === `${siteBucket}.bucket_regional_domain_name` ||
+      siteOrigin === `${siteBucket}.bucket_domain_name`);
   return {
     files:
       prepareDeployment && containerArtifact
@@ -257,6 +285,7 @@ export async function inspectDeploymentFiles(
     bucketVariables,
     lambdaArtifact,
     containerArtifact,
+    staticSiteTarget,
   };
 }
 

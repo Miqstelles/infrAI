@@ -11,6 +11,8 @@ import { ECRClient } from "@aws-sdk/client-ecr";
 import { CodeBuildClient } from "@aws-sdk/client-codebuild";
 import { IAMClient } from "@aws-sdk/client-iam";
 import { DeploymentsService } from "../dist/deployments/deployments.service.js";
+import { scaffoldHash } from "../dist/codebase/codebase.contracts.js";
+import { BUNDLE_VERSION } from "../dist/codebase/terraform-bundle.js";
 import { DeploymentsRepository } from "../dist/deployments/deployments.repository.js";
 import { DeploymentCloud } from "../dist/deployments/deployment-cloud.js";
 import {
@@ -243,6 +245,102 @@ test("should authorize infrastructure deployment without a site build and reuse 
   });
   assert.equal(saved.contentHash, snapshotHash(snapshot));
   assert.equal(f.mockJobs.dispatchAfterCommit.mock.callCount(), 1);
+});
+
+test("should recommend site publication for a verified static site before its first deploy", async (t) => {
+  for (const { name, manifest, origin, expected } of [
+    {
+      name: "React Router on the configured S3 origin",
+      manifest: { "react-router": "7", "@react-router/dev": "7" },
+      origin: "aws_s3_bucket.site.bucket_regional_domain_name",
+      expected: true,
+    },
+    {
+      name: "Next.js without static export",
+      manifest: { next: "16" },
+      origin: "aws_s3_bucket.site.bucket_regional_domain_name",
+      expected: undefined,
+    },
+    {
+      name: "CloudFront pointing at a different origin",
+      manifest: { "react-router": "7", "@react-router/dev": "7" },
+      origin: '"example.test"',
+      expected: undefined,
+    },
+  ]) {
+    await t.test(name, async () => {
+      // Arrange
+      const f = fixture();
+      const terraform = [
+        ...f.files,
+        {
+          path: "infra/terraform/site.tf",
+          content: `
+resource "aws_s3_bucket" "site" {
+  bucket = "test-static-site"
+}
+resource "aws_cloudfront_distribution" "site" {
+  default_root_object = "index.html"
+  origin {
+    domain_name = ${origin}
+  }
+}`,
+        },
+      ];
+      const scaffold = [
+        { path: "pnpm-workspace.yaml", content: "packages: [apps/*]" },
+        { path: "package.json", content: "{}" },
+        {
+          path: "apps/web/package.json",
+          content: JSON.stringify({
+            scripts: { build: "test-build" },
+            dependencies: manifest,
+          }),
+        },
+        {
+          path: "apps/web/react-router.config.ts",
+          content: "export default { ssr: true };",
+        },
+      ];
+      f.mockRepository.list = mock.fn(async () => ({
+        project: { id: f.projectId },
+        environments: [],
+        connections: [],
+      }));
+      f.mockRepository.artifacts.mock.mockImplementation(async () => ({
+        terraform: [],
+        codebase: {
+          id: f.artifactId,
+          createdAt: new Date(),
+          files: [...terraform, ...scaffold],
+          terraformValidation: {
+            version: BUNDLE_VERSION,
+            valid: true,
+            planHash: "f".repeat(64),
+            recommendationId: randomUUID(),
+            alternativeId: randomUUID(),
+            scaffoldHash: scaffoldHash(scaffold),
+            terraformHash: scaffoldHash(terraform),
+            deliveryMode: "INITIAL",
+          },
+        },
+      }));
+
+      // Act
+      const state = await f.target.status(f.ownerId, f.projectId);
+
+      // Assert
+      assert.deepEqual(
+        state.artifacts.map(({ id, staticSite }) => [id, staticSite]),
+        [[f.artifactId, expected]],
+      );
+      assert.deepEqual(f.mockRepository.artifacts.mock.calls[0].arguments, [
+        f.ownerId,
+        f.projectId,
+      ]);
+      assert.equal(f.mockRepository.artifacts.mock.callCount(), 1);
+    });
+  }
 });
 
 test("should prepare the selected package for review instead of authorizing apply", async () => {
