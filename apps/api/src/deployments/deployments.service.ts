@@ -27,7 +27,10 @@ import {
 } from "./deployment.contracts.js";
 import { SiteSourceService } from "./site-source.service.js";
 import { hasStaticSiteBuild } from "./site-assets.js";
-import { inspectDeploymentFiles } from "../terraform/hcl-policy.js";
+import {
+  inspectDeploymentFiles,
+  normalizeCloudFrontOutput,
+} from "../terraform/hcl-policy.js";
 import {
   automaticBucketVariables,
   fillBucketNames,
@@ -136,6 +139,25 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
     const run = await this.repository.run(ownerId, projectId, runId);
     return {
       text: await this.cloud.readPlanLog(run.environment.connection, run),
+    };
+  }
+  async cloudFrontUrls(
+    ownerId: string,
+    projectId: string,
+    environmentId: string,
+  ) {
+    const environment = await this.repository.environment(
+      ownerId,
+      projectId,
+      environmentId,
+    );
+    if (!environment.hasResources && !environment.needsReview)
+      return { urls: [] };
+    return {
+      urls: await this.cloud.readCloudFrontUrls(
+        environment.connection,
+        environment.id,
+      ),
     };
   }
   private async artifactOptions(ownerId: string, projectId: string) {
@@ -375,7 +397,10 @@ export class DeploymentsService implements OnModuleInit, OnModuleDestroy {
             file.path === "infra/terraform/.terraform.lock.hcl",
         )
         .filter((file) => file.path.startsWith("infra/terraform/"));
-      const configuration = await inspectDeploymentFiles(tfFiles, true);
+      const configuration = await inspectDeploymentFiles(
+        await normalizeCloudFrontOutput(tfFiles),
+        true,
+      );
       const previousSnapshot = env.lastSnapshot
         ? openSnapshot(env.lastSnapshot, key, env.id)
         : undefined;

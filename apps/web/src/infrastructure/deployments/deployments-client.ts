@@ -99,6 +99,16 @@ export function deploymentStatus(status: string) {
 }
 export const deploymentPath = (projectId: string) =>
   `/projects/${encodeURIComponent(projectId)}/deployments`;
+export function getCloudFrontUrls(
+  projectId: string,
+  environmentId: string,
+  signal: AbortSignal,
+) {
+  return apiRequest<{ urls: string[] }>(
+    `${deploymentPath(projectId)}/environments/${encodeURIComponent(environmentId)}/cloudfront`,
+    { signal },
+  );
+}
 export function getDeploymentPlanLog(
   projectId: string,
   runId: string,

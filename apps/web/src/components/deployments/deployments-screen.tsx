@@ -27,6 +27,7 @@ import {
 } from "../../infrastructure/agent/api-client";
 import {
   getDeployments,
+  getCloudFrontUrls,
   deploymentMutation,
   deploymentEndpoint,
   deploymentPath,
@@ -58,6 +59,48 @@ type DeploymentsProps = {
   projectId: string;
   requestedArtifactId?: string | undefined;
 };
+
+function CloudFrontLinks({
+  projectId,
+  environmentId,
+  expected,
+}: {
+  projectId: string;
+  environmentId: string;
+  expected: boolean;
+}) {
+  const [urls, setUrls] = useState<string[]>([]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    void getCloudFrontUrls(projectId, environmentId, controller.signal)
+      .then(({ urls }) => {
+        if (!controller.signal.aborted) setUrls(urls);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
+      });
+    return () => controller.abort();
+  }, [projectId, environmentId]);
+  if (!urls.length)
+    return failed && expected ? (
+      <p className={styles.help}>
+        Não foi possível consultar a URL do CloudFront.
+      </p>
+    ) : null;
+  return (
+    <div className={styles.runEndpoint}>
+      <span className={styles.endpointLabel}>URL do CloudFront</span>
+      {urls.map((url) => (
+        <div key={url}>
+          <a href={url} target="_blank" rel="noopener noreferrer">
+            {url}
+          </a>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function DeploymentsScreen(props: DeploymentsProps) {
   const session = useRequiredSession();
@@ -351,6 +394,13 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
     environment?.hasResources && !environment.needsReview
       ? deploymentEndpoint(lastSuccess)
       : null;
+  const cloudFrontExpected =
+    !!selectedArtifact?.staticSite ||
+    !!environment?.runs.some((run) =>
+      run.changes?.some(({ address }) =>
+        /(?:^|\.)aws_cloudfront_distribution\./.test(address),
+      ),
+    );
   const status = pending
     ? {
         tone: "busy",
@@ -576,6 +626,17 @@ function Deployments({ projectId, requestedArtifactId }: DeploymentsProps) {
                       "Implantar infraestrutura"
                     )}
                   </h2>
+                  {!state.demo &&
+                  environment &&
+                  (environment.hasResources || environment.needsReview) &&
+                  !(endpoint && lastSuccess?.siteUrl) ? (
+                    <CloudFrontLinks
+                      key={`${environment.id}:${latest?.id}:${latest?.status}`}
+                      projectId={projectId}
+                      environmentId={environment.id}
+                      expected={cloudFrontExpected}
+                    />
+                  ) : null}
                 </div>
                 {!pending && !selectedArtifact ? (
                   <Link

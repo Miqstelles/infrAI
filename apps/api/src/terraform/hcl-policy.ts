@@ -57,8 +57,12 @@ export async function inspectDeploymentFiles(
     sensitive: boolean;
   }> = [];
   const bucketVariables = new Map<string, string[]>();
+  const indexVariables = new Set<string>();
   const siteBuckets: Array<string | undefined> = [];
-  const siteOrigins: Array<string | undefined> = [];
+  const siteOrigins: Array<
+    | { domainName: string | undefined; rootObject: string | undefined }
+    | undefined
+  > = [];
   const lambdaCode: Array<{
     bucketVariable: string;
     keyVariable: string;
@@ -88,6 +92,8 @@ export async function inspectDeploymentFiles(
           if (child(block, "identifier")?.text === "variable") {
             const label = children(block).find((n) => n.type === "string_lit");
             const name = label && (JSON.parse(label.text) as string);
+            if (name && attrs.get("default")?.text === '"index.html"')
+              indexVariables.add(name);
             if (name && !attrs.has("default"))
               requiredVariables.push({
                 name,
@@ -102,10 +108,13 @@ export async function inspectDeploymentFiles(
             );
             siteOrigins.push(
               origins.length === 1 &&
-                attrs.get("default_root_object")?.text === '"index.html"' &&
                 !attrs.has("count") &&
                 !attrs.has("for_each")
-                ? attributes(origins[0]!).get("domain_name")?.text
+                ? {
+                    domainName: attributes(origins[0]!).get("domain_name")
+                      ?.text,
+                    rootObject: attrs.get("default_root_object")?.text,
+                  }
                 : undefined,
             );
           }
@@ -270,12 +279,15 @@ export async function inspectDeploymentFiles(
       : undefined;
   const [siteBucket] = siteBuckets;
   const [siteOrigin] = siteOrigins;
+  const rootVariable = directVariable(siteOrigin?.rootObject);
   const staticSiteTarget =
     siteBuckets.length === 1 &&
     siteOrigins.length === 1 &&
     !!siteBucket &&
-    (siteOrigin === `${siteBucket}.bucket_regional_domain_name` ||
-      siteOrigin === `${siteBucket}.bucket_domain_name`);
+    (siteOrigin?.rootObject === '"index.html"' ||
+      (!!rootVariable && indexVariables.has(rootVariable))) &&
+    (siteOrigin?.domainName === `${siteBucket}.bucket_regional_domain_name` ||
+      siteOrigin?.domainName === `${siteBucket}.bucket_domain_name`);
   return {
     files:
       prepareDeployment && containerArtifact
@@ -652,6 +664,81 @@ function topLevelBlocksOf(tree: Tree): Node[] {
   return children(tree.rootNode)
     .filter((item) => item.type === "body")
     .flatMap((body) => children(body).filter((item) => item.type === "block"));
+}
+
+export async function normalizeCloudFrontOutput(files: ArtifactFile[]) {
+  if (!files.some(({ content }) => content.includes("[URL REMOVIDA]")))
+    return files;
+  const grammar = await loadLanguage();
+  const parser = new Parser();
+  parser.setLanguage(grammar);
+  const distributions: Array<string | undefined> = [];
+  const placeholders: Array<{
+    index: number;
+    start: number;
+    end: number;
+  }> = [];
+  try {
+    for (const [index, file] of files.entries()) {
+      if (!file.path.endsWith(".tf")) continue;
+      const tree = parser.parse(file.content);
+      try {
+        if (!tree || tree.rootNode.hasError) fail("HCL_PARSE_ERROR");
+        for (const block of topLevelBlocksOf(tree)) {
+          const resource = resourceIdentity(block);
+          const attrs = attributes(block);
+          if (resource?.type === "aws_cloudfront_distribution") {
+            const count = attrs.get("count")?.text;
+            const address = `${resource.type}.${resource.name}`;
+            distributions.push(
+              attrs.has("for_each") || (count && count !== "1")
+                ? undefined
+                : count
+                  ? `${address}[0]`
+                  : address,
+            );
+          }
+          const value = attrs.get("value");
+          const sensitive = attrs.get("sensitive");
+          if (
+            child(block, "identifier")?.text === "output" &&
+            child(block, "string_lit")?.text === '"cloudfront_domain_name"' &&
+            value?.text === '"[URL REMOVIDA]"' &&
+            (!sensitive || sensitive.text === "false")
+          )
+            placeholders.push({
+              index,
+              start: value.startIndex,
+              end: value.endIndex,
+            });
+        }
+      } finally {
+        tree?.delete();
+      }
+    }
+  } finally {
+    parser.delete();
+  }
+  const [distribution] = distributions;
+  const [output] = placeholders;
+  if (
+    distributions.length !== 1 ||
+    !distribution ||
+    !output ||
+    placeholders.length !== 1
+  )
+    return files;
+  return files.map((file, index) =>
+    index === output.index
+      ? {
+          ...file,
+          content:
+            file.content.slice(0, output.start) +
+            `${distribution}.domain_name` +
+            file.content.slice(output.end),
+        }
+      : file,
+  );
 }
 
 function usageKey(fileIndex: number, node: Node) {

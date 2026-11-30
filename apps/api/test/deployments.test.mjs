@@ -47,7 +47,10 @@ import {
   lambdaBucketName,
 } from "../dist/deployments/lambda-artifacts.js";
 import { lambdaBuildConfiguration } from "../dist/deployments/lambda-build.js";
-import { inspectDeploymentFiles } from "../dist/terraform/hcl-policy.js";
+import {
+  inspectDeploymentFiles,
+  normalizeCloudFrontOutput,
+} from "../dist/terraform/hcl-policy.js";
 import { containerBuildConfiguration } from "../dist/deployments/container-build.js";
 import { registryPreparationPlan } from "../dist/deployments/ecs-image.js";
 import { redactTerraformPlan } from "../dist/deployments/terraform-plan-log.js";
@@ -276,11 +279,14 @@ test("should recommend site publication for a verified static site before its fi
         {
           path: "infra/terraform/site.tf",
           content: `
+variable "default_root_object" {
+  default = "index.html"
+}
 resource "aws_s3_bucket" "site" {
   bucket = "test-static-site"
 }
 resource "aws_cloudfront_distribution" "site" {
-  default_root_object = "index.html"
+  default_root_object = var.default_root_object
   origin {
     domain_name = ${origin}
   }
@@ -1514,6 +1520,71 @@ test("should redact a native plan with credentials annotated by the AWS signer",
   assert.doesNotMatch(text, /temporary-secret/);
 });
 
+test("should preserve the public CloudFront output while masking sensitive output values", () => {
+  // Arrange
+  const domain = "d123abc.cloudfront.net";
+  const signedUrl = "https://bucket.example/file?token=private-token";
+  const credentials = {
+    accessKeyId: "temporary-id",
+    secretAccessKey: "temporary-secret",
+    sessionToken: "temporary-session",
+  };
+  const plan = {
+    output_changes: {
+      cloudfront_domain_name: { after: domain, after_sensitive: false },
+      private_download: { after: signedUrl, after_sensitive: true },
+    },
+  };
+  const text = `Changes to Outputs:\n  + cloudfront_domain_name = "${domain}"\n  + private_download = "${signedUrl}"`;
+
+  // Act
+  const sanitized = redactTerraformPlan(text, plan, credentials);
+
+  // Assert
+  assert.ok(sanitized.includes(`cloudfront_domain_name = "${domain}"`));
+  assert.ok(sanitized.includes("private_download = (sensitive value)"));
+  assert.doesNotMatch(sanitized, /private-token/);
+});
+
+test("should replace a CloudFront output placeholder with the only managed distribution domain", async () => {
+  // Arrange
+  const distribution = {
+    path: "infra/terraform/site.tf",
+    content: 'resource "aws_cloudfront_distribution" "site" {}',
+  };
+  const outputs = {
+    path: "infra/terraform/outputs.tf",
+    content: [
+      'output "cloudfront_domain_name" { value = "[URL REMOVIDA]" }',
+      'output "other_url" { value = "[URL REMOVIDA]" }',
+    ].join("\n"),
+  };
+
+  // Act
+  const repaired = await normalizeCloudFrontOutput([distribution, outputs]);
+
+  // Assert
+  assert.deepEqual(repaired, [
+    distribution,
+    {
+      ...outputs,
+      content: [
+        'output "cloudfront_domain_name" { value = aws_cloudfront_distribution.site.domain_name }',
+        'output "other_url" { value = "[URL REMOVIDA]" }',
+      ].join("\n"),
+    },
+  ]);
+  const ambiguous = [
+    distribution,
+    {
+      ...distribution,
+      content: distribution.content.replace('"site"', '"other"'),
+    },
+    outputs,
+  ];
+  assert.deepEqual(await normalizeCloudFrontOutput(ambiguous), ambiguous);
+});
+
 test("should preserve sanitized failure diagnostics even when Terraform cannot save a plan", async (t) => {
   const f = runnerFixture();
   const objects = new Map();
@@ -2211,6 +2282,69 @@ test("should read the run's native plan output only if its snapshot and plan mat
     f.target.readPlanLog(f.env.connection, f.run),
     /PLAN_LOG_MISMATCH/,
   );
+});
+
+test("should expose only current managed CloudFront domains from the environment state", async (t) => {
+  // Arrange
+  const f = cloudFixture();
+  f.target.assume = async () => ({
+    accessKeyId: "temporary",
+    secretAccessKey: "secret",
+    sessionToken: "session",
+  });
+  const state = {
+    outputs: { cloudfront_domain_name: { value: "doutput.cloudfront.net" } },
+    resources: [
+      {
+        mode: "managed",
+        type: "aws_cloudfront_distribution",
+        instances: [
+          { attributes: { domain_name: "dcurrent.cloudfront.net" } },
+          { attributes: { domain_name: "dcurrent.cloudfront.net" } },
+          {
+            deposed: "stale",
+            attributes: { domain_name: "dstale.cloudfront.net" },
+          },
+          { attributes: { domain_name: "dnot.cloudfront.net@other.test" } },
+        ],
+      },
+      {
+        mode: "data",
+        type: "aws_cloudfront_distribution",
+        instances: [
+          { attributes: { domain_name: "dexternal.cloudfront.net" } },
+        ],
+      },
+      {
+        mode: "managed",
+        type: "aws_s3_bucket",
+        instances: [{ attributes: { bucket: "private-bucket" } }],
+      },
+    ],
+  };
+  const send = t.mock.method(S3Client.prototype, "send", async () => ({
+    Body: { transformToString: async () => JSON.stringify(state) },
+  }));
+
+  // Act
+  const urls = await f.target.readCloudFrontUrls(
+    f.env.connection,
+    f.environmentId,
+  );
+
+  // Assert
+  assert.deepEqual(urls, ["https://dcurrent.cloudfront.net/"]);
+  const [
+    {
+      arguments: [command],
+    },
+  ] = send.mock.calls;
+  assert.deepEqual(command.input, {
+    Bucket: f.env.connection.bucket,
+    ExpectedBucketOwner: f.env.connection.accountId,
+    Key: `environments/${f.environmentId}/terraform.tfstate`,
+  });
+  assert.equal(send.mock.callCount(), 1);
 });
 
 test("should transmit destructive execution consent only after persisted approval", async (t) => {

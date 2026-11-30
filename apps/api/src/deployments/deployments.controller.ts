@@ -81,6 +81,15 @@ export class DeploymentsController {
       parseInput(environmentInput, body),
     );
   }
+  @Get("environments/:id/cloudfront")
+  @Header("Cache-Control", "private, no-store")
+  cloudFrontUrls(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("projectId", ParseUUIDPipe) projectId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return this.deployments.cloudFrontUrls(user.id, projectId, id);
+  }
   @Post("environments/:id/plan") plan(
     @CurrentUser() user: AuthenticatedUser,
     @Param("projectId", ParseUUIDPipe) projectId: string,

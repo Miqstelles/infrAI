@@ -1,5 +1,6 @@
 import {
   checkHclPolicy,
+  normalizeCloudFrontOutput,
   normalizeHclDependencies,
   normalizeHclJsonEncoding,
 } from "./hcl-policy.js";
@@ -22,7 +23,8 @@ try {
   const { files } = generatedFilesSchema.parse({ files: payload.files });
   const architecture = dynamicArchitectureSchema.parse(payload.architecture);
   if (payload.normalize === true) {
-    const normalized = await normalizeHclJsonEncoding(files, architecture);
+    const outputs = await normalizeCloudFrontOutput(files);
+    const normalized = await normalizeHclJsonEncoding(outputs, architecture);
     const dependencies = await normalizeHclDependencies(
       normalized.files,
       architecture,

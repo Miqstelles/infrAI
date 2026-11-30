@@ -43,6 +43,25 @@ import { SsoService, reauthenticate } from "./sso.service.js";
 import { DeploymentIdentity } from "./deployment-identity.js";
 import { InvalidLambdaArtifact } from "./lambda-artifacts.js";
 
+const terraformStateKey = (environmentId: string) =>
+  `environments/${environmentId}/terraform.tfstate`;
+const terraformStateResources = z.object({
+  resources: z.array(
+    z.object({
+      mode: z.string(),
+      type: z.string(),
+      instances: z.array(
+        z.object({
+          deposed: z.string().optional(),
+          attributes: z
+            .object({ domain_name: z.unknown().optional() })
+            .nullish(),
+        }),
+      ),
+    }),
+  ),
+});
+
 export type CloudConnection = {
   id: string;
   projectId: string;
@@ -403,7 +422,7 @@ export class DeploymentCloud {
       bucket: connection.bucket,
       accountId: connection.accountId,
       region: connection.region,
-      stateKey: `environments/${run.environmentId}/terraform.tfstate`,
+      stateKey: terraformStateKey(run.environmentId),
       prefix,
       ...snapshot,
       // The AWS signer may annotate the shared identity with internal $source.
@@ -474,6 +493,49 @@ export class DeploymentCloud {
         }
       }
       return null;
+    } finally {
+      s3.destroy();
+    }
+  }
+  async readCloudFrontUrls(connection: CloudConnection, environmentId: string) {
+    const s3 = this.s3(connection, await this.assume(connection));
+    try {
+      const object = await s3.send(
+        new GetObjectCommand({
+          Bucket: connection.bucket,
+          ExpectedBucketOwner: connection.accountId,
+          Key: terraformStateKey(environmentId),
+        }),
+        { abortSignal: AbortSignal.timeout(10000) },
+      );
+      if ((object.ContentLength ?? 0) > 16_000_000)
+        throw new Error("TERRAFORM_STATE_TOO_LARGE");
+      const { resources } = terraformStateResources.parse(
+        JSON.parse(await object.Body!.transformToString()),
+      );
+      const domains = new Set<string>();
+      for (const resource of resources) {
+        if (
+          resource.mode !== "managed" ||
+          resource.type !== "aws_cloudfront_distribution"
+        )
+          continue;
+        for (const instance of resource.instances) {
+          const domain = instance.attributes?.domain_name;
+          if (
+            !instance.deposed &&
+            typeof domain === "string" &&
+            /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudfront\.net$/.test(
+              domain,
+            )
+          )
+            domains.add(`https://${domain}/`);
+        }
+      }
+      return [...domains].sort();
+    } catch (error) {
+      if (error instanceof Error && error.name === "NoSuchKey") return [];
+      throw error;
     } finally {
       s3.destroy();
     }
