@@ -33,7 +33,7 @@ import {
 import {
   InvalidAwsConfiguration,
   validateAwsDeploymentPlan,
-  validateCloudFrontResponseHeadersPolicies,
+  validateCloudFrontPolicies,
 } from "./aws-deployment-inputs.js";
 import {
   prepareSiteDestruction,
@@ -200,6 +200,8 @@ export async function terraformCommand(
 }
 
 export function terraformFailure(output: string) {
+  if (/NoSuchCachePolicy/.test(output))
+    return "O CloudFront recusou uma política de cache inexistente. Confira cache_policy_id no plano Terraform.";
   if (/NoSuchResponseHeadersPolicy/.test(output))
     return "O CloudFront recusou uma política de cabeçalhos inexistente. Confira response_headers_policy_id no plano Terraform.";
   if (/BucketAlreadyExists/.test(output))
@@ -875,7 +877,7 @@ export async function executeDeployment(
         );
       if (input.operation === "DEPLOY") {
         validateAwsDeploymentPlan(evaluatedPlan);
-        await validateCloudFrontResponseHeadersPolicies(
+        await validateCloudFrontPolicies(
           evaluatedPlan,
           input.credentials,
           progress,

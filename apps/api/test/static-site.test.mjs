@@ -32,7 +32,7 @@ import {
   deployInput,
 } from "../dist/deployments/deployment.contracts.js";
 import { terraformFailure } from "../dist/deployments/deployment-runner.js";
-import { validateCloudFrontResponseHeadersPolicies } from "../dist/deployments/aws-deployment-inputs.js";
+import { validateCloudFrontPolicies } from "../dist/deployments/aws-deployment-inputs.js";
 
 const files = (values) =>
   Object.fromEntries(Object.entries(values).map(([p, v]) => [p, strToU8(v)]));
@@ -475,7 +475,7 @@ test("should retry CodeBuild only after the temporary role was refused before do
   );
 });
 
-test("should upload entrypoints last and verify the public CloudFront URL", async (t) => {
+test("should enable versioning before uploading the frontend and verify the public URL", async (t) => {
   // Arrange
   const input = context(),
     archive = zipSync(
@@ -486,14 +486,25 @@ test("should upload entrypoints last and verify the public CloudFront URL", asyn
       }),
     ),
     uploads = [];
-  t.mock.method(S3Client.prototype, "send", async (command) => {
-    if (command.constructor.name === "GetObjectCommand")
-      return {
-        ContentLength: archive.length,
-        Body: { transformToByteArray: async () => archive },
-      };
-    uploads.push(command.input);
-    return {};
+  let enabled = false;
+  const mockS3 = t.mock.method(S3Client.prototype, "send", async (command) => {
+    switch (command.constructor.name) {
+      case "GetObjectCommand":
+        return {
+          ContentLength: archive.length,
+          Body: { transformToByteArray: async () => archive },
+        };
+      case "GetBucketVersioningCommand":
+        return enabled ? { Status: "Enabled" } : {};
+      case "PutBucketVersioningCommand":
+        enabled = true;
+        return {};
+      case "PutObjectCommand":
+        uploads.push(command.input);
+        return { VersionId: "v1" };
+      default:
+        throw new Error("Unexpected S3 command");
+    }
   });
   t.mock.method(CloudFrontClient.prototype, "send", async (command) =>
     command.constructor.name === "GetDistributionCommand"
@@ -512,12 +523,64 @@ test("should upload entrypoints last and verify the public CloudFront URL", asyn
   // Assert
   assert.equal(target, "https://dexample.cloudfront.net/");
   assert.deepEqual(
+    mockS3.mock.calls.map(
+      ({ arguments: [command] }) => command.constructor.name,
+    ),
+    [
+      "GetObjectCommand",
+      "GetBucketVersioningCommand",
+      "PutBucketVersioningCommand",
+      "GetBucketVersioningCommand",
+      "PutObjectCommand",
+      "PutObjectCommand",
+    ],
+  );
+  const activation = mockS3.mock.calls[2].arguments[0].input;
+  assert.equal(activation.ExpectedBucketOwner, input.accountId);
+  assert.equal(
+    activation.Bucket,
+    state().values.root_module.resources[0].values.bucket,
+  );
+  assert.deepEqual(activation.VersioningConfiguration, { Status: "Enabled" });
+  assert.deepEqual(
     uploads.map((u) => u.Key),
     ["assets/app-12345678.js", "index.html"],
   );
   assert.equal(uploads[1].CacheControl, "no-cache, max-age=0, must-revalidate");
   assert.equal(uploads[0].ExpectedBucketOwner, input.accountId);
   assert.equal(mockFetch.mock.calls[0].arguments[0], target);
+});
+test("should stop publication when the S3 upload returns a null version", async (t) => {
+  // Arrange
+  const input = context();
+  const archive = zipSync(files({ "index.html": "built" }));
+  const s3 = t.mock.method(S3Client.prototype, "send", async (command) => {
+    if (command.constructor.name === "GetObjectCommand")
+      return { Body: { transformToByteArray: async () => archive } };
+    if (command.constructor.name === "GetBucketVersioningCommand")
+      return { Status: "Enabled" };
+    return { VersionId: "null" };
+  });
+  const cloudfront = t.mock.method(
+    CloudFrontClient.prototype,
+    "send",
+    async () => ({}),
+  );
+
+  // Act and assert
+  await assert.rejects(
+    publishStaticSite(
+      { ...input, siteBuildHash: sha256(archive) },
+      state(),
+      async () => {},
+    ),
+    /não retornou um ID de versão/,
+  );
+  assert.deepEqual(
+    s3.mock.calls.map(({ arguments: [command] }) => command.constructor.name),
+    ["GetObjectCommand", "GetBucketVersioningCommand", "PutObjectCommand"],
+  );
+  assert.equal(cloudfront.mock.callCount(), 0);
 });
 test("should refuse a changed build before uploading any site object", async (t) => {
   // Arrange
@@ -623,44 +686,58 @@ test("should select the latest validated package and authorize one automatic dep
     { settings: { rootDirectory: "." }, projectName: "My site" },
   ]);
 });
-test("should stop before apply when CloudFront rejects the response headers policy", async (t) => {
-  // Arrange
-  const id = randomUUID();
-  const credentials = {
-    accessKeyId: "local-test",
-    secretAccessKey: "local-test",
-    sessionToken: "local-test",
-  };
-  const send = t.mock.method(CloudFrontClient.prototype, "send", async () => {
-    throw Object.assign(new Error("AWS detail must not be returned"), {
-      name: "NoSuchResponseHeadersPolicy",
+for (const { field, missing, kind, command, behavior } of [
+  {
+    field: "cache_policy_id",
+    missing: "NoSuchCachePolicy",
+    kind: "cache",
+    command: "GetCachePolicyCommand",
+    behavior: "ordered_cache_behavior",
+  },
+  {
+    field: "response_headers_policy_id",
+    missing: "NoSuchResponseHeadersPolicy",
+    kind: "cabeçalhos",
+    command: "GetResponseHeadersPolicyCommand",
+    behavior: "default_cache_behavior",
+  },
+]) {
+  test(`should stop before apply when CloudFront rejects the ${field}`, async (t) => {
+    // Arrange
+    const id = randomUUID();
+    const credentials = {
+      accessKeyId: "local-test",
+      secretAccessKey: "local-test",
+      sessionToken: "local-test",
+    };
+    const send = t.mock.method(CloudFrontClient.prototype, "send", async () => {
+      throw Object.assign(new Error("AWS detail must not be returned"), {
+        name: missing,
+      });
     });
-  });
-  const target = {
-    resource_changes: [
-      {
-        type: "aws_cloudfront_distribution",
-        change: {
-          actions: ["create"],
-          after: {
-            default_cache_behavior: [{ response_headers_policy_id: id }],
+    const target = {
+      resource_changes: [
+        {
+          type: "aws_cloudfront_distribution",
+          change: {
+            actions: ["create"],
+            after: {
+              [behavior]: [{ [field]: id }],
+            },
           },
         },
-      },
-    ],
-  };
-  // Act / Assert
-  await assert.rejects(
-    validateCloudFrontResponseHeadersPolicies(
-      target,
-      credentials,
-      async () => {},
-    ),
-    /não encontrou a política de cabeçalhos/,
-  );
-  assert.equal(send.mock.callCount(), 1);
-  assert.equal(send.mock.calls[0].arguments[0].input.Id, id);
-});
+      ],
+    };
+    // Act / Assert
+    await assert.rejects(
+      validateCloudFrontPolicies(target, credentials, async () => {}),
+      new RegExp(`não encontrou a política de ${kind}`),
+    );
+    assert.equal(send.mock.callCount(), 1);
+    assert.equal(send.mock.calls[0].arguments[0].input.Id, id);
+    assert.equal(send.mock.calls[0].arguments[0].constructor.name, command);
+  });
+}
 
 test("should redact arbitrary provider diagnostics into an actionable category", () => {
   // Arrange

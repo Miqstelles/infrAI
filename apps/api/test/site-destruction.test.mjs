@@ -32,6 +32,7 @@ function fixture() {
     },
   };
   let stateVersion = "state-v1";
+  let bucketVersioning = "Enabled";
   const versions = [
     { Key: "index.html", VersionId: "v2" },
     { Key: "index.html", VersionId: "v1" },
@@ -44,7 +45,7 @@ function fixture() {
         case "HeadObjectCommand":
           return { VersionId: stateVersion };
         case "GetBucketVersioningCommand":
-          return { Status: "Enabled" };
+          return { Status: bucketVersioning };
         case "ListObjectVersionsCommand":
           return {
             Versions: versions,
@@ -97,6 +98,9 @@ function fixture() {
     plan,
     setStateVersion: (value) => {
       stateVersion = value;
+    },
+    setBucketVersioning: (value) => {
+      bucketVersioning = value;
     },
   };
 }
@@ -276,6 +280,35 @@ test("should preserve a new unversioned object instead of treating null as an im
   );
   assert.deepEqual(f.deletes(), []);
   assert.equal(f.objects.size, 0);
+});
+
+test("should allow an empty unversioned bucket and stop if it receives an object before apply", async () => {
+  // Arrange
+  const f = fixture();
+  f.setBucketVersioning(undefined);
+  f.versions.length = 0;
+  f.markers.length = 0;
+  const progress = mock.fn(async () => {});
+  const prepared = await prepareSiteDestruction(
+    f.s3,
+    f.input,
+    f.state,
+    progress,
+  );
+  const plan = f.plan(prepared.hash);
+
+  // Act
+  await removeApprovedSiteVersions(f.s3, f.input, plan, progress);
+
+  // Assert
+  assert.match(progress.mock.calls.at(-1).arguments[0], /bucket está vazio/);
+  assert.equal(f.deletes().length, 0);
+  f.versions.push({ Key: "new.txt", VersionId: "null" });
+  await assert.rejects(
+    removeApprovedSiteVersions(f.s3, f.input, plan, progress),
+    /versionamento ativo/,
+  );
+  assert.equal(f.deletes().length, 0);
 });
 
 test("should reject cleanup when the plan does not delete the reviewed bucket", async () => {

@@ -16,7 +16,9 @@ import {
 } from "@aws-sdk/client-iam";
 import {
   S3Client,
+  GetBucketVersioningCommand,
   GetObjectCommand,
+  PutBucketVersioningCommand,
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
 import {
@@ -526,6 +528,37 @@ export const contentType = (name: string) =>
     }) as Record<string, string>
   )[name.split(".").at(-1) ?? ""] ?? "application/octet-stream";
 
+async function ensureSiteVersioning(
+  s3: S3Client,
+  bucket: { Bucket: string; ExpectedBucketOwner: string },
+  progress: Progress,
+) {
+  const versioning = await s3.send(new GetBucketVersioningCommand(bucket));
+  if (versioning.Status === "Enabled") return;
+  if (versioning.Status === "Suspended")
+    throw new SiteError(
+      "SITE_PUBLISH_FAILED",
+      "O versionamento do bucket do site está suspenso. Reative o versionamento para publicar.",
+    );
+  await progress("Ativando o versionamento do bucket do site.");
+  await s3.send(
+    new PutBucketVersioningCommand({
+      ...bucket,
+      VersioningConfiguration: { Status: "Enabled" },
+    }),
+  );
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const current = await s3.send(new GetBucketVersioningCommand(bucket));
+    if (current.Status === "Enabled") return;
+    if (current.Status === "Suspended") break;
+    if (attempt < 4) await pause(2000);
+  }
+  throw new SiteError(
+    "SITE_PUBLISH_FAILED",
+    "O S3 ainda não confirmou o versionamento do bucket do site. Tente publicar novamente após a ativação.",
+  );
+}
+
 export async function publishStaticSite(
   input: Context & { siteBuildHash?: string | undefined },
   state: unknown,
@@ -563,16 +596,28 @@ export async function publishStaticSite(
       "SITE_PUBLISH_FAILED",
       "O build não contém index.html na pasta de saída.",
     );
+  const siteBucket = {
+    Bucket: target.bucket,
+    ExpectedBucketOwner: input.accountId,
+  };
+  try {
+    await ensureSiteVersioning(s3, siteBucket, progress);
+  } catch (error) {
+    if (error instanceof SiteError) throw error;
+    throw new SiteError(
+      "SITE_PUBLISH_FAILED",
+      "O S3 não confirmou o versionamento do bucket. Confira as permissões s3:GetBucketVersioning e s3:PutBucketVersioning da conexão AWS.",
+    );
+  }
   await progress(
     `Publicando ${Object.keys(files).length} arquivo(s) do frontend no S3.`,
   );
   const names = Object.keys(files).filter((n) => !n.endsWith(".html"));
   // Assets first, entrypoints last. Never delete objects or set public ACLs.
-  const upload = async (name: string) =>
-    s3.send(
+  const upload = async (name: string) => {
+    const saved = await s3.send(
       new PutObjectCommand({
-        Bucket: target.bucket,
-        ExpectedBucketOwner: input.accountId,
+        ...siteBucket,
         Key: `${target.prefix ? `${target.prefix}/` : ""}${name}`,
         Body: files[name]!,
         ContentType: contentType(name),
@@ -583,6 +628,12 @@ export async function publishStaticSite(
             : "public, max-age=300",
       }),
     );
+    if (!saved.VersionId || saved.VersionId === "null")
+      throw new SiteError(
+        "SITE_PUBLISH_FAILED",
+        "O S3 não retornou um ID de versão para um dos arquivos. Confira se o versionamento terminou de propagar no bucket.",
+      );
+  };
   for (let offset = 0; offset < names.length; offset += 8)
     await Promise.all(names.slice(offset, offset + 8).map(upload));
   for (const name of Object.keys(files).filter((n) => n.endsWith(".html")))

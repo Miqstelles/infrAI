@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   CloudFrontClient,
+  GetCachePolicyCommand,
   GetResponseHeadersPolicyCommand,
 } from "@aws-sdk/client-cloudfront";
 import { sha256 } from "./deployment.contracts.js";
@@ -145,7 +146,28 @@ export function validateAwsDeploymentPlan(plan: unknown) {
   }
 }
 
-export async function validateCloudFrontResponseHeadersPolicies(
+const cloudFrontPolicyFields = [
+  {
+    field: "cache_policy_id",
+    kind: "de cache",
+    missing: "NoSuchCachePolicy",
+    check: (client: CloudFrontClient, id: string) =>
+      client.send(new GetCachePolicyCommand({ Id: id })),
+  },
+  {
+    field: "response_headers_policy_id",
+    kind: "de cabeçalhos",
+    missing: "NoSuchResponseHeadersPolicy",
+    check: (client: CloudFrontClient, id: string) =>
+      client.send(new GetResponseHeadersPolicyCommand({ Id: id })),
+  },
+] as const;
+const cloudFrontCacheBehavior = z.object({
+  cache_policy_id: z.string().nullish(),
+  response_headers_policy_id: z.string().nullish(),
+});
+
+export async function validateCloudFrontPolicies(
   plan: unknown,
   credentials: {
     accessKeyId: string;
@@ -155,9 +177,13 @@ export async function validateCloudFrontResponseHeadersPolicies(
   onWarning: (message: string) => Promise<void>,
 ) {
   const { resource_changes: changes } = plannedResources.parse(plan);
-  const ids = new Set<string>();
-  for (const { type, change } of changes) {
+  const checks = cloudFrontPolicyFields.map((policy) => ({
+    ...policy,
+    ids: new Set<string>(),
+  }));
+  for (const { mode, type, change } of changes) {
     if (
+      mode === "data" ||
       type !== "aws_cloudfront_distribution" ||
       !change.actions?.some(
         (action) => action === "create" || action === "update",
@@ -168,15 +194,16 @@ export async function validateCloudFrontResponseHeadersPolicies(
       const behaviors: unknown = change.after?.[key];
       if (!Array.isArray(behaviors)) continue;
       for (const behavior of behaviors) {
-        const id = z
-          .object({ response_headers_policy_id: z.string() })
-          .safeParse(behavior);
-        if (id.success && id.data.response_headers_policy_id)
-          ids.add(id.data.response_headers_policy_id);
+        const parsed = cloudFrontCacheBehavior.safeParse(behavior);
+        if (!parsed.success) continue;
+        for (const check of checks) {
+          const id = parsed.data[check.field];
+          if (id) check.ids.add(id);
+        }
       }
     }
   }
-  if (!ids.size) return;
+  if (!checks.some(({ ids }) => ids.size)) return;
   const cloudFront = new CloudFrontClient({
     region: "us-east-1",
     credentials,
@@ -184,21 +211,20 @@ export async function validateCloudFrontResponseHeadersPolicies(
     requestHandler: { connectionTimeout: 5000, requestTimeout: 10000 },
   });
   try {
-    for (const id of ids) {
-      try {
-        await cloudFront.send(new GetResponseHeadersPolicyCommand({ Id: id }));
-      } catch (error) {
-        if (
-          error instanceof Error &&
-          error.name === "NoSuchResponseHeadersPolicy"
-        )
-          throw new InvalidAwsConfiguration(
-            "O CloudFront não encontrou a política de cabeçalhos do Terraform. Confira response_headers_policy_id e gere um novo pacote.",
+    for (const check of checks) {
+      for (const id of check.ids) {
+        try {
+          await check.check(cloudFront, id);
+        } catch (error) {
+          if (error instanceof Error && error.name === check.missing)
+            throw new InvalidAwsConfiguration(
+              `O CloudFront não encontrou a política ${check.kind} do Terraform. Confira ${check.field} e gere um novo pacote.`,
+            );
+          await onWarning(
+            `A AWS não confirmou a política ${check.kind} do CloudFront durante o plano. Confira ${check.field} antes de aplicar.`,
           );
-        await onWarning(
-          "A AWS não confirmou a política de cabeçalhos do CloudFront durante o plano. Confira response_headers_policy_id antes de aplicar.",
-        );
-        break;
+          break;
+        }
       }
     }
   } finally {

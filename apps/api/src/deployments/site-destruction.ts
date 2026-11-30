@@ -102,10 +102,6 @@ async function objectVersions(
       ExpectedBucketOwner: input.accountId,
     }),
   );
-  if (versioning.Status !== "Enabled")
-    fail(
-      "O bucket precisa manter o versionamento ativo para revisar e remover somente as versões autorizadas. Nenhum arquivo foi removido.",
-    );
   const objects: Inventory["objects"] = [];
   let keyMarker: string | undefined, versionMarker: string | undefined;
   const pages = new Set<string>();
@@ -114,10 +110,18 @@ async function objectVersions(
       new ListObjectVersionsCommand({
         Bucket: bucket,
         ExpectedBucketOwner: input.accountId,
+        ...(versioning.Status !== "Enabled" ? { MaxKeys: 1 } : {}),
         ...(keyMarker ? { KeyMarker: keyMarker } : {}),
         ...(versionMarker ? { VersionIdMarker: versionMarker } : {}),
       }),
     );
+    if (
+      versioning.Status !== "Enabled" &&
+      (page.Versions?.length || page.DeleteMarkers?.length || page.IsTruncated)
+    )
+      fail(
+        "O bucket precisa manter o versionamento ativo para revisar e remover somente as versões autorizadas. Nenhum arquivo foi removido.",
+      );
     for (const [items, marker] of [
       [page.Versions ?? [], false],
       [page.DeleteMarkers ?? [], true],
@@ -312,6 +316,12 @@ export async function removeApprovedSiteVersions(
     fail(
       "Os arquivos ou versões do bucket mudaram depois do plano. Gere outro plano; nenhum arquivo foi removido.",
     );
+  if (!inventory.objects.length) {
+    await progress(
+      "O bucket está vazio. O Terraform removerá os recursos do plano salvo.",
+    );
+    return;
+  }
   await progress(
     `Removendo ${inventory.objects.length} versão(ões) e marcador(es) de arquivos confirmados no plano de destruição.`,
   );
